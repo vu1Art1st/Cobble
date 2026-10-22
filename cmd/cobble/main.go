@@ -195,6 +195,8 @@ func main() {
 		budget := gateway.NewBudget(totalBudget)
 		self, _ := os.Executable()
 		workdir := envOr("COBBLE_WORKDIR", ".")
+		// Prefer the bundled portable Python (has scapy/gmpy2) when present.
+		workerInterpreter := envOr("COBBLE_PYTHON", *interpreter)
 		roundMinutes := 90
 		if v := os.Getenv("COBBLE_ROUND_MINUTES"); v != "" {
 			fmt.Sscanf(v, "%d", &roundMinutes)
@@ -219,7 +221,7 @@ func main() {
 			},
 			Exec: &worker.Executor{
 				Opts: worker.ExecutorOptions{
-					Self: self, Script: *workerPath, Interpreter: *interpreter,
+					Self: self, Script: *workerPath, Interpreter: workerInterpreter,
 					DefaultTimeout: 30 * time.Second, DefaultMemMB: 300, DefaultCPUSec: 60,
 					MaxAttempts: *maxAttempts, Tools: toolManifest,
 				},
@@ -258,11 +260,18 @@ func skillsPathFlag(fs *flag.FlagSet) string {
 
 func platformConfigFromEnv() platform.Config {
 	return platform.Config{
-		BaseURL:    os.Getenv("COBBLE_PLATFORM_URL"),
-		UID:        os.Getenv("COBBLE_UID"),
-		Password:   os.Getenv("COBBLE_PASSWORD"),
-		CookiePath: envOr("COBBLE_COOKIE_PATH", "cookies.json"),
-		AllowHosts: splitCSV(os.Getenv("COBBLE_ALLOW_HOSTS")),
+		BaseURL:     os.Getenv("COBBLE_PLATFORM_URL"),
+		UID:         os.Getenv("COBBLE_UID"),
+		Password:    os.Getenv("COBBLE_PASSWORD"),
+		CookiePath:  envOr("COBBLE_COOKIE_PATH", "cookies.json"),
+		AllowHosts:  splitCSV(os.Getenv("COBBLE_ALLOW_HOSTS")),
+		ProblemType: os.Getenv("COBBLE_PLATFORM_PROBLEM_TYPE"),
+		Endpoints: platform.Endpoints{
+			Login:  os.Getenv("COBBLE_PLATFORM_LOGIN_PATH"),
+			List:   os.Getenv("COBBLE_PLATFORM_LIST_PATH"),
+			Query:  os.Getenv("COBBLE_PLATFORM_QUERY_PATH"),
+			Submit: os.Getenv("COBBLE_PLATFORM_SUBMIT_PATH"),
+		},
 	}
 }
 func envOr(key, def string) string {

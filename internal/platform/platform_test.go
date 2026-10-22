@@ -296,13 +296,15 @@ func TestCookiePersistenceRoundTrip(t *testing.T) {
 		t.Fatalf("cookie file not written: %v", err)
 	}
 
-	// Second client on the same mock: cookies still valid, no new login.
-	mp2 := &mockPlatform{}
-	c2 := newTestClient(t, mp2, func(cfg *Config) { cfg.CookiePath = cookiePath })
+	// Second client against the same base URL: cookies are still valid.
+	c2, err := New(c1.cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
 	if _, err := c2.ListChallenges(context.Background()); err != nil {
 		t.Fatal(err)
 	}
-	if got := mp2.loginCalls.Load(); got != 0 {
+	if got := mp.loginCalls.Load(); got != 1 {
 		t.Fatalf("fresh client should reuse persisted cookies, logins=%d", got)
 	}
 }
@@ -322,6 +324,24 @@ func TestExpiredCookiesForceRelogin(t *testing.T) {
 	}
 	if got := mp.loginCalls.Load(); got != 1 {
 		t.Fatalf("expired cookies must trigger re-login, logins=%d", got)
+	}
+}
+
+func TestCookieFromOtherBaseURLIsIgnored(t *testing.T) {
+	dir := t.TempDir()
+	cookiePath := filepath.Join(dir, "cookies.json")
+	stale := fmt.Sprintf(`{"base_url":"http://old.invalid","uid":%q,"sig":"good","saved_at":%d}`, testUID, time.Now().Unix())
+	if err := os.WriteFile(cookiePath, []byte(stale), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	mp := &mockPlatform{}
+	c := newTestClient(t, mp, func(cfg *Config) { cfg.CookiePath = cookiePath })
+	if _, err := c.ListChallenges(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if got := mp.loginCalls.Load(); got != 1 {
+		t.Fatalf("cookie from another base URL must force re-login, logins=%d", got)
 	}
 }
 

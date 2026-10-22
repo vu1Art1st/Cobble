@@ -19,6 +19,11 @@ STATE="${COBBLE_STATE:-$PWD/data/state.json}"
 HEARTBEAT_TIMEOUT="${COBBLE_HEARTBEAT_TIMEOUT:-120}"
 LOG="${COBBLE_LOG:-$PWD/data/cobble-supervisor.log}"
 
+# Prefer the bundled portable Python (ships scapy/gmpy2) for the worker.
+if [ -x "$PWD/tools/bin/python" ]; then
+  export COBBLE_PYTHON="${COBBLE_PYTHON:-$PWD/tools/bin/python}"
+fi
+
 mkdir -p "$(dirname "$DB")" "$(dirname "$STATE")" "$(dirname "$LOG")"
 
 log() { echo "[$(date '+%F %T')] $*" | tee -a "$LOG" >&2; }

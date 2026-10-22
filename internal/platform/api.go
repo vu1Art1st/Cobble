@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 )
 
@@ -23,6 +24,27 @@ type Problem struct {
 	Raw   json.RawMessage `json:"-"`
 }
 
+// UnmarshalJSON accepts both the documented tags field and the contest
+// platform's actual tag field.
+func (p *Problem) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		PID   string   `json:"pid"`
+		Title string   `json:"title"`
+		Score int      `json:"score"`
+		Tags  []string `json:"tags"`
+		Tag   []string `json:"tag"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	p.PID, p.Title, p.Score = wire.PID, wire.Title, wire.Score
+	p.Tags = wire.Tags
+	if len(p.Tags) == 0 {
+		p.Tags = wire.Tag
+	}
+	return nil
+}
+
 // Attachment is one downloadable file referenced by a challenge.
 type Attachment struct {
 	URL  string `json:"url"`
@@ -33,12 +55,65 @@ type Attachment struct {
 type ChallengeDetail struct {
 	PID              string          `json:"pid"`
 	Title            string          `json:"title"`
-	Description      string          `json:"description"`
+	Description      string          `json:"-"`
 	Score            int             `json:"score"`
 	Tags             []string        `json:"tags"`
 	EnableSubmitFlag bool            `json:"enable_submit_flag"`
 	Attachments      []Attachment    `json:"attachments"`
 	Raw              json.RawMessage `json:"-"`
+}
+
+// UnmarshalJSON bridges the archived contest schema (`desc`, `tag`) to the
+// internal field names and extracts Markdown download links when the platform
+// does not return a structured attachments array.
+func (d *ChallengeDetail) UnmarshalJSON(data []byte) error {
+	var wire struct {
+		PID              string       `json:"pid"`
+		Title            string       `json:"title"`
+		Description      string       `json:"description"`
+		Desc             string       `json:"desc"`
+		Score            int          `json:"score"`
+		Tags             []string     `json:"tags"`
+		Tag              []string     `json:"tag"`
+		EnableSubmitFlag bool         `json:"enable_submit_flag"`
+		Attachments      []Attachment `json:"attachments"`
+	}
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	d.PID = wire.PID
+	d.Title = wire.Title
+	d.Description = wire.Description
+	if d.Description == "" {
+		d.Description = wire.Desc
+	}
+	d.Score = wire.Score
+	d.Tags = wire.Tags
+	if len(d.Tags) == 0 {
+		d.Tags = wire.Tag
+	}
+	d.EnableSubmitFlag = wire.EnableSubmitFlag
+	d.Attachments = wire.Attachments
+	if len(d.Attachments) == 0 {
+		d.Attachments = extractMarkdownAttachments(d.Description)
+	}
+	return nil
+}
+
+var markdownLinkRE = regexp.MustCompile(`\[([^\]]+)\]\((https?://[^)\s]+)\)`)
+
+func extractMarkdownAttachments(description string) []Attachment {
+	matches := markdownLinkRE.FindAllStringSubmatch(description, -1)
+	out := make([]Attachment, 0, len(matches))
+	for _, m := range matches {
+		url := strings.TrimRight(m[2], ".,;")
+		name := strings.TrimSpace(m[1])
+		if name == "" {
+			name = path.Base(url)
+		}
+		out = append(out, Attachment{URL: url, Name: name})
+	}
+	return out
 }
 
 // SubmitResult is the outcome of a flag submission.
@@ -51,8 +126,8 @@ type SubmitResult struct {
 // ListChallenges fetches the current challenge set (problem_type=CTF). A
 // missing/expired session triggers exactly one bounded re-login cycle.
 func (c *Client) ListChallenges(ctx context.Context) ([]Problem, error) {
-	body, err := c.do(ctx, http.MethodGet, "/api/challenge/list", nil,
-		url.Values{"problem_type": {"CTF"}}, true)
+	body, err := c.do(ctx, http.MethodGet, c.cfg.Endpoints.List, nil,
+		url.Values{"problem_type": {c.cfg.ProblemType}}, true)
 	if err != nil {
 		return nil, err
 	}
@@ -85,7 +160,7 @@ func (c *Client) ChallengeDetail(ctx context.Context, pid string) (*ChallengeDet
 	if err := ValidateObjectID(pid); err != nil {
 		return nil, err
 	}
-	body, err := c.do(ctx, http.MethodGet, "/api/challenge/query", nil,
+	body, err := c.do(ctx, http.MethodGet, c.cfg.Endpoints.Query, nil,
 		url.Values{"pid": {pid}}, true)
 	if err != nil {
 		return nil, err
@@ -105,7 +180,7 @@ func (c *Client) SubmitFlag(ctx context.Context, pid, flag string) (*SubmitResul
 		return nil, err
 	}
 	form := url.Values{"pid": {pid}, "flag": {flag}}
-	body, err := c.do(ctx, http.MethodPost, "/api/challenge/submit_flag", form, nil, true)
+	body, err := c.do(ctx, http.MethodPost, c.cfg.Endpoints.Submit, form, nil, true)
 	if err != nil {
 		return nil, err
 	}
@@ -126,6 +201,13 @@ func (c *Client) DownloadAttachment(ctx context.Context, rawURL, destDir string)
 	u, err := url.Parse(rawURL)
 	if err != nil {
 		return "", fmt.Errorf("platform: bad attachment URL: %w", err)
+	}
+	if !u.IsAbs() {
+		base, baseErr := url.Parse(c.cfg.BaseURL)
+		if baseErr != nil {
+			return "", fmt.Errorf("platform: bad base URL: %w", baseErr)
+		}
+		u = base.ResolveReference(u)
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return "", fmt.Errorf("%w: scheme %q not allowed", ErrForbiddenHost, u.Scheme)

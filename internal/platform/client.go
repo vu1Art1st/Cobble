@@ -56,7 +56,7 @@ func (c *Client) Login(ctx context.Context) error {
 		"uid":  {c.cfg.UID},
 		"pass": {LoginDigest(c.cfg.UID, c.cfg.Password)},
 	}
-	body, err := c.do(ctx, http.MethodPost, "/api/login", form, nil, false)
+	body, err := c.do(ctx, http.MethodPost, c.cfg.Endpoints.Login, form, nil, false)
 	if err != nil {
 		return err
 	}
@@ -264,6 +264,7 @@ func sleepCtx(ctx context.Context, d time.Duration) error {
 
 // cookieFile is the persisted credential shape.
 type cookieFile struct {
+	BaseURL string `json:"base_url,omitempty"`
 	UID     string `json:"uid"`
 	Sig     string `json:"sig"`
 	SavedAt int64  `json:"saved_at"`
@@ -274,7 +275,7 @@ func (c *Client) saveCookies() error {
 		return nil
 	}
 	c.mu.Lock()
-	cf := cookieFile{UID: c.uid, Sig: c.sig, SavedAt: time.Now().Unix()}
+	cf := cookieFile{BaseURL: c.cfg.BaseURL, UID: c.uid, Sig: c.sig, SavedAt: time.Now().Unix()}
 	c.mu.Unlock()
 	if cf.UID == "" {
 		return nil // nothing to persist
@@ -307,6 +308,12 @@ func (c *Client) loadCookies() {
 	}
 	if cf.UID == "" || cf.Sig == "" {
 		return
+	}
+	if cf.UID != c.cfg.UID {
+		return // another contest account: force fresh login
+	}
+	if cf.BaseURL != "" && cf.BaseURL != c.cfg.BaseURL {
+		return // another contest platform: never reuse an old session cookie
 	}
 	if time.Since(time.Unix(cf.SavedAt, 0)) > c.cfg.CookieTTL {
 		return // expired: force fresh login

@@ -35,7 +35,7 @@
       "name": "file",
       "category": "general",
       "command": [
-        "/usr/bin/file"
+        "tools/bin/file"
       ],
       "packages": [
         "file"
@@ -64,7 +64,7 @@
       "name": "strings",
       "category": "general",
       "command": [
-        "/usr/bin/strings"
+        "tools/bin/strings"
       ],
       "packages": [
         "binutils"
@@ -100,7 +100,7 @@
       "name": "xxd",
       "category": "general",
       "command": [
-        "/usr/bin/xxd"
+        "tools/bin/xxd"
       ],
       "packages": [
         "xxd"
@@ -135,7 +135,7 @@
       "name": "readelf",
       "category": "binary",
       "command": [
-        "/usr/bin/readelf"
+        "tools/bin/readelf"
       ],
       "packages": [
         "binutils"
@@ -173,7 +173,7 @@
       "name": "objdump",
       "category": "binary",
       "command": [
-        "/usr/bin/objdump"
+        "tools/bin/objdump"
       ],
       "packages": [
         "binutils"
@@ -214,7 +214,7 @@
       "name": "unzip",
       "category": "archive",
       "command": [
-        "/usr/bin/unzip"
+        "tools/bin/unzip"
       ],
       "packages": [
         "unzip"
@@ -254,7 +254,7 @@
       "name": "tar",
       "category": "archive",
       "command": [
-        "/usr/bin/tar"
+        "tools/bin/tar"
       ],
       "packages": [
         "tar"
@@ -294,10 +294,10 @@
       "name": "seven_zip",
       "category": "archive",
       "command": [
-        "/usr/bin/7z"
+        "tools/bin/7z"
       ],
       "packages": [
-        "p7zip-full"
+        "7zip-26.05-linux-x64"
       ],
       "timeout_s": 60,
       "max_memory_mb": 120,
@@ -335,10 +335,10 @@
       "name": "binwalk",
       "category": "firmware",
       "command": [
-        "/usr/bin/binwalk"
+        "tools/bin/binwalk"
       ],
       "packages": [
-        "binwalk"
+        "binwalk-2.3.3-portable"
       ],
       "timeout_s": 60,
       "max_memory_mb": 180,
@@ -375,10 +375,10 @@
       "name": "rabin2",
       "category": "binary",
       "command": [
-        "/usr/bin/rabin2"
+        "tools/bin/rabin2"
       ],
       "packages": [
-        "radare2"
+        "radare2-6.2.4-amd64"
       ],
       "timeout_s": 30,
       "max_memory_mb": 120,
@@ -416,12 +416,12 @@
       "name": "radare2",
       "category": "binary",
       "command": [
-        "/usr/bin/r2",
+        "tools/bin/r2",
         "-2",
         "-q"
       ],
       "packages": [
-        "radare2"
+        "radare2-6.2.4-amd64"
       ],
       "timeout_s": 90,
       "max_memory_mb": 280,
@@ -456,10 +456,10 @@
       "name": "upx",
       "category": "binary",
       "command": [
-        "/usr/bin/upx"
+        "tools/bin/upx"
       ],
       "packages": [
-        "upx-ucl"
+        "upx-5.2.1-amd64_linux"
       ],
       "timeout_s": 60,
       "max_memory_mb": 180,
@@ -497,7 +497,7 @@
       "name": "tshark",
       "category": "network",
       "command": [
-        "/usr/bin/tshark"
+        "tools/bin/tshark"
       ],
       "packages": [
         "tshark"
@@ -542,7 +542,7 @@
       "name": "capinfos",
       "category": "network",
       "command": [
-        "/usr/bin/capinfos"
+        "tools/bin/capinfos"
       ],
       "packages": [
         "tshark"
@@ -571,7 +571,7 @@
       "name": "scapy",
       "category": "network",
       "command": [
-        "python",
+        "tools/bin/python",
         "-m",
         "cobble.worker.handlers.scapy_adapter"
       ],
@@ -615,7 +615,7 @@
       "name": "exiftool",
       "category": "forensics",
       "command": [
-        "/usr/bin/exiftool"
+        "tools/bin/exiftool"
       ],
       "packages": [
         "libimage-exiftool-perl"
@@ -644,7 +644,7 @@
       "name": "zbar",
       "category": "forensics",
       "command": [
-        "/usr/bin/zbarimg"
+        "tools/bin/zbarimg"
       ],
       "packages": [
         "zbar-tools"
@@ -673,7 +673,7 @@
       "name": "curl",
       "category": "web",
       "command": [
-        "/usr/bin/curl"
+        "tools/bin/curl"
       ],
       "packages": [
         "curl"
@@ -720,7 +720,7 @@
       "name": "python_crypto",
       "category": "crypto",
       "command": [
-        "python",
+        "tools/bin/python",
         "-m",
         "cobble.worker.handlers.crypto_adapter"
       ],
@@ -755,11 +755,11 @@
       "name": "ghidra",
       "category": "binary-fallback",
       "command": [
-        "/usr/local/bin/ghidra-headless-capped"
+        "tools/bin/ghidra-headless-capped"
       ],
       "packages": [
-        "openjdk-17-jre-headless",
-        "ghidra"
+        "temurin-jdk-25.0.5+8",
+        "ghidra_12.2_PUBLIC_20261016"
       ],
       "timeout_s": 900,
       "max_memory_mb": 700,
@@ -807,7 +807,7 @@
       "name": "log_analysis",
       "category": "forensics",
       "command": [
-        "python",
+        "tools/bin/python",
         "-m",
         "cobble.worker.handlers.log_adapter"
       ],

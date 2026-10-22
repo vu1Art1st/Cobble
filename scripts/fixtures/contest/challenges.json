@@ -1,0 +1,252 @@
+{
+  "challenges": [
+    {
+      "err": null,
+      "msg": "success",
+      "top_solved": [
+        {
+          "name": "test",
+          "score": 146,
+          "timestamp": 1792568408.432,
+          "tid": "6ad85dcdeb498d3d53b0d38a"
+        },
+        {
+          "name": "yd4822",
+          "score": 146,
+          "timestamp": 1792635095.319,
+          "tid": "6ad85d0eeb498d3d53b0d33a"
+        },
+        {
+          "name": "yd4026",
+          "score": 146,
+          "timestamp": 1792637043.959,
+          "tid": "6ad85d0eeb498d3d53b0d343"
+        },
+        {
+          "name": "yd4418",
+          "score": 146,
+          "timestamp": 1792637182.713,
+          "tid": "6ad85d0eeb498d3d53b0d32d"
+        },
+        {
+          "name": "yd2614",
+          "score": 146,
+          "timestamp": 1792637562.991,
+          "tid": "6ad85d0eeb498d3d53b0d347"
+        },
+        {
+          "name": "yd3619",
+          "score": 146,
+          "timestamp": 1792638827.404,
+          "tid": "6ad85d0eeb498d3d53b0d31f"
+        },
+        {
+          "name": "yd8107",
+          "score": 146,
+          "timestamp": 1792639485.815,
+          "tid": "6ad85d0eeb498d3d53b0d331"
+        }
+      ],
+      "title": "更新器的第二层",
+      "desc": "安全运营团队从一封钓鱼邮件中提取到一个名为 `update.ps1` 的可疑脚本。样本伪装成浏览器更新器，静态分析可以看到它会还原出第二阶段配置。请在不运行样本的前提下完成分析，找出攻击者的 C2 地址、互斥体、持久化路径，以及配置中的 flag。附件：`sample_552981b45a5d30db8408ec311b8891f6.zip`（密码 `infected`）。\n\n下载附件：[sample_552981b45a5d30db8408ec311b8891f6.zip](http://172.19.124.85/download/sample_552981b45a5d30db8408ec311b8891f6.zip)",
+      "score": 146,
+      "tag": [
+        "病毒分析"
+      ],
+      "total_solved": 31,
+      "solve_nth": 25,
+      "version": "alone",
+      "enable_submit_flag": true,
+      "scored": 146,
+      "pid": "6ad85d1aeb498d3d53b0d352",
+      "mock_flag": "flag{mock_b0d352}",
+      "attachment": "sample_552981b45a5d30db8408ec311b8891f6.zip"
+    },
+    {
+      "err": null,
+      "msg": "success",
+      "top_solved": [
+        {
+          "name": "test",
+          "score": 150,
+          "timestamp": 1792568514.284,
+          "tid": "6ad85dcdeb498d3d53b0d38a"
+        },
+        {
+          "name": "yd4822",
+          "score": 150,
+          "timestamp": 1792635101.921,
+          "tid": "6ad85d0eeb498d3d53b0d33a"
+        },
+        {
+          "name": "yd3619",
+          "score": 150,
+          "timestamp": 1792636081.631,
+          "tid": "6ad85d0eeb498d3d53b0d31f"
+        },
+        {
+          "name": "yd4026",
+          "score": 150,
+          "timestamp": 1792637044.431,
+          "tid": "6ad85d0eeb498d3d53b0d343"
+        },
+        {
+          "name": "yd4418",
+          "score": 150,
+          "timestamp": 1792637201.861,
+          "tid": "6ad85d0eeb498d3d53b0d32d"
+        },
+        {
+          "name": "yd2614",
+          "score": 150,
+          "timestamp": 1792637562.497,
+          "tid": "6ad85d0eeb498d3d53b0d347"
+        },
+        {
+          "name": "yd8107",
+          "score": 150,
+          "timestamp": 1792639489.777,
+          "tid": "6ad85d0eeb498d3d53b0d331"
+        }
+      ],
+      "title": "会说话的子域名",
+      "desc": "终端侧检测到某主机持续向陌生域名发起 DNS 查询，疑似 DNS 隐蔽隧道。正常查询与隧道查询混在一起，外带数据被拆成多段放在子域名中。请还原外带内容。\n\n下载附件：[attachments_25bed9ada01f45c923821e34538a37aa.zip](http://172.19.124.85/download/attachments_25bed9ada01f45c923821e34538a37aa.zip)",
+      "score": 150,
+      "tag": [
+        "流量分析"
+      ],
+      "total_solved": 30,
+      "solve_nth": 26,
+      "version": "alone",
+      "enable_submit_flag": true,
+      "scored": 150,
+      "pid": "6ad85d1aeb498d3d53b0d353",
+      "mock_flag": "flag{mock_b0d353}",
+      "attachment": "attachments_25bed9ada01f45c923821e34538a37aa.zip"
+    },
+    {
+      "err": null,
+      "msg": "success",
+      "top_solved": [
+        {
+          "name": "test",
+          "score": 150,
+          "timestamp": 1792568559.109,
+          "tid": "6ad85dcdeb498d3d53b0d38a"
+        },
+        {
+          "name": "yd4822",
+          "score": 150,
+          "timestamp": 1792635112.564,
+          "tid": "6ad85d0eeb498d3d53b0d33a"
+        },
+        {
+          "name": "yd4026",
+          "score": 150,
+          "timestamp": 1792637044.906,
+          "tid": "6ad85d0eeb498d3d53b0d343"
+        },
+        {
+          "name": "yd2614",
+          "score": 150,
+          "timestamp": 1792637562.003,
+          "tid": "6ad85d0eeb498d3d53b0d347"
+        },
+        {
+          "name": "yd4418",
+          "score": 150,
+          "timestamp": 1792638455.45,
+          "tid": "6ad85d0eeb498d3d53b0d32d"
+        },
+        {
+          "name": "yd8107",
+          "score": 150,
+          "timestamp": 1792639493.158,
+          "tid": "6ad85d0eeb498d3d53b0d331"
+        },
+        {
+          "name": "yd3619",
+          "score": 150,
+          "timestamp": 1792639493.241,
+          "tid": "6ad85d0eeb498d3d53b0d31f"
+        }
+      ],
+      "title": "明文快递",
+      "desc": "某公司安全部门在内网文件服务器旁路捕获了一段 HTTP 流量。有人下载了名为 `meeting-notes.zip` 的加密资料包，登录凭据和压缩包密码都留在了流里。请还原资料包并读取其中的 flag。\n\n下载附件：[attachments_ffb72cebc515cc0e1011138e58909457.zip](http://172.19.124.85/download/attachments_ffb72cebc515cc0e1011138e58909457.zip)",
+      "score": 150,
+      "tag": [
+        "流量分析"
+      ],
+      "total_solved": 30,
+      "solve_nth": 25,
+      "version": "alone",
+      "enable_submit_flag": true,
+      "scored": 150,
+      "pid": "6ad85d1aeb498d3d53b0d354",
+      "mock_flag": "flag{mock_b0d354}",
+      "attachment": "attachments_ffb72cebc515cc0e1011138e58909457.zip"
+    },
+    {
+      "err": null,
+      "msg": "success",
+      "top_solved": [
+        {
+          "name": "test",
+          "score": 150,
+          "timestamp": 1792568622.696,
+          "tid": "6ad85dcdeb498d3d53b0d38a"
+        },
+        {
+          "name": "yd4822",
+          "score": 150,
+          "timestamp": 1792635116.944,
+          "tid": "6ad85d0eeb498d3d53b0d33a"
+        },
+        {
+          "name": "yd3619",
+          "score": 150,
+          "timestamp": 1792635981.842,
+          "tid": "6ad85d0eeb498d3d53b0d31f"
+        },
+        {
+          "name": "yd4026",
+          "score": 150,
+          "timestamp": 1792637065.716,
+          "tid": "6ad85d0eeb498d3d53b0d343"
+        },
+        {
+          "name": "yd4418",
+          "score": 150,
+          "timestamp": 1792637210.656,
+          "tid": "6ad85d0eeb498d3d53b0d32d"
+        },
+        {
+          "name": "yd2614",
+          "score": 150,
+          "timestamp": 1792637561.509,
+          "tid": "6ad85d0eeb498d3d53b0d347"
+        },
+        {
+          "name": "yd8107",
+          "score": 150,
+          "timestamp": 1792639497.173,
+          "tid": "6ad85d0eeb498d3d53b0d331"
+        }
+      ],
+      "title": "代理不说谎",
+      "desc": "运维发现 `web01` 可能失陷。现提供 `web01` 的 `auth.log` 和公司出口代理的 `proxy.log`。攻击者通过 SSH 进入后，利用主机把数据外带到外部地址。请结合两份日志还原被外带的内容。\n\n下载附件：[attachments_44b36d7aa0c0278fb682a6635c3785a4.zip](http://172.19.124.85/download/attachments_44b36d7aa0c0278fb682a6635c3785a4.zip)",
+      "score": 150,
+      "tag": [
+        "日志分析"
+      ],
+      "total_solved": 30,
+      "solve_nth": 26,
+      "version": "alone",
+      "enable_submit_flag": true,
+      "scored": 150,
+      "pid": "6ad85d1aeb498d3d53b0d355",
+      "mock_flag": "flag{mock_b0d355}",
+      "attachment": "attachments_44b36d7aa0c0278fb682a6635c3785a4.zip"
+    }
+  ]
+}
