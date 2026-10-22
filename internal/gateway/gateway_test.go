@@ -238,3 +238,21 @@ func TestChatWritesModelAuditRecord(t *testing.T) {
 		t.Fatal("audit log leaked API key")
 	}
 }
+
+func TestChatRejectsTruncatedResponse(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"partial\":"},"finish_reason":"length"}],"usage":{"completion_tokens":4096,"total_tokens":4096}}`)
+	}))
+	defer srv.Close()
+	c, err := New(Config{APIKey: "k", BaseURL: srv.URL})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, usage, err := c.Chat(context.Background(), "s", "u", 4096)
+	if !errors.Is(err, ErrTruncated) {
+		t.Fatalf("want ErrTruncated, got %v", err)
+	}
+	if usage.CompletionTokens != 4096 {
+		t.Fatalf("usage lost on truncation: %+v", usage)
+	}
+}

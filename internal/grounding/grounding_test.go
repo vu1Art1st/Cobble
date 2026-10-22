@@ -52,3 +52,21 @@ func TestGateWithPolicyUsesChallengeDescriptionAsAuthority(t *testing.T) {
 		t.Fatalf("non-explicit policy should accept both known formats: %v", err)
 	}
 }
+
+func TestGateWithPolicySupportsArbitraryTemplateAndDerivedBody(t *testing.T) {
+	body := "4d0000000006010600000bb8"
+	evidence := []string{"payload dump: 2 " + body}
+	policy := ParsePolicy("找到上述 Data 层 HEX 后，用 abc{} 包裹提交")
+	if !policy.Explicit {
+		t.Fatal("abc{} format was not recognized")
+	}
+	if err := GateWithPolicy("abc{"+body+"}", evidence, policy); err != nil {
+		t.Fatalf("derived literal body rejected: %v", err)
+	}
+	if err := GateWithPolicy("abc{deadbeef}", evidence, policy); err == nil {
+		t.Fatal("ungrounded derived body accepted")
+	}
+	if err := GateWithPolicy("flag{"+body+"}", evidence, policy); err == nil {
+		t.Fatal("wrong wrapper accepted")
+	}
+}

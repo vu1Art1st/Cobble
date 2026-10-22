@@ -4,15 +4,20 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"math/rand/v2"
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 )
+
+// ErrTruncated means the provider stopped because max output tokens was reached.
+var ErrTruncated = errors.New("gateway: response truncated at max tokens")
 
 // Message is one chat-completions message.
 type Message struct {
@@ -161,6 +166,9 @@ func (c *Client) Chat(ctx context.Context, system, user string, maxTokens int) (
 		}
 		if len(cr.Choices) == 0 {
 			return "", Usage{}, fmt.Errorf("gateway: empty choices")
+		}
+		if strings.EqualFold(cr.Choices[0].FinishReason, "length") {
+			return "", cr.Usage, fmt.Errorf("%w (max_tokens=%d)", ErrTruncated, maxTokens)
 		}
 		return cr.Choices[0].Message.Content, cr.Usage, nil
 	}

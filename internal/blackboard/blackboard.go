@@ -884,3 +884,27 @@ func (b *Blackboard) MetricsSummary() (MetricsSummary, error) {
 	m.TotalActions = m.ToolMetrics
 	return m, nil
 }
+
+// ListArtifactChunks returns chunks for one artifact in ordinal order.
+func (b *Blackboard) ListArtifactChunks(artifactID string, limit, offset int) ([]ArtifactChunk, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	rows, err := b.db.Query(`SELECT id, artifact_id, challenge_id, ordinal, start_offset, end_offset, text, tags FROM artifact_chunks WHERE artifact_id=? ORDER BY ordinal LIMIT ? OFFSET ?`, artifactID, limit, offset)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ArtifactChunk
+	for rows.Next() {
+		var c ArtifactChunk
+		if err := rows.Scan(&c.ID, &c.ArtifactID, &c.ChallengeID, &c.Ordinal, &c.StartOffset, &c.EndOffset, &c.Text, &c.Tags); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}

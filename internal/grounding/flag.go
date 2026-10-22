@@ -6,72 +6,115 @@ import (
 	"strings"
 )
 
-// Known submission formats. The challenge description remains the only
-// authority when it explicitly states a format; these patterns are defaults
-// for contest platforms that do not provide a hint.
 var (
-	braceFlagRe  = regexp.MustCompile(`(?i)\b(?:flag|ctf)\{[^{}\r\n]{1,200}\}`)
-	poaFlagRe    = regexp.MustCompile(`(?i)\bpoa(?:::|\x{ff1a}\x{ff1a})[a-z0-9][a-z0-9_.:/+=-]{0,199}`)
-	formatHintRe = regexp.MustCompile(`(?i)(?:flag|answer|\x{7b54}\x{6848}|\x{63d0}\x{4ea4}\x{683c}\x{5f0f}|submission format)[^.\n]{0,32}(?:format|\x{683c}\x{5f0f}|\x{4e3a}|\x{662f}|:|\x{ff1a})`)
+	braceSpecRe  = regexp.MustCompile(`(?i)\b([a-z][a-z0-9_.:/+\-]{0,31})\{([^{}\r\n]{0,200})\}`)
+	poaSpecRe    = regexp.MustCompile(`(?i)\b(poa(?:::|\x{ff1a}\x{ff1a}))([a-z0-9][a-z0-9_.:/+=\-]{0,199})`)
+	formatHintRe = regexp.MustCompile(`(?i)(?:(?:flag|answer|submission)\s*format|\x{63d0}\x{4ea4}\x{683c}\x{5f0f}|\x{7b54}\x{6848}\x{683c}\x{5f0f}|\x{683c}\x{5f0f}|\x{5305}\x{88f9}|wrap)`)
 )
 
-// Policy captures the authoritative flag shape for one challenge. An
-// Explicit policy is derived only from the challenge description. If the
-// description does not explicitly describe a format, Cobble accepts either of
-// the known defaults but still requires literal evidence grounding.
+// FormatSpec is one authoritative submission template extracted from the
+// challenge description. Body must still be grounded in raw evidence.
+type FormatSpec struct {
+	ID      string
+	Prefix  string
+	Suffix  string
+	Example string
+}
+
+// Policy captures the authoritative submission shape for one challenge.
 type Policy struct {
 	Explicit bool
 	Examples []string
+	Specs    []FormatSpec
 }
 
-// ParsePolicy extracts an explicit format from challenge text. Ordinary
-// occurrences of flag-shaped values in attachments are not enough to make the
-// policy explicit: the statement must say that this is the flag/answer format.
+func addSpec(seen map[string]bool, specs *[]FormatSpec, examples *[]string, prefix, suffix, example string) {
+	key := prefix + "\x00" + suffix
+	if seen[key] {
+		return
+	}
+	seen[key] = true
+	*specs = append(*specs, FormatSpec{
+		ID:      fmt.Sprintf("fmt_%d", len(*specs)+1),
+		Prefix:  prefix,
+		Suffix:  suffix,
+		Example: example,
+	})
+	if example != "" {
+		*examples = append(*examples, example)
+	}
+}
+
+// ParsePolicy extracts generic wrapper templates from challenge text. It does
+// not hardcode flag/ctf: abc{<body>}, flag{<body>}, poa::<body>, and similar
+// explicit wrappers all become FormatSpec entries.
 func ParsePolicy(text string) Policy {
-	normalized := strings.NewReplacer("\uFF1A", ":", "\uFF0C", ",").Replace(text)
+	normalized := strings.NewReplacer("\uFF1A", ":", "\uFF0C", ",", "\u3002", ".").Replace(text)
 	if !formatHintRe.MatchString(normalized) {
 		return Policy{}
 	}
-	brace := braceFlagRe.FindAllString(normalized, -1)
-	poa := poaFlagRe.FindAllString(normalized, -1)
 	seen := make(map[string]bool)
+	var specs []FormatSpec
 	var examples []string
-	for _, example := range append(brace, poa...) {
-		if !seen[example] {
-			seen[example] = true
-			examples = append(examples, example)
-		}
+	for _, m := range braceSpecRe.FindAllStringSubmatch(normalized, -1) {
+		prefix := m[1] + "{"
+		example := m[0]
+		addSpec(seen, &specs, &examples, prefix, "}", example)
 	}
-	if len(examples) == 0 {
+	for _, m := range poaSpecRe.FindAllStringSubmatch(normalized, -1) {
+		prefix := strings.ReplaceAll(m[1], "\uFF1A", ":")
+		addSpec(seen, &specs, &examples, prefix, "", m[0])
+	}
+	if len(specs) == 0 {
 		return Policy{}
 	}
-	return Policy{Explicit: true, Examples: examples}
+	return Policy{Explicit: true, Examples: examples, Specs: specs}
 }
 
-// Match checks the candidate against the policy. A non-explicit policy accepts
-// either known format; an explicit policy accepts only the formats stated by
-// the challenge description.
-func normalizePoa(s string) string {
-	return strings.ReplaceAll(s, "\uFF1A\uFF1A", "::")
+// Match checks a candidate against any authoritative template.
+func normalizePunctuation(s string) string {
+	return strings.ReplaceAll(strings.ReplaceAll(s, "\uFF1A", ":"), "\u3002", ".")
 }
 
 func (p Policy) Match(candidate string) bool {
-	if p.Explicit {
-		for _, example := range p.Examples {
-			if braceFlagRe.MatchString(example) && braceFlagRe.MatchString(candidate) {
-				return true
-			}
-			if poaFlagRe.MatchString(normalizePoa(example)) && poaFlagRe.MatchString(normalizePoa(candidate)) {
-				return true
-			}
-		}
-		return false
+	candidate = normalizePunctuation(candidate)
+	if !p.Explicit {
+		return defaultBrace(candidate) || defaultPoa(candidate)
 	}
-	return braceFlagRe.MatchString(candidate) || poaFlagRe.MatchString(normalizePoa(candidate))
+	for _, spec := range p.Specs {
+		if body, ok := spec.Body(candidate); ok && len(body) >= 4 {
+			return true
+		}
+	}
+	return false
 }
 
-// GateWithPolicy adds the challenge's authoritative shape to the literal
-// evidence gate. Platform acceptance remains the final authority.
+// Body returns the literal body if candidate matches this template.
+func (s FormatSpec) Body(candidate string) (string, bool) {
+	candidate = normalizePunctuation(candidate)
+	if !strings.HasPrefix(candidate, s.Prefix) {
+		return "", false
+	}
+	if !strings.HasSuffix(candidate, s.Suffix) {
+		return "", false
+	}
+	body := candidate[len(s.Prefix) : len(candidate)-len(s.Suffix)]
+	if strings.TrimSpace(body) == "" || strings.ContainsAny(body, " \t\r\n") {
+		return "", false
+	}
+	return body, true
+}
+
+func defaultBrace(candidate string) bool {
+	return strings.HasPrefix(strings.ToLower(candidate), "flag{") || strings.HasPrefix(strings.ToLower(candidate), "ctf{")
+}
+
+func defaultPoa(candidate string) bool {
+	return strings.HasPrefix(strings.ToLower(candidate), "poa::")
+}
+
+// GateWithPolicy accepts either a literal full flag or a template-derived flag
+// whose literal body appears verbatim in recorded evidence.
 func GateWithPolicy(flag string, evidence []string, policy Policy) error {
 	if err := Validate(flag); err != nil {
 		return err
@@ -82,18 +125,32 @@ func GateWithPolicy(flag string, evidence []string, policy Policy) error {
 		}
 		return fmt.Errorf("flag %q does not match a known submission format", flag)
 	}
-	if !AppearsIn(flag, evidence) {
-		return fmt.Errorf("flag %q not grounded in facts or tool output", flag)
+	normalized := normalizePunctuation(flag)
+	if AppearsIn(flag, evidence) || AppearsIn(normalized, evidence) {
+		return nil
 	}
-	return nil
+	for _, spec := range policy.Specs {
+		body, ok := spec.Body(flag)
+		if !ok || len(body) < 4 {
+			continue
+		}
+		if AppearsIn(body, evidence) {
+			return nil
+		}
+	}
+	return fmt.Errorf("flag %q not grounded: full flag or derived literal body not found in evidence", flag)
 }
 
-// FlagRules renders the explicit challenge rule for model prompts. It returns
-// an empty string when the description does not explicitly define a format.
+// FlagRules renders generic template guidance for model prompts.
 func FlagRules(text string) string {
 	p := ParsePolicy(text)
 	if !p.Explicit {
 		return ""
 	}
-	return "Use exactly this submission format: " + strings.Join(p.Examples, " or ")
+	var wrappers []string
+	for _, spec := range p.Specs {
+		wrappers = append(wrappers, spec.Prefix+"<literal body>"+spec.Suffix)
+	}
+	return "Use exactly this submission format: " + strings.Join(wrappers, " or ") +
+		". A derived flag is allowed only when <literal body> appears verbatim in raw evidence."
 }

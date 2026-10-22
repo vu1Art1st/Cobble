@@ -323,7 +323,7 @@ func (o *Orchestrator) systemPrompt() string {
 		"- python_script is a general compute primitive: use it for parsing, decoding, arithmetic, field transformation, and custom file formats.",
 		"- A missing specialized tool is not a reason to abandon; check whether python_script can solve the step first.",
 		"- After extracting an archive, use the extracted file path from the high-value evidence facts; never pass the original archive to a capture parser.",
-		"- Only propose candidate_flags after a flag-shaped value appears literally in observed tool evidence.",
+		"- A candidate_flag may be a literal flag or a derived flag. For derived flags, the wrapper must match the authoritative format and the literal body inside it must appear verbatim in observed evidence.",
 		"- The challenge's explicit flag format is authoritative; otherwise known formats are flag{...} and poa::...",
 		"- Keep reasoning under 120 words; keep payloads small and precise.",
 	}

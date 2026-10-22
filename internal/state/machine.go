@@ -32,26 +32,28 @@ type PlatformClient interface {
 
 // MachineConfig configures the round machine.
 type MachineConfig struct {
-	Workdir           string
-	RoundDuration     time.Duration
-	WrapUpLead        time.Duration
-	PollInterval      time.Duration
-	MaxReasonPerRound int
+	Workdir              string
+	RoundDuration        time.Duration
+	WrapUpLead           time.Duration
+	PollInterval         time.Duration
+	MaxReasonPerRound    int
+	MaxIdleReasonRetries int
 }
 
 // Machine runs one full round. All state lives in SQLite, so a kill -9 just
 // means starting a new Machine with the same database: challenges, intents,
 // facts, tool runs, and the submission ledger survive.
 type Machine struct {
-	Platform       PlatformClient
-	Board          *blackboard.Blackboard
-	Orch           *Orchestrator
-	Exec           *worker.Executor
-	Cfg            MachineConfig
-	Logger         *slog.Logger
-	Session        *harness.SessionLog
-	Progress       *harness.Progress
-	progressCounts map[string]progressCounts
+	Platform           PlatformClient
+	Board              *blackboard.Blackboard
+	Orch               *Orchestrator
+	Exec               *worker.Executor
+	Cfg                MachineConfig
+	Logger             *slog.Logger
+	Session            *harness.SessionLog
+	Progress           *harness.Progress
+	progressCounts     map[string]progressCounts
+	idleReasonAttempts map[string]int
 }
 
 type progressCounts struct {
@@ -128,6 +130,9 @@ func (m *Machine) RunRound(ctx context.Context) error {
 			continue
 		}
 		if ok {
+			if m.idleReasonAttempts != nil {
+				m.idleReasonAttempts[it.ChallengeID] = 0
+			}
 			m.observeIntent(it)
 			// EXECUTE → REASON: drain an already-planned intent batch
 			// before asking the model for another plan. This avoids one
@@ -203,6 +208,11 @@ func (m *Machine) RunRound(ctx context.Context) error {
 		} else if terminal {
 			m.Logger.Info("no active challenges; stopping round early")
 			return m.endRound()
+		}
+		if !ok && m.Cfg.MaxIdleReasonRetries > 0 {
+			if m.tryIdleReason(ctx, inputs, details, &reasons, recoveryAttempts) {
+				continue
+			}
 		}
 		time.Sleep(m.Cfg.PollInterval)
 	}
@@ -284,6 +294,37 @@ func (m *Machine) noActiveChallenges() (bool, error) {
 		return false, err
 	}
 	return len(active) == 0, nil
+}
+
+func (m *Machine) tryIdleReason(ctx context.Context, inputs map[string]ChallengeInput, details map[string]*platform.ChallengeDetail, reasons *int, recoveryAttempts map[string]int) bool {
+	if m.idleReasonAttempts == nil {
+		m.idleReasonAttempts = make(map[string]int)
+	}
+	for pid, input := range inputs {
+		if *reasons >= m.Cfg.MaxReasonPerRound {
+			return false
+		}
+		accepted, err := m.Board.HasAcceptedSubmission(pid)
+		if err != nil || accepted {
+			continue
+		}
+		if d := details[pid]; d == nil || !d.EnableSubmitFlag {
+			continue
+		}
+		if m.idleReasonAttempts[pid] >= m.Cfg.MaxIdleReasonRetries {
+			continue
+		}
+		m.idleReasonAttempts[pid]++
+		*reasons++
+		if err := m.reasonWithRecovery(ctx, input, recoveryAttempts); err != nil {
+			m.Logger.Warn("idle reason", "pid", pid, "attempt", m.idleReasonAttempts[pid], "err", err)
+			continue
+		}
+		if pending, err := m.Board.HasPendingIntents(); err == nil && pending {
+			return true
+		}
+	}
+	return false
 }
 
 // reasonWithRecovery runs a normal reason pass. If only that challenge's
@@ -484,7 +525,7 @@ func (m *Machine) observeIntent(it blackboard.Intent) {
 	})
 	if m.Session != nil {
 		_ = m.Session.Append("tool/result", it.ChallengeID, map[string]any{
-			"intent_id": it.ID, "kind": it.Kind, "status": it.Status,
+			"intent_id": it.ID, "kind": it.Kind, "status": "finished",
 			"yielded": yielded, "new_facts": facts - before.facts, "new_artifacts": arts - before.artifacts,
 		})
 	}
