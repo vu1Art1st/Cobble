@@ -14,7 +14,9 @@ import (
 	"time"
 
 	"cobble/internal/blackboard"
+	"cobble/internal/gateway"
 	"cobble/internal/platform"
+	"cobble/internal/skills"
 	"cobble/internal/state"
 	"cobble/internal/tools"
 	"cobble/internal/worker"
@@ -48,6 +50,7 @@ func main() {
 		dbPath      = fs.String("db", "cobble.db", "SQLite database path")
 		workerPath  = fs.String("worker", "worker/main.py", "Python worker script")
 		toolsPath   = fs.String("tools", "tools/manifest.json", "tool whitelist manifest")
+		skillsPath  = fs.String("skills", "skills/manifest.json", "skill card manifest")
 		interpreter = fs.String("python", "python3", "Python interpreter")
 		statePath   = fs.String("state", "state.json", "heartbeat state file path")
 		pollEvery   = fs.Duration("poll", 2*time.Second, "pending-intent poll interval")
@@ -165,10 +168,96 @@ func main() {
 		}
 		logger.Info("platform check ok", "problems", len(problems), "logins", pc.LoginCount())
 
+	case "run":
+		// Full autonomous round: everything from environment, no stdin.
+		toolManifest, err := tools.LoadManifest(*toolsPath)
+		if err != nil {
+			logger.Error("load tool manifest", "err", err)
+			os.Exit(1)
+		}
+		gw, err := gateway.New(gateway.Config{
+			APIKey:  os.Getenv("COBBLE_MODEL_API_KEY"),
+			BaseURL: os.Getenv("COBBLE_MODEL_BASE_URL"),
+			Model:   os.Getenv("COBBLE_MODEL"),
+		})
+		if err != nil {
+			logger.Error("gateway config", "err", err)
+			os.Exit(1)
+		}
+		pc, err := platform.New(platform.Config{
+			BaseURL:    os.Getenv("COBBLE_PLATFORM_URL"),
+			UID:        os.Getenv("COBBLE_UID"),
+			Password:   os.Getenv("COBBLE_PASSWORD"),
+			CookiePath: envOr("COBBLE_COOKIE_PATH", "cookies.json"),
+			AllowHosts: splitCSV(os.Getenv("COBBLE_ALLOW_HOSTS")),
+		})
+		if err != nil {
+			logger.Error("platform config", "err", err)
+			os.Exit(1)
+		}
+		skillManifest, err := skills.LoadManifest(*skillsPath)
+		if err != nil {
+			logger.Error("skills manifest", "err", err)
+			os.Exit(1)
+		}
+		totalBudget := 100000
+		if v := os.Getenv("COBBLE_TOKEN_BUDGET"); v != "" {
+			fmt.Sscanf(v, "%d", &totalBudget)
+		}
+		budget := gateway.NewBudget(totalBudget)
+		self, _ := os.Executable()
+		workdir := envOr("COBBLE_WORKDIR", ".")
+		roundMinutes := 90
+		if v := os.Getenv("COBBLE_ROUND_MINUTES"); v != "" {
+			fmt.Sscanf(v, "%d", &roundMinutes)
+		}
+		mach := &state.Machine{
+			Platform: pc,
+			Board:    bb,
+			Orch: &state.Orchestrator{
+				Board:  bb,
+				Model:  gw,
+				Budget: budget,
+				Skills: skillManifest,
+				Logger: logger,
+			},
+			Exec: &worker.Executor{
+				Opts: worker.ExecutorOptions{
+					Self: self, Script: *workerPath, Interpreter: *interpreter,
+					DefaultTimeout: 30 * time.Second, DefaultMemMB: 300, DefaultCPUSec: 60,
+					MaxAttempts: *maxAttempts, Tools: toolManifest,
+				},
+				Board:  bb,
+				Logger: logger,
+			},
+			Cfg: state.MachineConfig{
+				Workdir:           workdir,
+				RoundDuration:     time.Duration(roundMinutes) * time.Minute,
+				WrapUpLead:        5 * time.Minute,
+				PollInterval:      2 * time.Second,
+				MaxReasonPerRound: 64,
+			},
+			Logger: logger,
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if err := mach.RunRound(ctx); err != nil {
+			logger.Error("round failed", "err", err)
+			os.Exit(1)
+		}
+
 	default:
 		fmt.Fprintf(os.Stderr, "unknown subcommand %q\n", fs.Arg(0))
 		os.Exit(2)
 	}
+}
+
+// skillsPathFlag returns the -skills flag value (defaults to skills/manifest.json).
+func skillsPathFlag(fs *flag.FlagSet) string {
+	if f := fs.Lookup("skills"); f != nil {
+		return f.Value.String()
+	}
+	return "skills/manifest.json"
 }
 
 func envOr(key, def string) string {

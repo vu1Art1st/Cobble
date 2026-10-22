@@ -23,6 +23,12 @@ type Problem struct {
 	Raw   json.RawMessage `json:"-"`
 }
 
+// Attachment is one downloadable file referenced by a challenge.
+type Attachment struct {
+	URL  string `json:"url"`
+	Name string `json:"name"`
+}
+
 // ChallengeDetail is the typed projection of /api/challenge/query.
 type ChallengeDetail struct {
 	PID              string          `json:"pid"`
@@ -31,6 +37,7 @@ type ChallengeDetail struct {
 	Score            int             `json:"score"`
 	Tags             []string        `json:"tags"`
 	EnableSubmitFlag bool            `json:"enable_submit_flag"`
+	Attachments      []Attachment    `json:"attachments"`
 	Raw              json.RawMessage `json:"-"`
 }
 

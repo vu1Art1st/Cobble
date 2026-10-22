@@ -118,7 +118,7 @@ func (b *Blackboard) migrate() error {
 	} else if err != nil {
 		return err
 	}
-	if version == "2" {
+	if version >= "3" {
 		return nil
 	}
 
@@ -168,6 +168,27 @@ func (b *Blackboard) migrate() error {
 	for _, s := range stmts {
 		if _, err := b.db.Exec(s); err != nil {
 			return fmt.Errorf("migrate to v2: %w", err)
+		}
+	}
+	version = "2"
+
+	// v3: submissions ledger for kill-safe dedup (never resubmit an
+	// accepted flag after a crash/restart).
+	stmts3 := []string{
+		`CREATE TABLE IF NOT EXISTS submissions (
+			id           INTEGER PRIMARY KEY AUTOINCREMENT,
+			challenge_id TEXT NOT NULL,
+			flag         TEXT NOT NULL,
+			status       TEXT NOT NULL DEFAULT 'submitted',
+			score        INTEGER NOT NULL DEFAULT 0,
+			created_at   INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_submissions_challenge ON submissions(challenge_id, status)`,
+		`UPDATE meta SET value='3' WHERE key='schema_version'`,
+	}
+	for _, s := range stmts3 {
+		if _, err := b.db.Exec(s); err != nil {
+			return fmt.Errorf("migrate to v3: %w", err)
 		}
 	}
 	return nil
@@ -399,4 +420,47 @@ func (b *Blackboard) RecordToolRun(r ToolRun) error {
 		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 		r.ChallengeID, r.IntentID, r.Tool, r.ExitCode, r.StdoutBytes, r.StderrBytes, r.RSSKB, r.DurationMS, time.Now().Unix())
 	return err
+}
+
+// ---- submissions ----
+
+// AddSubmission records a flag submission attempt (before sending it).
+func (b *Blackboard) AddSubmission(challengeID, flag string) (int64, error) {
+	res, err := b.db.Exec(`INSERT INTO submissions(challenge_id, flag, status, score, created_at) VALUES(?, ?, 'submitted', 0, ?)`,
+		challengeID, flag, time.Now().Unix())
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// UpdateSubmission records the outcome of a submission attempt.
+func (b *Blackboard) UpdateSubmission(id int64, status string, score int) error {
+	_, err := b.db.Exec(`UPDATE submissions SET status=?, score=? WHERE id=?`, status, score, id)
+	return err
+}
+
+// Submission is one ledger row.
+type Submission struct {
+	ID          int64  `json:"id"`
+	ChallengeID string `json:"challenge_id"`
+	Flag        string `json:"flag"`
+	Status      string `json:"status"`
+	Score       int    `json:"score"`
+	CreatedAt   int64  `json:"created_at"`
+}
+
+// HasAcceptedSubmission reports whether the challenge already has an accepted
+// flag (used to never double-submit after a crash).
+func (b *Blackboard) HasAcceptedSubmission(challengeID string) (bool, error) {
+	var n int
+	err := b.db.QueryRow(`SELECT COUNT(*) FROM submissions WHERE challenge_id=? AND status='accepted'`, challengeID).Scan(&n)
+	return n > 0, err
+}
+
+// WasFlagSubmitted reports whether this exact flag was already tried.
+func (b *Blackboard) WasFlagSubmitted(challengeID, flag string) (bool, error) {
+	var n int
+	err := b.db.QueryRow(`SELECT COUNT(*) FROM submissions WHERE challenge_id=? AND flag=?`, challengeID, flag).Scan(&n)
+	return n > 0, err
 }

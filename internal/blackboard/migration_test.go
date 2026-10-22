@@ -53,7 +53,7 @@ VALUES('echo', '{"x":1}', 'done', 1, 111, 111);
 		t.Fatalf("legacy row not preserved: %+v", intents)
 	}
 	var version string
-	if err := b.db.QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil || version != "2" {
+	if err := b.db.QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil || version != "3" {
 		t.Fatalf("schema version=%q err=%v", version, err)
 	}
 	// New tables are usable.
