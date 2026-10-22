@@ -85,8 +85,9 @@ sleep 30
 if ! grep -q "rc=137" "$TMP/supervisor.log"; then
   echo "supervisor did not record the crash:"; cat "$TMP/supervisor.log"; kill "$SUP_PID"; exit 1
 fi
-if ! pgrep -f "$BIN -db $SUP_DB" >/dev/null 2>&1; then
-  echo "supervisor did not restart the agent:"; cat "$TMP/supervisor.log"; kill "$SUP_PID"; exit 1
+restarts_after_crash="$(awk '/rc=137/{seen=1; next} seen && /starting cobble round/{n++} END{print n+0}' "$TMP/supervisor.log")"
+if [ "${restarts_after_crash:-0}" -lt 1 ]; then
+  echo "supervisor did not restart the agent after crash:"; cat "$TMP/supervisor.log"; kill "$SUP_PID"; exit 1
 fi
 kill -TERM "$SUP_PID" 2>/dev/null || true
 sleep 1

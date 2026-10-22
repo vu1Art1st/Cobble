@@ -53,11 +53,41 @@ VALUES('echo', '{"x":1}', 'done', 1, 111, 111);
 		t.Fatalf("legacy row not preserved: %+v", intents)
 	}
 	var version string
-	if err := b.db.QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil || version != "3" {
+	if err := b.db.QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil || version != "5" {
 		t.Fatalf("schema version=%q err=%v", version, err)
 	}
 	// New tables are usable.
 	if err := b.UpsertChallenge(Challenge{PID: "65711f4e2b1c3d4e5f607182", Title: "t"}); err != nil {
 		t.Fatalf("challenges table: %v", err)
+	}
+}
+
+func TestMigrateV3ToV5AddsHarnessTables(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "v3.db")
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := `
+CREATE TABLE meta (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+INSERT INTO meta(key, value) VALUES('schema_version', '3');
+CREATE TABLE intents (id INTEGER PRIMARY KEY AUTOINCREMENT, kind TEXT NOT NULL, payload TEXT NOT NULL DEFAULT '{}', status TEXT NOT NULL DEFAULT 'pending', attempts INTEGER NOT NULL DEFAULT 0, result TEXT NOT NULL DEFAULT '', error TEXT NOT NULL DEFAULT '', created_at INTEGER NOT NULL, updated_at INTEGER NOT NULL, challenge_id TEXT NOT NULL DEFAULT '', direction TEXT NOT NULL DEFAULT '', lease_until INTEGER NOT NULL DEFAULT 0);
+CREATE TABLE submissions (id INTEGER PRIMARY KEY AUTOINCREMENT, challenge_id TEXT NOT NULL, flag TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'submitted', score INTEGER NOT NULL DEFAULT 0, created_at INTEGER NOT NULL);
+`
+	if _, err := db.Exec(base); err != nil {
+		t.Fatal(err)
+	}
+	db.Close()
+	b, err := Open(path)
+	if err != nil {
+		t.Fatalf("migrate v3: %v", err)
+	}
+	defer b.Close()
+	var version string
+	if err := b.db.QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil || version != "5" {
+		t.Fatalf("schema version=%q err=%v", version, err)
+	}
+	if _, err := b.AddArtifact(Artifact{ArtifactID: "a", ChallengeID: "p", Path: "/tmp/a"}); err != nil {
+		t.Fatal(err)
 	}
 }

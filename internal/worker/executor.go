@@ -2,13 +2,18 @@ package worker
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"log/slog"
+	"os"
+	"sort"
 	"strings"
 	"time"
 
 	"cobble/internal/blackboard"
+	"cobble/internal/harness"
 	"cobble/internal/tools"
 )
 
@@ -26,9 +31,10 @@ type ExecutorOptions struct {
 
 // Executor claims and runs one intent at a time through the sealed worker.
 type Executor struct {
-	Opts   ExecutorOptions
-	Board  *blackboard.Blackboard
-	Logger *slog.Logger
+	Opts    ExecutorOptions
+	Board   *blackboard.Blackboard
+	Session *harness.SessionLog
+	Logger  *slog.Logger
 }
 
 // ExecuteOne claims the oldest pending intent and runs it to a terminal
@@ -41,7 +47,18 @@ func (e *Executor) ExecuteOne(ctx context.Context) (blackboard.Intent, bool, err
 	if e.RejectNonWhitelisted(it) {
 		return it, true, nil
 	}
-	e.execute(ctx, it)
+	switch it.Kind {
+	case "read_evidence":
+		e.executeReadEvidence(it)
+	case "tool_schema":
+		e.executeToolSchema(it)
+	case "remember":
+		e.executeRemember(it)
+	case "recall":
+		e.executeRecall(it)
+	default:
+		e.execute(ctx, it)
+	}
 	return it, true, nil
 }
 
@@ -82,6 +99,7 @@ func (e *Executor) execute(ctx context.Context, it blackboard.Intent) {
 		if it.Kind == "run_tool" {
 			e.recordToolRun(it, res)
 			e.recordFact(it, res)
+			e.indexToolOutputs(it, res)
 		}
 	}
 }
@@ -192,5 +210,268 @@ func (e *Executor) recordFact(it blackboard.Intent, res RunResult) {
 	}
 	if err := e.Board.AddFact(it.ChallengeID, content, fmt.Sprintf("intent#%d", it.ID), 0.7); err != nil {
 		e.Logger.Error("record fact", "id", it.ID, "err", err)
+	}
+}
+
+func (e *Executor) executeToolSchema(it blackboard.Intent) {
+	var p struct {
+		Tool string `json:"tool"`
+	}
+	if err := json.Unmarshal([]byte(it.Payload), &p); err != nil || p.Tool == "" {
+		_ = e.Board.FailIntent(it.ID, "tool_schema requires {tool}")
+		return
+	}
+	tool, ok := e.Opts.Tools.Lookup(p.Tool)
+	if !ok {
+		_ = e.Board.FailIntent(it.ID, "tool_schema unknown tool: "+p.Tool)
+		return
+	}
+	result, _ := json.Marshal(map[string]any{
+		"tool": tool.Name, "category": tool.Category, "tags": tool.Tags,
+		"risk": tool.Risk, "timeout_s": tool.TimeoutS, "max_memory_mb": tool.MaxMemoryMB,
+		"input_schema": json.RawMessage(tool.InputSchema),
+	})
+	if err := e.Board.FinishIntent(it.ID, string(result)); err != nil {
+		e.Logger.Error("finish tool schema", "id", it.ID, "err", err)
+		return
+	}
+	if e.Session != nil {
+		_ = e.Session.Append("tool/schema", it.ChallengeID, map[string]any{"intent_id": it.ID, "tool": p.Tool})
+	}
+}
+
+func (e *Executor) executeReadEvidence(it blackboard.Intent) {
+	var p struct {
+		ArtifactID   string `json:"artifact_id"`
+		Query        string `json:"query"`
+		Tag          string `json:"tag"`
+		Offset       int    `json:"offset"`
+		Limit        int    `json:"limit"`
+		ContextLines int    `json:"context_lines"`
+	}
+	if err := json.Unmarshal([]byte(it.Payload), &p); err != nil {
+		_ = e.Board.FailIntent(it.ID, "read_evidence invalid payload")
+		return
+	}
+	chunks, err := e.Board.SearchArtifactChunksAdvanced(it.ChallengeID, p.Query, p.Tag, p.ArtifactID, p.Offset, p.Limit)
+	if err != nil {
+		_ = e.Board.FailIntent(it.ID, "read_evidence search: "+err.Error())
+		return
+	}
+	matches := make([]map[string]any, 0, len(chunks))
+	for _, c := range chunks {
+		if p.ArtifactID != "" && c.ArtifactID != p.ArtifactID {
+			continue
+		}
+		text := c.Text
+		if p.ContextLines > 0 {
+			text = trimLines(text, p.ContextLines)
+		}
+		matches = append(matches, map[string]any{
+			"artifact_id": c.ArtifactID, "ordinal": c.Ordinal,
+			"start_offset": c.StartOffset, "end_offset": c.EndOffset,
+			"tags": splitTags(c.Tags), "text": text, "tag": p.Tag, "offset": p.Offset,
+		})
+	}
+	result, _ := json.Marshal(map[string]any{"matches": matches, "query": p.Query, "artifact_id": p.ArtifactID})
+	if err := e.Board.FinishIntent(it.ID, string(result)); err != nil {
+		e.Logger.Error("finish read_evidence", "id", it.ID, "err", err)
+		return
+	}
+	if it.ChallengeID != "" {
+		content := fmt.Sprintf("evidence read query=%q artifact=%q matches=%d", p.Query, p.ArtifactID, len(matches))
+		_ = e.Board.AddFact(it.ChallengeID, content, fmt.Sprintf("intent#%d", it.ID), 0.65)
+	}
+	if e.Session != nil {
+		_ = e.Session.Append("evidence/read", it.ChallengeID, map[string]any{"intent_id": it.ID, "query": p.Query, "artifact_id": p.ArtifactID, "matches": len(matches)})
+	}
+}
+
+func (e *Executor) indexToolOutputs(it blackboard.Intent, res RunResult) {
+	if it.ChallengeID == "" {
+		return
+	}
+	var r struct {
+		Tool       string `json:"tool"`
+		StdoutPath string `json:"stdout_path"`
+		StderrPath string `json:"stderr_path"`
+	}
+	if err := json.Unmarshal(res.Result, &r); err != nil {
+		return
+	}
+	if r.StdoutPath != "" {
+		e.indexFile(it, "stdout", r.Tool, r.StdoutPath)
+	}
+	if r.StderrPath != "" {
+		e.indexFile(it, "stderr", r.Tool, r.StderrPath)
+	}
+}
+
+func (e *Executor) indexFile(it blackboard.Intent, stream, toolName, path string) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		e.Logger.Warn("index artifact read failed", "id", it.ID, "path", path, "err", err)
+		return
+	}
+	if len(data) > 1<<20 {
+		data = data[:1<<20]
+	}
+	sum := sha256.Sum256(data)
+	artifactID := fmt.Sprintf("intent-%d-%s-%s", it.ID, toolName, stream)
+	if _, err := e.Board.GetArtifact(artifactID); err == nil {
+		return
+	}
+	meta, _ := json.Marshal(map[string]any{"tool": toolName, "stream": stream})
+	if _, err := e.Board.AddArtifact(blackboard.Artifact{
+		ArtifactID: artifactID, ChallengeID: it.ChallengeID, IntentID: it.ID,
+		Kind: "tool_" + stream, Path: path, SHA256: hex.EncodeToString(sum[:]),
+		Bytes: int64(len(data)), Metadata: string(meta),
+	}); err != nil {
+		e.Logger.Warn("index artifact insert failed", "id", it.ID, "err", err)
+		return
+	}
+	for i, chunk := range chunkText(string(data), 64, 8192) {
+		_ = e.Board.AddArtifactChunk(blackboard.ArtifactChunk{
+			ArtifactID: artifactID, ChallengeID: it.ChallengeID, Ordinal: i,
+			StartOffset: chunk.start, EndOffset: chunk.end, Text: chunk.text,
+			Tags: strings.Join(tagsFor(chunk.text), ","),
+		})
+	}
+}
+
+type textChunk struct {
+	text       string
+	start, end int
+}
+
+func chunkText(s string, maxLines, maxBytes int) []textChunk {
+	if s == "" {
+		return nil
+	}
+	lines := strings.SplitAfter(s, "\n")
+	var out []textChunk
+	var b strings.Builder
+	start := 0
+	offset := 0
+	lineCount := 0
+	for _, line := range lines {
+		if b.Len() > 0 && (lineCount >= maxLines || b.Len()+len(line) > maxBytes) {
+			out = append(out, textChunk{text: b.String(), start: start, end: offset})
+			b.Reset()
+			start = offset
+			lineCount = 0
+		}
+		b.WriteString(line)
+		offset += len(line)
+		lineCount++
+	}
+	if b.Len() > 0 {
+		out = append(out, textChunk{text: b.String(), start: start, end: offset})
+	}
+	return out
+}
+
+func tagsFor(s string) []string {
+	low := strings.ToLower(s)
+	checks := map[string][]string{
+		"flag":       {"flag{"},
+		"credential": {"authorization", "password", "passwd", "secret", "token", "api_key"},
+		"url":        {"http://", "https://"},
+		"path":       {"/home/", "/tmp/", "c:\\"},
+		"base64":     {"base64"},
+		"hex":        {"deadbeef", "0x"},
+		"archive":    {".zip", ".tar", ".gz", ".7z"},
+		"pcap":       {".pcap", "wireshark"},
+		"error":      {"error", "traceback", "exception", "failed"},
+	}
+	var out []string
+	for tag, needles := range checks {
+		for _, needle := range needles {
+			if strings.Contains(low, needle) {
+				out = append(out, tag)
+				break
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+func splitTags(s string) []string {
+	if s == "" {
+		return nil
+	}
+	parts := strings.Split(s, ",")
+	out := parts[:0]
+	for _, p := range parts {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+func trimLines(s string, max int) string {
+	if max <= 0 {
+		return s
+	}
+	lines := strings.SplitAfter(s, "\n")
+	if len(lines) <= max {
+		return s
+	}
+	return strings.Join(lines[:max], "")
+}
+
+func (e *Executor) executeRemember(it blackboard.Intent) {
+	var p struct {
+		Kind    string `json:"kind"`
+		Scope   string `json:"scope"`
+		Content string `json:"content"`
+		Source  string `json:"source"`
+	}
+	if err := json.Unmarshal([]byte(it.Payload), &p); err != nil || strings.TrimSpace(p.Content) == "" {
+		_ = e.Board.FailIntent(it.ID, "remember requires content")
+		return
+	}
+	if p.Kind == "" {
+		p.Kind = "method"
+	}
+	if p.Scope == "" {
+		p.Scope = "global"
+	}
+	mem := blackboard.Memory{Kind: p.Kind, Scope: p.Scope, Content: p.Content, Source: p.Source, SHA256: harness.StableHash(p.Content)}
+	if err := e.Board.AddMemory(mem); err != nil {
+		_ = e.Board.FailIntent(it.ID, "remember: "+err.Error())
+		return
+	}
+	_ = e.Board.FinishIntent(it.ID, `{"stored":true}`)
+	if e.Session != nil {
+		_ = e.Session.Append("memory/remember", it.ChallengeID, map[string]any{"intent_id": it.ID, "scope": p.Scope, "kind": p.Kind, "sha256": mem.SHA256})
+	}
+}
+
+func (e *Executor) executeRecall(it blackboard.Intent) {
+	var p struct {
+		Query string `json:"query"`
+		Scope string `json:"scope"`
+		Limit int    `json:"limit"`
+	}
+	_ = json.Unmarshal([]byte(it.Payload), &p)
+	memories, err := e.Board.SearchMemories(p.Query, p.Scope, p.Limit)
+	if err != nil {
+		_ = e.Board.FailIntent(it.ID, "recall: "+err.Error())
+		return
+	}
+	result, _ := json.Marshal(map[string]any{"memories": memories})
+	_ = e.Board.FinishIntent(it.ID, string(result))
+	if it.ChallengeID != "" && len(memories) > 0 {
+		var lines []string
+		for _, m := range memories {
+			lines = append(lines, fmt.Sprintf("[%s/%s] %s", m.Kind, m.Scope, m.Content))
+		}
+		_ = e.Board.AddFact(it.ChallengeID, "recalled memories: "+strings.Join(lines, " | "), fmt.Sprintf("intent#%d", it.ID), 0.75)
+	}
+	if e.Session != nil {
+		_ = e.Session.Append("memory/recall", it.ChallengeID, map[string]any{"intent_id": it.ID, "query": p.Query, "scope": p.Scope, "matches": len(memories)})
 	}
 }
