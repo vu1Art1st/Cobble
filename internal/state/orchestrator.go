@@ -203,18 +203,12 @@ func (o *Orchestrator) applyPlan(plan *gateway.ModelPlan) error {
 				o.abandon(cv.PID, "model verdict continue without a next action")
 				continue
 			}
+			ordered, err := orderIntents(cv.NewIntents)
+			if err != nil {
+				return err
+			}
 			queued := make(map[string]int64)
-			for _, pi := range cv.NewIntents {
-				if pi.ID != "" {
-					if _, exists := queued[pi.ID]; exists {
-						return fmt.Errorf("apply plan: duplicate intent id %q", pi.ID)
-					}
-				}
-				for _, dep := range pi.DependsOn {
-					if _, ok := queued[dep]; !ok {
-						return fmt.Errorf("apply plan: intent %q depends on unknown/not-yet-queued %q", pi.ID, dep)
-					}
-				}
+			for _, pi := range ordered {
 				if o.Progress != nil {
 					if _, ok := o.Progress.Allow(cv.PID, pi.Kind, string(pi.Payload)); !ok {
 						_ = o.Board.AddFact(cv.PID, fmt.Sprintf("duplicate action suppressed: kind=%s payload=%s", pi.Kind, trimForFact(string(pi.Payload), 240)), "progress", 0.8)
@@ -240,6 +234,54 @@ func (o *Orchestrator) applyPlan(plan *gateway.ModelPlan) error {
 		}
 	}
 	return nil
+}
+
+func orderIntents(intents []gateway.PlannedIntent) ([]gateway.PlannedIntent, error) {
+	byID := make(map[string]gateway.PlannedIntent, len(intents))
+	for _, pi := range intents {
+		if pi.ID != "" {
+			if _, exists := byID[pi.ID]; exists {
+				return nil, fmt.Errorf("apply plan: duplicate intent id %q", pi.ID)
+			}
+			byID[pi.ID] = pi
+		}
+	}
+	for _, pi := range intents {
+		for _, dep := range pi.DependsOn {
+			if _, ok := byID[dep]; !ok {
+				return nil, fmt.Errorf("apply plan: intent %q depends on unknown %q", pi.ID, dep)
+			}
+		}
+	}
+	done := make(map[string]bool, len(intents))
+	out := make([]gateway.PlannedIntent, 0, len(intents))
+	for len(out) < len(intents) {
+		progress := false
+		for _, pi := range intents {
+			if pi.ID != "" && done[pi.ID] {
+				continue
+			}
+			ready := true
+			for _, dep := range pi.DependsOn {
+				if !done[dep] {
+					ready = false
+					break
+				}
+			}
+			if !ready {
+				continue
+			}
+			out = append(out, pi)
+			if pi.ID != "" {
+				done[pi.ID] = true
+			}
+			progress = true
+		}
+		if !progress {
+			return nil, fmt.Errorf("apply plan: dependency cycle or unresolved dependency")
+		}
+	}
+	return out, nil
 }
 
 func (o *Orchestrator) abandon(pid, reason string) {

@@ -65,13 +65,33 @@ func ParsePlan(data []byte) (*ModelPlan, error) {
 		}
 		for j, pi := range cv.NewIntents {
 			if !validDirections[pi.Direction] {
-				return nil, fmt.Errorf("gateway: challenge[%d].intent[%d] bad direction %q", i, j, pi.Direction)
+				switch pi.Kind {
+				case "run_tool":
+					pi.Direction = "explore"
+				default:
+					pi.Direction = "reason"
+				}
+				cv.NewIntents[j] = pi
 			}
 			if pi.Kind == "" {
 				return nil, fmt.Errorf("gateway: challenge[%d].intent[%d] missing kind", i, j)
 			}
 			if !validActionKinds[pi.Kind] {
-				return nil, fmt.Errorf("gateway: challenge[%d].intent[%d] bad kind %q", i, j, pi.Kind)
+				toolName := pi.Kind
+				var probe map[string]any
+				if err := json.Unmarshal(pi.Payload, &probe); err == nil {
+					if _, hasTool := probe["tool"]; hasTool {
+						pi.Kind = "run_tool"
+						cv.NewIntents[j] = pi
+					} else {
+						wrapped, _ := json.Marshal(map[string]any{"tool": toolName, "params": probe})
+						pi.Kind = "run_tool"
+						pi.Payload = wrapped
+						cv.NewIntents[j] = pi
+					}
+				} else {
+					return nil, fmt.Errorf("gateway: challenge[%d].intent[%d] bad kind %q", i, j, pi.Kind)
+				}
 			}
 			if len(pi.Payload) == 0 {
 				pi.Payload = json.RawMessage("{}")
