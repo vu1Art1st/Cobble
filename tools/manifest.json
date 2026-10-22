@@ -245,6 +245,9 @@
           },
           "dest": {
             "type": "string"
+          },
+          "password": {
+            "type": "string"
           }
         }
       },
@@ -325,6 +328,9 @@
             ]
           },
           "dest": {
+            "type": "string"
+          },
+          "password": {
             "type": "string"
           }
         }
@@ -503,7 +509,7 @@
         "tshark"
       ],
       "timeout_s": 120,
-      "max_memory_mb": 250,
+      "max_memory_mb": 700,
       "tags": [
         "pcap",
         "protocol"
@@ -532,6 +538,9 @@
             "type": "string"
           },
           "frame_range": {
+            "type": "string"
+          },
+          "dest": {
             "type": "string"
           }
         }
@@ -738,13 +747,30 @@
       "input_schema": {
         "type": "object",
         "required": [
-          "program"
+          "op"
         ],
         "properties": {
-          "program": {
+          "op": {
+            "type": "string",
+            "enum": [
+              "identify",
+              "b64decode",
+              "url_b64decode",
+              "xor",
+              "rot",
+              "hexdecode"
+            ]
+          },
+          "data": {
             "type": "string"
           },
-          "timeout_s": {
+          "input": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "shift": {
             "type": "integer"
           }
         }

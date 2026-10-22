@@ -12,7 +12,9 @@ sees the structured summary (facts), capped at 256 KB.
 
 from __future__ import annotations
 
+import base64
 import hashlib
+import itertools
 import json
 import os
 import re
@@ -20,13 +22,15 @@ import resource
 import shutil
 import subprocess
 import time
+import urllib.parse
 from pathlib import Path
 from typing import Any, Callable
+
+from .flag_formats import find_flags
 
 MAX_OUTPUT_BYTES = 256 * 1024
 SUMMARY_LINES = 60
 
-FLAG_RE = re.compile(r"(?:flag|FLAG|ctf|CTF)\{[^}\n]{1,200}\}")
 DANGEROUS = set("!$`\"';|&<>(){}\n\r")
 
 
@@ -73,6 +77,13 @@ def _safe_path(raw: str) -> Path:
 def _safe_text(value: str, what: str) -> str:
     if any(c in DANGEROUS for c in value):
         raise ValueError(f"unsafe characters in {what}")
+    return value
+
+
+def _safe_filter(value: str) -> str:
+    # TShark filters are passed as one argv element, never through a shell.
+    if any(c in "\x00\r\n" for c in value):
+        raise ValueError("unsafe control characters in filter")
     return value
 
 
@@ -127,9 +138,24 @@ def _argv_radare2(params: dict) -> list[str]:
 
 
 def _argv_tshark(params: dict) -> list[str]:
-    argv = ["-r", str(_safe_path(params["path"]))]
+    path = str(_safe_path(params["path"]))
+    mode = params.get("mode", "display")
+    if mode == "objects":
+        dest = _safe_path(params.get("dest") or "tshark-objects")
+        dest.mkdir(parents=True, exist_ok=True)
+        return ["-r", path, "--export-objects", f"http,{dest}"]
+    if mode == "protocol-hierarchy":
+        return ["-r", path, "-z", "io,phs"]
+    if mode == "conversations":
+        return ["-r", path, "-z", "conv,tcp"]
+    argv = [
+        "-r", path,
+        "-T", "fields", "-E", "separator=|",
+        "-e", "frame.number", "-e", "_ws.col.Protocol", "-e", "_ws.col.Info",
+        "-e", "http.authorization", "-e", "http.request.uri", "-e", "dns.qry.name",
+    ]
     if params.get("display_filter"):
-        argv += ["-Y", _safe_text(params["display_filter"], "filter")]
+        argv += ["-Y", _safe_filter(params["display_filter"])]
     return argv
 
 
@@ -144,8 +170,46 @@ def _argv_upx(params: dict) -> list[str]:
     return [mode, str(_safe_path(params["path"]))]
 
 
-def _argv_archive(params: dict) -> list[str]:
-    return ["l" if params.get("list_only", True) else "x", str(_safe_path(params["path"]))]
+def _archive_path(params: dict) -> str:
+    raw = params.get("archive", params.get("path", ""))
+    if not raw:
+        raise ValueError("archive requires 'archive' (or legacy 'path')")
+    return str(_safe_path(raw))
+
+
+def _archive_action(params: dict) -> str:
+    action = params.get("action")
+    if action in {"list", "test", "extract"}:
+        return action
+    return "list" if params.get("list_only", True) else "extract"
+
+
+def _argv_unzip(params: dict) -> list[str]:
+    path = _archive_path(params)
+    action = _archive_action(params)
+    password = []
+    if params.get("password"):
+        password = ["-P", _safe_text(str(params["password"]), "password")]
+    if action == "list":
+        return ["-l", *password, path]
+    if action == "test":
+        return ["-t", *password, path]
+    dest = _safe_path(params.get("dest") or ".")
+    dest.mkdir(parents=True, exist_ok=True)
+    return ["-o", *password, path, "-d", str(dest)]
+
+
+def _argv_seven_zip(params: dict) -> list[str]:
+    path = _archive_path(params)
+    action = _archive_action(params)
+    argv = ["-y", {"list": "l", "test": "t", "extract": "x"}[action], path]
+    if params.get("password"):
+        argv.append("-p" + _safe_text(str(params["password"]), "password"))
+    if action == "extract":
+        dest = _safe_path(params.get("dest") or ".")
+        dest.mkdir(parents=True, exist_ok=True)
+        argv.append("-o" + str(dest))
+    return argv
 
 
 def _argv_tar(params: dict) -> list[str]:
@@ -186,8 +250,8 @@ BUILDERS: dict[str, Callable[[dict], list[str]]] = {
     "tshark": _argv_tshark,
     "capinfos": _argv_capinfos,
     "upx": _argv_upx,
-    "unzip": _argv_archive,
-    "seven_zip": _argv_archive,
+    "unzip": _argv_unzip,
+    "seven_zip": _argv_seven_zip,
     "binwalk": _argv_binwalk,
     "exiftool": _argv_exiftool,
     "zbar": _argv_zbar,
@@ -236,6 +300,110 @@ def capabilities(manifest_path: str | None = None) -> dict:
     return {"tools": [_capabilities_one(t) for t in m["raw"]["tools"]]}
 
 
+def _unique(items: list[str]) -> list[str]:
+    out: list[str] = []
+    seen: set[str] = set()
+    for item in items:
+        if item and item not in seen:
+            seen.add(item)
+            out.append(item)
+    return out
+
+
+def _base64_texts(text: str) -> list[str]:
+    tokens = re.findall(r"[A-Za-z0-9+/=_-]{12,}", text)
+    if not tokens:
+        return []
+    attempts = list(tokens)
+    joined = "".join(tokens)
+    if len(joined) >= 16:
+        attempts.append(joined)
+    out: list[str] = []
+    expanded: list[str] = []
+    for token in attempts:
+        expanded.append(token)
+        if "=" in token and not token.endswith("="):
+            expanded.append(token.split("=", 1)[1])
+        elif "=" in token and token.endswith("="):
+            expanded.append(token.split("=", 1)[1])
+    for token in expanded[:200]:
+        compact = token.strip().replace("-", "+").replace("_", "/")
+        compact += "=" * ((4 - len(compact) % 4) % 4)
+        try:
+            decoded = base64.b64decode(compact, validate=False)
+        except Exception:
+            continue
+        try:
+            text_dec = decoded.decode("utf-8", "replace")
+        except Exception:
+            continue
+        if not text_dec:
+            continue
+        printable = sum(ch.isprintable() or ch in "\n\r\t" for ch in text_dec)
+        replacement = text_dec.count("\ufffd")
+        if printable / max(len(text_dec), 1) >= 0.8 and replacement <= max(2, len(text_dec) // 10):
+            out.append(text_dec)
+    return _unique(out)
+
+
+def _xor_single_byte_flags(text: str) -> list[str]:
+    found: list[str] = []
+    for hx in re.findall(r"\b[0-9a-fA-F]{12,}\b", text):
+        if len(hx) % 2:
+            continue
+        try:
+            raw = bytes.fromhex(hx)
+        except ValueError:
+            continue
+        for key in range(256):
+            dec = bytes(b ^ key for b in raw).decode("utf-8", "ignore")
+            found.extend(find_flags(dec))
+        if found:
+            break
+    return found
+
+
+def _deobfuscate_text(text: str, depth: int = 0) -> tuple[list[str], list[str]]:
+    flags = find_flags(text)
+    decoded_samples: list[str] = []
+    base_decoded = _base64_texts(urllib.parse.unquote(text))
+    candidates = [text]
+    candidates.extend(base_decoded)
+    decoded_samples.extend(x.strip()[:500] for x in base_decoded if x.strip())
+    if depth < 3:
+        for candidate in list(candidates):
+            direct_flags = find_flags(candidate)
+            if direct_flags:
+                flags.extend(direct_flags)
+                continue
+            sub_flags, sub_samples = _deobfuscate_text(candidate, depth + 1)
+            flags.extend(sub_flags)
+            decoded_samples.extend(sub_samples)
+    for candidate in candidates:
+        flags.extend(_xor_single_byte_flags(candidate))
+    return _unique(flags), _unique(decoded_samples)
+
+def _archive_result_summary(dest: Path) -> list[str]:
+    if not dest.exists():
+        return []
+    files = sorted((p for p in dest.rglob("*") if p.is_file()), key=lambda p: str(p))
+    rels = [str(p.relative_to(_workdir())) for p in files[:80] if str(p).startswith(str(_workdir()))]
+    out = ["extracted files: " + (", ".join(rels) or "none")]
+    flags: list[str] = []
+    for p in files[:80]:
+        try:
+            if p.stat().st_size > 1_000_000:
+                continue
+            data = p.read_bytes()
+        except OSError:
+            continue
+        text = data.decode("utf-8", "replace")
+        found, _ = _deobfuscate_text(text)
+        flags.extend(found)
+    if flags:
+        out.append("extracted flag-like strings: " + ", ".join(_unique(flags)[:8]))
+    return out
+
 def _normalize(tool: str, stdout: bytes, stderr: bytes) -> list[str]:
     """Turn raw output into a small set of candidate facts."""
     text = stdout.decode("utf-8", "replace")
@@ -244,11 +412,22 @@ def _normalize(tool: str, stdout: bytes, stderr: bytes) -> list[str]:
         facts.append(text.strip()[:300])
     lines = text.splitlines()
     facts.append(f"output: {len(lines)} lines, {len(stdout)} bytes")
-    flags = FLAG_RE.findall(text)
+    flags = find_flags(text)
     if flags:
         facts.append("flag-like strings: " + ", ".join(flags[:5]))
+    decoded_flags, decoded_samples = _deobfuscate_text(text)
+    if decoded_flags:
+        facts.append("decoded flag-like strings: " + ", ".join(decoded_flags[:8]))
+    if decoded_samples:
+        facts.append("decoded samples: " + " | ".join(x.replace("\n", "\\n")[:300] for x in decoded_samples[:5]))
+        for sample in decoded_samples[:5]:
+            if ":" in sample and sample.count(":") == 1 and " " not in sample:
+                user, password = sample.split(":", 1)
+                if user and password and len(user) <= 64 and len(password) <= 128:
+                    facts.append(f"credential candidate: username={user} password={password}")
     printable = [l for l in lines if l.strip()][:SUMMARY_LINES]
-    facts.append("head: " + " | ".join(l.strip()[:120] for l in printable[:10]))
+    head_limit = 40 if tool in {"unzip", "seven_zip", "tshark", "log_analysis", "strings"} else 20
+    facts.append("head: " + " | ".join(l.strip()[:500] for l in printable[:head_limit]))
     if stderr:
         facts.append(f"stderr: {stderr[:500].decode('utf-8', 'replace')!r}")
     return [f for f in facts if f.strip()]
@@ -275,7 +454,10 @@ def run(tool_name: str, params: dict, manifest_path: str | None = None) -> dict:
     timeout_s = cpu_s
     run_id = f"{int(time.time() * 1000)}-{tool_name}-{os.getpid()}"
 
-    # Python in-process adapters.
+    # Python in-process adapters need the same workdir-relative path policy.
+    params = dict(params)
+    if params.get("path"):
+        params["path"] = str(_safe_path(str(params["path"])))
     if tool_name == "python_crypto":
         from . import crypto_adapter
         return crypto_adapter.run(params, run_id)
@@ -312,6 +494,19 @@ def run(tool_name: str, params: dict, manifest_path: str | None = None) -> dict:
 
     out_path, err_path = _write_raw(run_id, stdout, stderr)
     argv_hash = hashlib.sha256(" ".join(base + argv).encode()).hexdigest()[:16]
+    summary = _normalize(tool_name, stdout, stderr)[:SUMMARY_LINES]
+    if tool_name == "tshark" and params.get("mode") == "objects":
+        dest = _safe_path(params.get("dest") or "tshark-objects")
+        exported = sorted((p for p in dest.rglob("*") if p.is_file()), key=lambda p: str(p))
+        names = [p.name for p in exported]
+        rels = [str(p.relative_to(_workdir())) for p in exported if str(p).startswith(str(_workdir()))]
+        obj_facts = ["exported objects: " + (", ".join(names[:40]) or "none")]
+        if rels:
+            obj_facts.append("exported object paths: " + ", ".join(rels[:40]))
+        summary = summary[:1] + obj_facts + summary[1:]
+    if tool_name in {"unzip", "seven_zip"} and params.get("action") == "extract":
+        arch_facts = _archive_result_summary(_safe_path(params.get("dest") or "."))
+        summary = summary[:1] + arch_facts + summary[1:]
     result: dict[str, Any] = {
         "tool": tool_name,
         "argv_hash": argv_hash,
@@ -323,7 +518,7 @@ def run(tool_name: str, params: dict, manifest_path: str | None = None) -> dict:
         "stderr_bytes": len(stderr),
         "stdout_path": str(out_path),
         "stderr_path": str(err_path),
-        "summary": _normalize(tool_name, stdout, stderr)[:SUMMARY_LINES],
+        "summary": summary,
     }
     if err_msg:
         result["error"] = err_msg

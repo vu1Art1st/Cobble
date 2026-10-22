@@ -7,6 +7,7 @@ import codecs
 import hashlib
 import string
 import time
+import urllib.parse
 
 
 def _xor(data: bytes, key: bytes) -> bytes:
@@ -28,6 +29,7 @@ def run(params: dict, run_id: str) -> dict:
     started = time.monotonic()
     op = params.get("op", "identify")
     data = params.get("data", "")
+    raw_input = params.get("input", data)
     facts: list[str] = []
 
     if op == "identify":
@@ -46,17 +48,20 @@ def run(params: dict, run_id: str) -> dict:
         except Exception:
             pass
     elif op == "b64decode":
-        facts.append(repr(base64.b64decode(params.get("input", ""), validate=False)[:256]))
+        facts.append(repr(base64.b64decode(raw_input, validate=False)[:256]))
+    elif op == "url_b64decode":
+        raw = urllib.parse.unquote(raw_input)
+        facts.append(repr(base64.b64decode(raw, validate=False)[:256]))
     elif op == "xor":
         key = params.get("key", "").encode()
         if not key:
             return {"error": "xor requires a key"}
-        result = _xor(params.get("input", "").encode(), key)
+        result = _xor(raw_input.encode(), key)
         facts.append(repr(result[:256]))
     elif op == "rot":
-        facts.append(_rot(params.get("input", ""), int(params.get("shift", 13))))
+        facts.append(_rot(raw_input, int(params.get("shift", 13))))
     elif op == "hexdecode":
-        facts.append(repr(bytes.fromhex(params.get("input", ""))[:256]))
+        facts.append(repr(bytes.fromhex(raw_input)[:256]))
     else:
         return {"error": f"unknown crypto op: {op!r}"}
 

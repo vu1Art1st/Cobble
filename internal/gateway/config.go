@@ -5,13 +5,14 @@ package gateway
 import (
 	"fmt"
 	"net/url"
+	"strings"
 	"time"
 )
 
 // Config configures the model gateway.
 type Config struct {
 	APIKey         string        // bearer token for the model API
-	BaseURL        string        // e.g. https://api.deepseek.com (no path)
+	BaseURL        string        // e.g. https://api.deepseek.com or https://host/tokenplan/v1
 	Model          string        // e.g. deepseek-v4.1-flash
 	Timeout        time.Duration // per-request wall clock, 60–90s per plan
 	MaxRetries     int           // retries for 429/5xx/network errors
@@ -71,7 +72,11 @@ func (c Config) Validate() (Config, error) {
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return c, fmt.Errorf("gateway: base URL scheme must be http or https")
 	}
-	u.Path, u.RawPath, u.RawQuery, u.Fragment = "", "", "", ""
-	c.BaseURL = u.String()
+	// Keep a reverse-proxy/API prefix such as /tokenplan/v1, but normalize
+	// the trailing slash so Chat can append /chat/completions exactly once.
+	u.Path = strings.TrimRight(u.Path, "/")
+	u.RawPath = strings.TrimRight(u.RawPath, "/")
+	u.RawQuery, u.Fragment = "", ""
+	c.BaseURL = strings.TrimRight(u.String(), "/")
 	return c, nil
 }

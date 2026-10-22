@@ -6,6 +6,7 @@ package state
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -74,6 +75,11 @@ func (m *Machine) RunRound(ctx context.Context) error {
 	if err := m.Orch.Bootstrap(ctx, inputList); err != nil {
 		m.Logger.Warn("bootstrap failed", "err", err)
 	}
+	if done, err := m.allSubmittableAccepted(details); err != nil {
+		return err
+	} else if done {
+		return m.finishEarly()
+	}
 
 	reasons := 0
 	for {
@@ -87,6 +93,10 @@ func (m *Machine) RunRound(ctx context.Context) error {
 			// T-5min: no new tool work; only submit grounded candidates.
 			if err := m.submitGrounded(ctx, details); err != nil {
 				m.Logger.Warn("submit grounded", "err", err)
+			} else if done, err := m.allSubmittableAccepted(details); err != nil {
+				return err
+			} else if done {
+				return m.finishEarly()
 			}
 			time.Sleep(m.Cfg.PollInterval)
 			continue
@@ -112,6 +122,10 @@ func (m *Machine) RunRound(ctx context.Context) error {
 			// SUBMIT: grounded candidates only.
 			if err := m.submitGrounded(ctx, details); err != nil {
 				m.Logger.Warn("submit grounded", "err", err)
+			} else if done, err := m.allSubmittableAccepted(details); err != nil {
+				return err
+			} else if done {
+				return m.finishEarly()
 			}
 			continue
 		}
@@ -168,7 +182,7 @@ func (m *Machine) fetchRound(ctx context.Context) (map[string]ChallengeInput, ma
 		}
 		inputs[p.PID] = ChallengeInput{
 			PID: p.PID, Title: detail.Title, Type: chType, Score: detail.Score,
-			Tags: detail.Tags, Summary: summary,
+			Tags: detail.Tags, Summary: summary, FlagRules: grounding.FlagRules(detail.Description),
 		}
 		details[p.PID] = detail
 	}
@@ -178,15 +192,44 @@ func (m *Machine) fetchRound(ctx context.Context) (map[string]ChallengeInput, ma
 // assignBudgets sets per-type token budgets (TYPE SCHEDULER).
 func (m *Machine) assignBudgets(inputs map[string]ChallengeInput) {
 	byType := map[string]int{
-		"reverse": 30000, "traffic": 25000, "log": 25000, "crypto": 15000, "misc": 15000,
+		"reverse": 60000, "traffic": 80000, "log": 50000, "crypto": 40000, "misc": 40000,
 	}
 	for pid, in := range inputs {
 		limit := byType[in.Type]
 		if limit == 0 {
-			limit = 15000
+			limit = 40000
 		}
 		m.Orch.Budget.SetChallengeLimit(pid, limit)
 	}
+}
+
+// allSubmittableAccepted reports whether every challenge that allows flag
+// submission has an accepted platform result. It returns false when there are
+// no submittable challenges so an empty round cannot trigger early exit.
+func (m *Machine) allSubmittableAccepted(details map[string]*platform.ChallengeDetail) (bool, error) {
+	submittable := false
+	for pid, detail := range details {
+		if detail == nil || !detail.EnableSubmitFlag {
+			continue
+		}
+		submittable = true
+		accepted, err := m.Board.HasAcceptedSubmission(pid)
+		if err != nil {
+			return false, err
+		}
+		if !accepted {
+			return false, nil
+		}
+	}
+	return submittable, nil
+}
+
+// finishEarly ends a completed round without polling until the clock expires.
+// Solved challenges keep their accepted state; only unfinished active work is
+// expired by endRound.
+func (m *Machine) finishEarly() error {
+	m.Logger.Info("all submittable challenges accepted; stopping round early")
+	return m.endRound()
 }
 
 // submitGrounded is the SUBMIT state: only flags that pass the literal
@@ -215,8 +258,9 @@ func (m *Machine) submitGrounded(ctx context.Context, details map[string]*platfo
 		// Tool raw output is authoritative evidence.
 		evidence = append(evidence, m.toolEvidence(pid)...)
 
+		policy := grounding.ParsePolicy(detail.Description)
 		for _, flag := range m.candidates(facts) {
-			if err := grounding.Gate(flag, evidence); err != nil {
+			if err := grounding.GateWithPolicy(flag, evidence, policy); err != nil {
 				m.Logger.Warn("candidate rejected by grounding", "pid", pid, "flag", flag, "err", err)
 				continue
 			}
@@ -233,6 +277,18 @@ func (m *Machine) submitGrounded(ctx context.Context, details map[string]*platfo
 			}
 			res, err := m.Platform.SubmitFlag(ctx, pid, flag)
 			if err != nil {
+				var apiErr *platform.APIError
+				if errors.As(err, &apiErr) && (apiErr.IsWrongFlag() || apiErr.IsAlreadySolved()) {
+					status := "rejected"
+					score := 0
+					if apiErr.IsAlreadySolved() {
+						status = "accepted"
+						_ = m.Board.MarkChallenge(pid, "solved", "")
+					}
+					_ = m.Board.UpdateSubmission(subID, status, score)
+					m.Logger.Warn("submit rejected", "pid", pid, "err", err)
+					continue
+				}
 				_ = m.Board.UpdateSubmission(subID, "error", 0)
 				m.Logger.Warn("submit error", "pid", pid, "err", err)
 				return err

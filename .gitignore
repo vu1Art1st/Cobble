@@ -12,3 +12,7 @@ cobble.env
 .gopath/
 .cache/
 m2-sync.tar.gz
+
+# Local test runs and Python bytecode
+runs/
+__pycache__/

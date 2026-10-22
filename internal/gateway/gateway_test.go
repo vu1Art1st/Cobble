@@ -39,6 +39,26 @@ func TestChatSuccessParsesContentAndUsage(t *testing.T) {
 	}
 }
 
+func TestChatPreservesBaseURLPath(t *testing.T) {
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"{}"}}],"usage":{"total_tokens":1}}`)
+	}))
+	defer srv.Close()
+
+	c, err := New(Config{APIKey: "k", BaseURL: srv.URL + "/tokenplan/v1/", Model: "deepseek-v4.1-flash"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.Chat(context.Background(), "s", "u", 0); err != nil {
+		t.Fatal(err)
+	}
+	if gotPath != "/tokenplan/v1/chat/completions" {
+		t.Fatalf("path=%q want /tokenplan/v1/chat/completions", gotPath)
+	}
+}
+
 func TestChatRetries429WithBackoff(t *testing.T) {
 	var calls atomic.Int32
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

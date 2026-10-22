@@ -177,15 +177,18 @@ func (e *Executor) recordFact(it blackboard.Intent, res RunResult) {
 		return
 	}
 	var r struct {
-		Tool    string   `json:"tool"`
-		Summary []string `json:"summary"`
+		Tool       string   `json:"tool"`
+		StdoutPath string   `json:"stdout_path"`
+		StderrPath string   `json:"stderr_path"`
+		Summary    []string `json:"summary"`
 	}
 	if err := json.Unmarshal(res.Result, &r); err != nil || len(r.Summary) == 0 {
 		return
 	}
-	content := fmt.Sprintf("tool %s: %s", r.Tool, strings.Join(r.Summary, " | "))
-	if len(content) > 1200 {
-		content = content[:1200] + "...[trimmed]"
+	content := fmt.Sprintf("tool %s raw_evidence(stdout=%s stderr=%s): %s",
+		r.Tool, r.StdoutPath, r.StderrPath, strings.Join(r.Summary, " | "))
+	if len(content) > 2400 {
+		content = content[:2400] + "...[trimmed]"
 	}
 	if err := e.Board.AddFact(it.ChallengeID, content, fmt.Sprintf("intent#%d", it.ID), 0.7); err != nil {
 		e.Logger.Error("record fact", "id", it.ID, "err", err)

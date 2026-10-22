@@ -2,6 +2,7 @@ package state
 
 import (
 	"context"
+	"encoding/json"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -11,6 +12,8 @@ import (
 
 	"cobble/internal/blackboard"
 	"cobble/internal/gateway"
+	"cobble/internal/platform"
+	"cobble/internal/tools"
 )
 
 // fakeModel returns a canned plan and counts calls.
@@ -60,6 +63,21 @@ func newTestOrchestrator(t *testing.T, budget *gateway.Budget, model ModelClient
 
 // M2 acceptance: with the token budget set impossibly low, bootstrap abandons
 // every challenge with a recorded reason and never calls the model.
+func TestSystemPromptIncludesRunToolContractAndCatalog(t *testing.T) {
+	o := newTestOrchestrator(t, gateway.NewBudget(1000), &fakeModel{})
+	o.Tools = &tools.Manifest{Tools: []tools.Tool{{
+		Name: "tshark", Category: "network", Tags: []string{"pcap"},
+		InputSchema: json.RawMessage(`{"type":"object","required":["path","mode"]}`),
+	}}}
+	prompt := o.systemPrompt()
+	if !strings.Contains(prompt, `kind exactly "run_tool"`) {
+		t.Fatalf("prompt does not enforce run_tool: %s", prompt)
+	}
+	if !strings.Contains(prompt, "tshark") || !strings.Contains(prompt, `params_schema={"type":"object","required":["path","mode"]}`) {
+		t.Fatalf("prompt missing tool catalog: %s", prompt)
+	}
+}
+
 func TestBootstrapTinyBudgetAbandonsInsteadOfLooping(t *testing.T) {
 	model := &fakeModel{plan: goodPlan}
 	o := newTestOrchestrator(t, gateway.NewBudget(10), model) // 10 tokens total
@@ -109,8 +127,8 @@ func TestBootstrapCreatesIntentsAndVerdicts(t *testing.T) {
 		t.Fatalf("unexpected intents: %+v", intents)
 	}
 	solved, _ := o.Board.ListChallengesByStatus("solved")
-	if len(solved) != 1 || solved[0].PID != "65711f4e2b1c3d4e5f607183" {
-		t.Fatalf("unexpected solved: %+v", solved)
+	if len(solved) != 0 {
+		t.Fatalf("model-only verdict must not mark solved: %+v", solved)
 	}
 	abandoned, _ := o.Board.ListChallengesByStatus("abandoned")
 	if len(abandoned) != 1 || !strings.Contains(abandoned[0].AbandonReason, "traffic too large") {
@@ -155,5 +173,59 @@ func TestRoundClockPhases(t *testing.T) {
 	}
 	if r := c.Remaining(c.Start.Add(89 * time.Minute)); r != time.Minute {
 		t.Fatalf("remaining=%s want 1m", r)
+	}
+}
+
+func TestChallengeBlockIncludesExplicitFlagFormat(t *testing.T) {
+	o := newTestOrchestrator(t, gateway.NewBudget(1000), &fakeModel{})
+	ch := ChallengeInput{PID: "p1", Title: "poa", Type: "misc", Summary: "solve it", FlagRules: "Use exactly this submission format: poa::xxxx"}
+	if block := o.challengeBlock(ch); !strings.Contains(block, "Authoritative flag format\nUse exactly this submission format: poa::xxxx") {
+		t.Fatalf("challenge block missing flag format: %s", block)
+	}
+}
+
+func TestAllSubmittableAccepted(t *testing.T) {
+	b, err := blackboard.Open(filepath.Join(t.TempDir(), "bb.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { b.Close() })
+	m := &Machine{Board: b}
+
+	details := map[string]*platform.ChallengeDetail{
+		"p1": {PID: "p1", EnableSubmitFlag: true},
+		"p2": {PID: "p2", EnableSubmitFlag: true},
+	}
+	for _, pid := range []string{"p1", "p2"} {
+		if err := b.UpsertChallenge(blackboard.Challenge{PID: pid, Title: pid}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	if done, err := m.allSubmittableAccepted(details); err != nil || done {
+		t.Fatalf("pending challenge reported done: done=%v err=%v", done, err)
+	}
+	if _, err := b.AddSubmission("p1", "poa::one"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.UpdateSubmission(1, "accepted", 100); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := m.allSubmittableAccepted(details); err != nil || done {
+		t.Fatalf("one accepted/one pending reported done: done=%v err=%v", done, err)
+	}
+	if _, err := b.AddSubmission("p2", "poa::two"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.UpdateSubmission(2, "accepted", 100); err != nil {
+		t.Fatal(err)
+	}
+	if done, err := m.allSubmittableAccepted(details); err != nil || !done {
+		t.Fatalf("all accepted not detected: done=%v err=%v", done, err)
+	}
+
+	empty := map[string]*platform.ChallengeDetail{"p3": {PID: "p3"}}
+	if done, err := m.allSubmittableAccepted(empty); err != nil || done {
+		t.Fatalf("non-submittable challenge triggered early stop: done=%v err=%v", done, err)
 	}
 }

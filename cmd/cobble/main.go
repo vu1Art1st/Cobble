@@ -217,6 +217,7 @@ func main() {
 				Model:  gw,
 				Budget: budget,
 				Skills: skillManifest,
+				Tools:  toolManifest,
 				Logger: logger,
 			},
 			Exec: &worker.Executor{

@@ -2,10 +2,14 @@
 
 from __future__ import annotations
 
+import base64
 import re
 import time
+import urllib.parse
 from collections import Counter
 from pathlib import Path
+
+from .flag_formats import find_flags
 
 MAX_LINES = 500_000
 LEVELS = ("error", "fail", "warn", "denied", "critical", "exception")
@@ -26,6 +30,21 @@ def run(params: dict, run_id: str) -> dict:
     ips: Counter[str] = Counter()
     users: Counter[str] = Counter()
     anomalies: list[str] = []
+    decoded_flags: list[str] = []
+
+    def decode_flags(value: str) -> list[str]:
+        found: list[str] = []
+        value = urllib.parse.unquote(value)
+        for token in re.findall(r"[A-Za-z0-9+/=_-]{12,}", value):
+            for part in ([token, token.split("=", 1)[1]] if "=" in token else [token]):
+                raw = part.replace("-", "+").replace("_", "/")
+                raw += "=" * ((4 - len(raw) % 4) % 4)
+                try:
+                    text = base64.b64decode(raw, validate=False).decode("utf-8", "replace")
+                except Exception:
+                    continue
+                found.extend(find_flags(text))
+        return found
 
     with open(p, encoding="utf-8", errors="replace") as f:
         for line in f:
@@ -33,6 +52,7 @@ def run(params: dict, run_id: str) -> dict:
             if lines > MAX_LINES:
                 break
             low = line.lower()
+            decoded_flags.extend(decode_flags(line))
             for lv in LEVELS:
                 if lv in low:
                     level_counts[lv] += 1
@@ -52,6 +72,8 @@ def run(params: dict, run_id: str) -> dict:
     ]
     if anomalies:
         summary.append("anomalies: " + " | ".join(anomalies[:10]))
+    if decoded_flags:
+        summary.append("decoded flag-like strings: " + ", ".join(dict.fromkeys(decoded_flags[:8])))
     return {
         "tool": "log_analysis",
         "exit_code": 0,
