@@ -1,0 +1,632 @@
+{
+  "version": 1,
+  "policy": {
+    "max_cards_per_round": 2,
+    "max_cards_per_challenge": 6,
+    "max_injected_summary_bytes": 2048,
+    "max_loaded_body_bytes": 12288,
+    "max_runtime_metadata_bytes": 131072,
+    "max_total_cards_kb": 512,
+    "max_reference_corpus_gb": 2
+  },
+  "skills": [
+    {
+      "id": "android-re",
+      "title": "Android APK triage",
+      "tags": [
+        "android",
+        "apk",
+        "mobile",
+        "reverse",
+        "dex"
+      ],
+      "priority": 78,
+      "path": "cards/android-re.md",
+      "max_chars": 2400,
+      "sha256": "bb8cc75f716d9fc9e1ce83a43cde5cd100b35caad69c4ac44cae0f39444bdc7f"
+    },
+    {
+      "id": "archive-analysis",
+      "title": "Archive and embedded file analysis",
+      "tags": [
+        "archive",
+        "zip",
+        "tar",
+        "binwalk",
+        "forensics"
+      ],
+      "priority": 75,
+      "path": "cards/archive-analysis.md",
+      "max_chars": 2200,
+      "sha256": "d5a325794dc41ad1e27c4f0666ac06ba6040c3c19eb7e6c107d29a4511c49ee8"
+    },
+    {
+      "id": "audio-stego",
+      "title": "Audio and spectrogram triage",
+      "tags": [
+        "stego",
+        "audio",
+        "spectrogram"
+      ],
+      "priority": 68,
+      "path": "cards/audio-stego.md",
+      "max_chars": 2400,
+      "sha256": "70093697f5ca434064e9c51543483733031e42268f36e76f9c1786d98a3a20d4"
+    },
+    {
+      "id": "binary-reverse",
+      "title": "ELF/PE first-pass reverse",
+      "tags": [
+        "binary",
+        "elf",
+        "pe",
+        "reverse",
+        "upx",
+        "radare2"
+      ],
+      "priority": 90,
+      "path": "cards/binary-reverse.md",
+      "max_chars": 3000,
+      "sha256": "57b40031e43c279537d346307921751485ea231517db9ca8d3d16a0123d33a96"
+    },
+    {
+      "id": "business-logic",
+      "title": "Business logic audit",
+      "tags": [
+        "web",
+        "logic",
+        "workflow",
+        "authz"
+      ],
+      "priority": 72,
+      "path": "cards/business-logic.md",
+      "max_chars": 2400,
+      "sha256": "e857b53274925ce6dda946a7598e470be4d183905b5f4c9bcc8d85c8f531db47"
+    },
+    {
+      "id": "cloud-k8s",
+      "title": "Cloud/Kubernetes challenge triage",
+      "tags": [
+        "cloud",
+        "kubernetes",
+        "container"
+      ],
+      "priority": 72,
+      "path": "cards/cloud-k8s.md",
+      "max_chars": 2400,
+      "sha256": "cd2ee50536fbfe0c673f67f2ff3aa1ce93ecef7e66d21591023276f21d8fef07"
+    },
+    {
+      "id": "crypto-light",
+      "title": "Lightweight crypto and encoding",
+      "tags": [
+        "crypto",
+        "rsa",
+        "xor",
+        "encoding",
+        "math"
+      ],
+      "priority": 70,
+      "path": "cards/crypto-light.md",
+      "max_chars": 2400,
+      "sha256": "c3adbe4b29e3b18e5f1b0670e4467f70ec497095a55c879e7264f833b47acc56"
+    },
+    {
+      "id": "ctf-triage",
+      "title": "CTF first-pass triage",
+      "tags": [
+        "ctf",
+        "triage",
+        "recon",
+        "first"
+      ],
+      "priority": 100,
+      "path": "cards/ctf-triage.md",
+      "max_chars": 2200,
+      "sha256": "2d9742f7e46cd924cd880543af0b4c06b33c4d62e3638dd83b1ca988dffc6b45"
+    },
+    {
+      "id": "default-credentials",
+      "title": "Default credential triage",
+      "tags": [
+        "web",
+        "auth",
+        "login"
+      ],
+      "priority": 70,
+      "path": "cards/default-credentials.md",
+      "max_chars": 2400,
+      "sha256": "ca8ae07756eb68d9c8d5d4a7b71d4acff5dfe57fdbda41579ddd268569eedb2a"
+    },
+    {
+      "id": "deobfuscation",
+      "title": "Binary and script deobfuscation",
+      "tags": [
+        "obfuscation",
+        "reverse",
+        "control-flow",
+        "vm"
+      ],
+      "priority": 78,
+      "path": "cards/deobfuscation.md",
+      "max_chars": 2400,
+      "sha256": "acc11d4c71366ee8a8d4e6f2bef645b8b7332bc5db69fb45561eb8baedee7986"
+    },
+    {
+      "id": "deserialization",
+      "title": "Deserialization surface triage",
+      "tags": [
+        "web",
+        "deserialization",
+        "java",
+        "php",
+        "python"
+      ],
+      "priority": 70,
+      "path": "cards/deserialization.md",
+      "max_chars": 2400,
+      "sha256": "88b30d7b45ace3b893e0057d3d81edb44ca68d7fc9291efafeb9c52c30d8e5da"
+    },
+    {
+      "id": "disk-forensics",
+      "title": "Disk and partition triage",
+      "tags": [
+        "forensics",
+        "disk",
+        "partition"
+      ],
+      "priority": 68,
+      "path": "cards/disk-forensics.md",
+      "max_chars": 2400,
+      "sha256": "c0aaed3cd20880d9a8945b4ff7d260898112c67796b663ee01d3efa743d30684"
+    },
+    {
+      "id": "dotnet-re",
+      "title": ".NET assembly triage",
+      "tags": [
+        "dotnet",
+        "csharp",
+        "assembly",
+        "reverse"
+      ],
+      "priority": 76,
+      "path": "cards/dotnet-re.md",
+      "max_chars": 2400,
+      "sha256": "fadc3855b031ff0119582a833945655f96abb66c11ace062de3266676404ec74"
+    },
+    {
+      "id": "failure-recovery",
+      "title": "Tool and model failure recovery",
+      "tags": [
+        "failure",
+        "timeout",
+        "oom",
+        "retry",
+        "budget"
+      ],
+      "priority": 80,
+      "path": "cards/failure-recovery.md",
+      "max_chars": 2200,
+      "sha256": "4790f74cde33b8d4ad864a0c67eea78ac7a70d3df9f69f8b280630f101f40923"
+    },
+    {
+      "id": "file-upload",
+      "title": "File upload validation triage",
+      "tags": [
+        "web",
+        "upload",
+        "content-type"
+      ],
+      "priority": 68,
+      "path": "cards/file-upload.md",
+      "max_chars": 2400,
+      "sha256": "35d055021bb9206cea0fe78aba9c77f8772a3c7c29dbbe318c720bda3f00a480"
+    },
+    {
+      "id": "firmware-analysis",
+      "title": "Firmware extraction triage",
+      "tags": [
+        "firmware",
+        "embedded",
+        "binwalk",
+        "squashfs"
+      ],
+      "priority": 76,
+      "path": "cards/firmware-analysis.md",
+      "max_chars": 2400,
+      "sha256": "d91be872ec97cf718f82cfaf6e7ee6b2caca48a1ad54446f2ab43391f311113e"
+    },
+    {
+      "id": "flag-grounding",
+      "title": "Candidate flag extraction and grounding",
+      "tags": [
+        "flag",
+        "grounding",
+        "submit"
+      ],
+      "priority": 95,
+      "path": "cards/flag-grounding.md",
+      "max_chars": 1800,
+      "sha256": "ebf12060c0692598761927c2758858ff2482f9508dda589b693d61412210f818"
+    },
+    {
+      "id": "ghidra-fallback",
+      "title": "Ghidra constrained fallback",
+      "tags": [
+        "ghidra",
+        "reverse",
+        "decompile",
+        "binary",
+        "fallback"
+      ],
+      "priority": 96,
+      "path": "cards/ghidra-fallback.md",
+      "max_chars": 2400,
+      "sha256": "b82019a8cda1abdf380b877152895cbadc22f6866998d58f12d841057c227bac"
+    },
+    {
+      "id": "graphql-api",
+      "title": "GraphQL and API triage",
+      "tags": [
+        "web",
+        "graphql",
+        "api"
+      ],
+      "priority": 68,
+      "path": "cards/graphql-api.md",
+      "max_chars": 2400,
+      "sha256": "6da078782773559d5fd834d31e3f94473c6e9d6b08e47225550465abe9ac36ab"
+    },
+    {
+      "id": "hash-cracking",
+      "title": "Bounded hash cracking",
+      "tags": [
+        "crypto",
+        "hash",
+        "crack"
+      ],
+      "priority": 68,
+      "path": "cards/hash-cracking.md",
+      "max_chars": 2400,
+      "sha256": "3bed081a5b045964974a0a3e41f5948222c3189ab56da013a365911bfc1d171a"
+    },
+    {
+      "id": "java-re",
+      "title": "Java/JAR artifact triage",
+      "tags": [
+        "java",
+        "jar",
+        "reverse",
+        "class"
+      ],
+      "priority": 74,
+      "path": "cards/java-re.md",
+      "max_chars": 2400,
+      "sha256": "21adcef6d45a44db6b0081655db5cfdc1112f8b30c8a74fe233dba7a97020408"
+    },
+    {
+      "id": "jwt-auth",
+      "title": "JWT and session token triage",
+      "tags": [
+        "web",
+        "jwt",
+        "auth",
+        "session"
+      ],
+      "priority": 72,
+      "path": "cards/jwt-auth.md",
+      "max_chars": 2400,
+      "sha256": "58593f5c360469badce85231fef3090c3531f7c5eb3573bb37cf43e7eb71d7f7"
+    },
+    {
+      "id": "lattice-dlog",
+      "title": "Lattice and discrete-log triage",
+      "tags": [
+        "crypto",
+        "lattice",
+        "dlog",
+        "elliptic-curve"
+      ],
+      "priority": 70,
+      "path": "cards/lattice-dlog.md",
+      "max_chars": 2400,
+      "sha256": "941916ffc74a5e65517618009294b377636e8b37eb5862c304d3ab7a375df25a"
+    },
+    {
+      "id": "lfi-rfi",
+      "title": "Local/remote file inclusion",
+      "tags": [
+        "web",
+        "lfi",
+        "rfi",
+        "traversal"
+      ],
+      "priority": 70,
+      "path": "cards/lfi-rfi.md",
+      "max_chars": 2400,
+      "sha256": "2d5a3a53a0d40448a816aaa8c6d58ffe6fb175bdc28169af583090614e9496a6"
+    },
+    {
+      "id": "log-analysis",
+      "title": "Log timeline and anomaly triage",
+      "tags": [
+        "log",
+        "forensics",
+        "timeline",
+        "anomaly",
+        "siem"
+      ],
+      "priority": 80,
+      "path": "cards/log-analysis.md",
+      "max_chars": 2600,
+      "sha256": "3670eca788facbba4f3c51f7bc86b0bc4e7f7e9092ad906f66f2d4b5c3f3a9e0"
+    },
+    {
+      "id": "memory-forensics",
+      "title": "Memory image triage",
+      "tags": [
+        "forensics",
+        "memory",
+        "volatility"
+      ],
+      "priority": 70,
+      "path": "cards/memory-forensics.md",
+      "max_chars": 2400,
+      "sha256": "c9117a32d8699bb79a467802db74591c67f24937d5cf0d9ce8304e0b25a4cd91"
+    },
+    {
+      "id": "network-tunnel",
+      "title": "Network path and tunnel triage",
+      "tags": [
+        "network",
+        "tunnel",
+        "proxy",
+        "pivot"
+      ],
+      "priority": 66,
+      "path": "cards/network-tunnel.md",
+      "max_chars": 2400,
+      "sha256": "93a445cffbae91e768806d28970d512b17f1e5aafce7d40d9f63f29847b5b247"
+    },
+    {
+      "id": "node-vm",
+      "title": "Node VM and JavaScript sandbox triage",
+      "tags": [
+        "node",
+        "javascript",
+        "vm",
+        "sandbox"
+      ],
+      "priority": 70,
+      "path": "cards/node-vm.md",
+      "max_chars": 2400,
+      "sha256": "c447b65c368b55b0d92422f26e054e4493d92e0937d25fe5e20658034ca24222"
+    },
+    {
+      "id": "nosql-injection",
+      "title": "NoSQL injection triage",
+      "tags": [
+        "web",
+        "nosql",
+        "mongodb"
+      ],
+      "priority": 68,
+      "path": "cards/nosql-injection.md",
+      "max_chars": 2400,
+      "sha256": "86e9fce7b8ad4db308f1ed4fb5ec7324c4d1dbfbd96a3fe8ab77da553ed89b07"
+    },
+    {
+      "id": "pcap-analysis",
+      "title": "PCAP protocol triage",
+      "tags": [
+        "pcap",
+        "network",
+        "tshark",
+        "scapy",
+        "forensics"
+      ],
+      "priority": 85,
+      "path": "cards/pcap-analysis.md",
+      "max_chars": 2600,
+      "sha256": "18fd9272d81cf4dead781f86ee6e852e8bf3a9bd7b58bbf5ca15605dca535b5a"
+    },
+    {
+      "id": "pdf-office",
+      "title": "PDF and office artifact triage",
+      "tags": [
+        "forensics",
+        "pdf",
+        "office",
+        "document"
+      ],
+      "priority": 68,
+      "path": "cards/pdf-office.md",
+      "max_chars": 2400,
+      "sha256": "808a9699648cff579de0413e8235552bc768a1426d730f7fce2dc1c62642e6a3"
+    },
+    {
+      "id": "pyjail",
+      "title": "Python sandbox escape reasoning",
+      "tags": [
+        "pyjail",
+        "python",
+        "sandbox"
+      ],
+      "priority": 72,
+      "path": "cards/pyjail.md",
+      "max_chars": 2400,
+      "sha256": "d2021796badf3c9cf591fce73be01fc0c5e2fa39dbe49d4874ebd5a5d38800bd"
+    },
+    {
+      "id": "python-re",
+      "title": "Python artifact triage",
+      "tags": [
+        "python",
+        "pyc",
+        "reverse",
+        "source"
+      ],
+      "priority": 74,
+      "path": "cards/python-re.md",
+      "max_chars": 2400,
+      "sha256": "369e915cfbd066b052fc514aa4615d3b174787719737756f7fe8731317a408c8"
+    },
+    {
+      "id": "race-condition",
+      "title": "Race and TOCTOU testing",
+      "tags": [
+        "web",
+        "race",
+        "concurrency"
+      ],
+      "priority": 66,
+      "path": "cards/race-condition.md",
+      "max_chars": 2400,
+      "sha256": "a7cb76755d97ec6cf92780cb67b463014bf19d549327d7d04fdc2d7259209d96"
+    },
+    {
+      "id": "rsa-attacks",
+      "title": "RSA parameter triage",
+      "tags": [
+        "crypto",
+        "rsa",
+        "modulus"
+      ],
+      "priority": 74,
+      "path": "cards/rsa-attacks.md",
+      "max_chars": 2400,
+      "sha256": "617d61bf75440421605a086556f29ba69dabf3fcc68a81e8e072ef9a49a62654"
+    },
+    {
+      "id": "sql-injection",
+      "title": "SQL injection testing",
+      "tags": [
+        "web",
+        "sql",
+        "sqli",
+        "database"
+      ],
+      "priority": 72,
+      "path": "cards/sql-injection.md",
+      "max_chars": 2400,
+      "sha256": "2157fd589d7048c1a38f42fee03aa58a5798d62fbd949daa9a4ff2c075052fa2"
+    },
+    {
+      "id": "ssrf",
+      "title": "Server-side request forgery",
+      "tags": [
+        "web",
+        "ssrf",
+        "url",
+        "internal"
+      ],
+      "priority": 70,
+      "path": "cards/ssrf.md",
+      "max_chars": 2400,
+      "sha256": "357515291fd4fa8550bf0e0545ffae92c78077318b63b5e0a3e6ed0e84d671b2"
+    },
+    {
+      "id": "ssti",
+      "title": "Server-side template injection",
+      "tags": [
+        "web",
+        "ssti",
+        "template"
+      ],
+      "priority": 68,
+      "path": "cards/ssti.md",
+      "max_chars": 2400,
+      "sha256": "05b05ce71c001aac251f4a69f02ca4c7251433c263d063fdb0fe73dfe21fec74"
+    },
+    {
+      "id": "stego-image",
+      "title": "Image steganography triage",
+      "tags": [
+        "stego",
+        "image",
+        "png",
+        "jpeg"
+      ],
+      "priority": 72,
+      "path": "cards/stego-image.md",
+      "max_chars": 2400,
+      "sha256": "214922433985c75f6a491adc369b713e69835754da51a1f035cd5c105fbeceb3"
+    },
+    {
+      "id": "symmetric-crypto",
+      "title": "Symmetric mode and padding triage",
+      "tags": [
+        "crypto",
+        "aes",
+        "mode",
+        "padding"
+      ],
+      "priority": 72,
+      "path": "cards/symmetric-crypto.md",
+      "max_chars": 2400,
+      "sha256": "912b8e9268df21d8b9c61c9868b256832b7f5f7b9aa6342292890210d00a2663"
+    },
+    {
+      "id": "web-logic",
+      "title": "Authorized web surface analysis",
+      "tags": [
+        "web",
+        "http",
+        "endpoint",
+        "auth",
+        "logic"
+      ],
+      "priority": 70,
+      "path": "cards/web-logic.md",
+      "max_chars": 2600,
+      "sha256": "3f5692080a48e5338b0ff84144ceca48bfb3b0975fd234f1bf56e383cb6e85d2"
+    },
+    {
+      "id": "web-recon",
+      "title": "Authorized web reconnaissance",
+      "tags": [
+        "web",
+        "recon",
+        "endpoint",
+        "fingerprint"
+      ],
+      "priority": 80,
+      "path": "cards/web-recon.md",
+      "max_chars": 2400,
+      "sha256": "950728310b60acc0e9a4310583ab8e1ce367c67ba4d7db1dabd0a017c8e05771"
+    },
+    {
+      "id": "windows-binary",
+      "title": "Windows PE triage",
+      "tags": [
+        "windows",
+        "pe",
+        "reverse",
+        "malware"
+      ],
+      "priority": 76,
+      "path": "cards/windows-binary.md",
+      "max_chars": 2400,
+      "sha256": "f54af5e44647eab5bf8fbbf9f6961a51d9006be6faf1fd75de1a23adedf1ea2e"
+    },
+    {
+      "id": "xxe-injection",
+      "title": "XML external entity testing",
+      "tags": [
+        "web",
+        "xml",
+        "xxe"
+      ],
+      "priority": 68,
+      "path": "cards/xxe-injection.md",
+      "max_chars": 2400,
+      "sha256": "43a8661be0644067ecd80b988e890bd5d7cc07031415a1603c70ee4636fe1e04"
+    }
+  ],
+  "summary": {
+    "decision_cards": 44,
+    "reference_documents": 637,
+    "reference_bytes": 1429194,
+    "runtime_metadata_only": true
+  }
+}

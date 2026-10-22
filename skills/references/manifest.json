@@ -1,0 +1,5103 @@
+{
+  "version": 1,
+  "storage_only": true,
+  "runtime_loading": "SQLite FTS metadata/index only; body read only after explicit model request",
+  "references": [
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\anythingllm\\ANYTHINGLLM-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3302,
+      "sha256": "363dda3225cd82790012ff10a4c4a21e8c300b57e4f3e03f05af06716cced44c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\browser-use\\BROWSER-USE-PICKLE-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3729,
+      "sha256": "e7601d84793e8616084a304a9872f7ba021871bc8950cab65c5c060acf13e772",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\comfyui\\COMFYUI-PATH-TRAVERSAL-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 5686,
+      "sha256": "f5ecd47d8f814cf4360ca190e643882a587e4a90aaae352ccb3d5ce209848953",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\dify\\DIFY-SSRF-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3425,
+      "sha256": "bfd110adab1decd0c95daaef721cae8a2b9d44ec8251cb8d0d55889a9f44d997",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\flowise\\FLOWISE-AUTH-BYPASS-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3076,
+      "sha256": "4b99e03539bf9580d439546e7af3577f6d953f0814578905ebd768adfd109f04",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\label-studio\\CVE-2025-25295.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4173,
+      "sha256": "cda247212c766e0841a1a29d4bad9eb7b95da7927fdc09e7ea0755b868234048",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\langflow\\CVE-2025-68477.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3852,
+      "sha256": "024658862b0eb0e1386e76b7ef18f1ac57eb712662b374101338e40a31b5a97c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\langflow\\CVE-2026-27966.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3115,
+      "sha256": "3d17d5bacf3c0b86d8cc750a4255ac3e55315caef41af7bc2e35a510797d908b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\langflow\\LANGFLOW-UNAUTH-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 9776,
+      "sha256": "2453343e114fed66dec4b774d9e5bcc0e9722fe4f1d80eae302c32c15535707a",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\localai\\LOCALAI-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2221,
+      "sha256": "ead1058c782bededef2b77054b1ad5801716370a5381b3e025f07d30f0065b02",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\ollama\\CVE-2024-39719.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2640,
+      "sha256": "da66a82f8a7732ef4a7045d1258dd486881ea7c9577b5cd009dc0fc9618025a2",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\ollama\\CVE-2024-39722.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2393,
+      "sha256": "d53081cd5fd2f048af2852b6d2d4ab3e58643da630b397fd6e3bff8044f717bc",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\ollama\\CVE-2024-45436.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3685,
+      "sha256": "8e495ab6258df78997757be7559380860c33d563a33858be514972f6d47a1b31",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\ollama\\OLLAMA-UNACC-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3316,
+      "sha256": "312afa88da6a6bb977da7768ca571ba4a6b47cd0593ea4a9c8391e18683330b9",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\opencode\\CVE-2026-22812.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2821,
+      "sha256": "2386d082020486b6bea15eee93d9db9169bf94f28628b1c96b94a2c899e7b309",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\openwebui\\OPENWEBUI-SSRF.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3111,
+      "sha256": "a04e0037339075a70eeefc80f6ce5b21f687b62a9d28b9ff3167f2489ae408c0",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\qdrant\\QDRANT-UNACC.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2547,
+      "sha256": "ecf0f1bbecc46ae5963d596d21ad1bea26c195bdfbf80407464d92673695f193",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\ragflow\\RAGFLOW-RCE-AND-ACCOUNT-TAKEOVER.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 5689,
+      "sha256": "5c7e458ffdca6fb19dca70b1ec4fd6064538751219c23a56b46844761ae5e2fb",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\text-generation-webui\\TGWUI-UNACC-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2653,
+      "sha256": "b0ffb8da841018a9bd37356d360c352326431e2e583c577191c65ffcb84b3133",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\ai\\vllm\\VLLM-UNACC.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2201,
+      "sha256": "c480e2f0c27f84223608498da86a7d933eded6205fe3a2f128ec714e73ef96d4",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\cloud\\aws-apigateway\\APIGW-CONTENT-TYPE-BYPASS.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2080,
+      "sha256": "90f044e31371c9aa677be97ed9899eca1a9297f29fce6370a4027bf862ee2d5d",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\cloud\\aws-lambda\\LAMBDA-PRINCIPAL-STAR.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1912,
+      "sha256": "0797d88028321bc4a918e06c9e18c524cd2795f69cffe0e18e5234c572306969",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\cloud\\aws-s3\\S3-ACCOUNT-ID-ENUM.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2786,
+      "sha256": "4186b4872ef44025464ca7514dee0b35c3878ba430070a2491f83fcaae362269",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\cloud\\aws-s3\\S3-PATH-TRAVERSAL-OSPATH.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1778,
+      "sha256": "8a183a588d58e06ae5deaef08fcfa4ec55e37663837231d7bfc85026eeed8299",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\cloud\\aws-sns\\SNS-SUBSCRIBE-PROTOCOL-BYPASS.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2500,
+      "sha256": "6da2ed80d7c96890ef6bca0ad158a738709eb96b52d754e09ff49d442537fc95",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\activemq\\CVE-2015-5254.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1996,
+      "sha256": "bd7e90c7c786420324bbda4cc2a52abbf80a188a597243b2ae1843d8a1e466b0",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\activemq\\CVE-2016-3088.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2308,
+      "sha256": "10163d32be47e1dd72e39157066cad02bb34074e97280890cd40d06b8809787f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\activemq\\CVE-2017-15709.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 958,
+      "sha256": "cc340408d0fb125d31b4a3e40a3d6d92d15ddeec2547499df553fe3a2d60650d",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\activemq\\CVE-2022-41678.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2228,
+      "sha256": "c4e325c11a29780f8e632194b3897dde1120d4fae039c34264048509c6acfcfa",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\activemq\\CVE-2023-46604.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4224,
+      "sha256": "f2b922324fe9944bbec32e0b360df82e958f41294d98394b994e4a9e7d754316",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\airflow\\CVE-2020-11978.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2310,
+      "sha256": "ade4b12301d8eb4bd2341dba00f61b4d2e24ff6efc2eb7d00190bfbe969bb1b4",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\airflow\\CVE-2020-11981.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2438,
+      "sha256": "63d17113e0e65592180669598c1334ebd535065266efeaec27b4244d8eb7774f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\airflow\\CVE-2020-17526.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1685,
+      "sha256": "d1e80c7440f9809093cb59c9e0e255791b2c320e8dc7faa3da35bcec2d9f1a5a",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\apisix\\APISIX-CVE-2022-29266.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3464,
+      "sha256": "d894b7f394b5358a986438c83062b303258deda56bb2331928164418ade0b3ff",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\apisix\\APISIX-DEFAULT-KEY-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3745,
+      "sha256": "7d54d55bf0d133b4fd0da892174a9e96e70e0e87ac008da07352c38eabfae346",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\apisix\\CVE-2020-13945.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1938,
+      "sha256": "5dd847cad4821b9c7fab06019716cff62a33afe86d2319d1fbffa413685facf2",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\apisix\\CVE-2021-45232.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1678,
+      "sha256": "eecf7cd0e1e98fefb87422f1e7f7bdf9c8098722809c08a2ce5e048084c0d453",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\appweb\\CVE-2018-8715.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1457,
+      "sha256": "578799a537cbf87ec2c8473a3036e4a3f1bf4f13b79be063ae2ca9bd33b3cdd2",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\aria2\\ARIA2-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2227,
+      "sha256": "18ab3348323dad55c0ebc989c618316c188cc7ad3d3d0b6845fbe98aed90cf94",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\artifactory\\CVE-2019-9733.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1281,
+      "sha256": "88b06fcfcc13f101cd6662950dba9040bcf6f6745bd9d18be684b1578ffb6890",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\bash\\CVE-2014-6271.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2217,
+      "sha256": "4bc351c6304a169eb76925fbcf47faf2719e3b7bb8d66f0cedc7604e89bd3317",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\celery\\CELERY-CELERY3_REDIS_UNAUTH.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2312,
+      "sha256": "14ebcdccb266982ecc5f75e64aba666ac6c9c9f6d626e056fc7314c8b9f162d0",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\cgi\\CVE-2016-5385.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1854,
+      "sha256": "e49f225d0bf552cf8d236f4ed1d38290ff88ab52e89dc04ae9a11bb36383878b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\clickhouse\\CLICKHOUSE-UNAUTH.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2822,
+      "sha256": "66e01caaa6c3b9344a0f9171020ef738635946a10e2db7b356975e314a5d4929",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\coldfusion\\CVE-2010-2861.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1523,
+      "sha256": "f0d91788f2c8f1623cd970bd18e34bc4614964fe5e6b036eb9fb201cf7626ca1",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\coldfusion\\CVE-2017-3066.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2250,
+      "sha256": "5c39c44f33456d573bc0ffc0a4ee86b7963ceed9b344f71396dd1063a237843b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\coldfusion\\CVE-2021-21087.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1079,
+      "sha256": "85744857b7d3ba94272e0167a30adb3d084de3b0f4aaf545b00d47bb3763316f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\coldfusion\\CVE-2023-26360.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3002,
+      "sha256": "80d6e190acfce25a89ad308e2fde6c4824cc538ede4ab9c0e39c4f4ec9b58008",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\coldfusion\\CVE-2023-29300.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2756,
+      "sha256": "6d5fe5a34470afcd1b10ba3e6924d50898580ba38994efb6e6c5f5d93149924e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\confluence\\CVE-2015-8399.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 965,
+      "sha256": "8ded124a525c18182ee4fafbe21dce79437a9245789c8bde3aa630a45363c644",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\confluence\\CVE-2019-3396.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2187,
+      "sha256": "4d6eb34c7c1a9e0349937a3dfd5542254beebd4bea4c887ac32b1d3a46c96553",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\confluence\\CVE-2021-26084.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2900,
+      "sha256": "112efa45cf30b36216cdd97ea43b167ec649d312e33abb9cbf593919c107d076",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\confluence\\CVE-2022-26134.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2495,
+      "sha256": "5892ab1bbc6aef35acf913b0ef738e7a10321ffe229d271a50c2d4d38b3b8253",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\confluence\\CVE-2023-22515.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1824,
+      "sha256": "927ff82eec78c425b74218f49562710dedae94d44770781f141cd175a39b0ef9",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\confluence\\CVE-2023-22527.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2310,
+      "sha256": "dfbff9592b609f05cf9ede8c09c3d694181257a4d90118483146c4660ac224a9",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\couchdb\\CVE-2017-12635.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1835,
+      "sha256": "db2a8ba984a19437c58925c9272ff5cb49ad6e309351bc8cab1713eefeffb3e1",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\couchdb\\CVE-2017-12636.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3332,
+      "sha256": "89107f5039bbf19ef3a634f0a171cc6f7aba2a6be8992a10b7c14f365e763ba6",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\couchdb\\CVE-2022-24706.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2377,
+      "sha256": "e9489ceab4c58236e797adb351b6b52065b5c9c5b175b8f65feb020d52b7ea2c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\crowd\\CVE-2019-11580.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1531,
+      "sha256": "ff148d923edebde5e8e003931381d71bffae8be32b24166911e2aadd94677bc5",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\django\\CVE-2017-12794.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1378,
+      "sha256": "702a14857b148999546f35ffc6340a6d7c036bf6f9635fad5dbd1e0a5764d752",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\django\\CVE-2018-14574.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1213,
+      "sha256": "75702d91f95ef3fc08044f84a6889a931495187e2be3e97647cf411462f5fece",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\django\\CVE-2019-14234.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1302,
+      "sha256": "8fc927eeb13a051a5cfd4a1653516af5edccf49a4b6a894082d420a76cb0e1e1",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\django\\CVE-2020-9402.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1487,
+      "sha256": "9a5628576da7f6b4021f63b711571d7c685b253b1296e11e4a2010dbf7b71e0c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\django\\CVE-2021-35042.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1381,
+      "sha256": "f155b4cdb7c8fe6b8fcd21575f8a37eeee3a5cdcfde6edbd056cf5e6d5522227",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\django\\CVE-2022-34265.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1092,
+      "sha256": "20dde60a097e7a52de774c1f24262524d6bd6a880c8ebe74f8e08d8e5a9ae0a5",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\docker\\DOCKER-PRIVILEGED-ESCAPE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3645,
+      "sha256": "0cdd9a3ee4743b525c9a3b10f874a170fd51b839d0e2c26c1830aa57911fa419",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\docker\\DOCKER-PROCFS-ESCAPE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3795,
+      "sha256": "fd12fa8e0b0fd24a7585f2920916731adfbe34b31af8ae8fe3c9deb0d3c89551",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\docker\\DOCKER-SOCKET-ESCAPE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4083,
+      "sha256": "99af92ac41c16804d3187faade4f309c1e47d4ea75891f3e62b5b5397f396fc3",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\docker\\DOCKER-UNAUTHORIZED-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1733,
+      "sha256": "242a02486716e681dbf15df1673b51d5199cf6e343491fa886831ba61f60eecc",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\dubbo\\CVE-2019-17564.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2941,
+      "sha256": "5507101d321fdf74b24254fee065dc2c72602243014f85af5940e162866c69cc",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\dubbo\\CVE-2020-1948.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4739,
+      "sha256": "37290d69c5ed7ddabd3c2a00f0a054dee7cb36c82c9766c62e30a5735341165b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\elasticsearch\\CVE-2014-3120.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1880,
+      "sha256": "1447b5b2351516c77de6e003187bf42ce46109d2a5502fa59974cb8e604bf2d9",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\elasticsearch\\CVE-2015-1427.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3454,
+      "sha256": "4e4a80c4495061703f64c396a6290a606e2321d947283388493cd2f357274517",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\elasticsearch\\CVE-2015-3337.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2278,
+      "sha256": "08e840272039a000457e76babccd9761ec08fc74062ced73ee4f5d7039701b7e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\elasticsearch\\ES-UNAUTH.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2394,
+      "sha256": "03beb952bbf5dc28c855a50fbfc53f903708cde0603a6694ba4fb2148f8be514",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\erlang-otp\\CVE-2025-32433.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 5143,
+      "sha256": "8d122115fe69b8274e0b89e21645a0537ae15955cd0597c6fc2b57437d4e0844",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\exchange\\CVE-2021-26855.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4546,
+      "sha256": "285b8e3f7e22b785a7af4d245840199f22e8a6ea4cb51adce1c09e3e602c5001",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\exchange\\CVE-2021-27065.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 8440,
+      "sha256": "97847633766e2895e2dc1409929bc9ad14db3bb0f20b773db27ca55d56ad5d38",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\f5-bigip\\CVE-2020-5902.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2705,
+      "sha256": "26ceaac5c4897703f3126429c6fe8492e0acd568add157b8fbaac8320dd925a1",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\f5-bigip\\CVE-2021-22986.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2187,
+      "sha256": "f9cb67293ce4254df9fcd5b1b077d7ba83e9978925accef8ff24eea67245f00e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\f5-bigip\\CVE-2022-1388.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2870,
+      "sha256": "0747481c1d9aa2e4101a05206790261c53bb6172cdef67e116bbb1c63a6f4aa8",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\fastjson\\CVE-2022-25845.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3176,
+      "sha256": "8f6096668ab9db0cd2824caf59e3c9ac13fdc03f6f4cbf99d23584447c6d24c0",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\fastjson\\FASTJSON-1.2.47-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3169,
+      "sha256": "f1f0d164371339fcda681815282d35abfa573bf847ace10038b69a3bfb6ec118",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\fastjson\\Fastjson-RCE-1.2.24.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2456,
+      "sha256": "9d9ac1fc5abc5b79b758395c1a2872b42e8c95574c7ed48895175fb2c721c72b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\flask\\FLASK-SSTI.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3416,
+      "sha256": "e212da44db0514ef47d8e554f7d7d46dbc33185bdb93581a96d9ff5eb6bdcab4",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\flink\\CVE-2020-17518.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2527,
+      "sha256": "e038f9759b577a2ac229d2fcae81eb18024e3389565d0c1fb01cd72052357174",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\flink\\CVE-2020-17519.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1559,
+      "sha256": "5b7f47ff3a33b09011ee370554da4d2f2e224a58f112c8a72471f3779cd2de97",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\geoserver\\CVE-2021-40822.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1582,
+      "sha256": "ce8b2c0828216c639ffc3270102612ac22ae9de3179244f7ece134c9695484dd",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\geoserver\\CVE-2022-24816.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4669,
+      "sha256": "7f32b6fead62912db26bcb1f73624fb3d29606a29ce3debabdd4d05e34c8aba7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\geoserver\\CVE-2023-25157.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1968,
+      "sha256": "41d747e66ee6b0dfb8a4f140cbb729fac3d98fff3e0368d07b545aac9e811405",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\geoserver\\CVE-2024-36401.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2365,
+      "sha256": "f1eafee02e75b7a1aab9588bfd4e96da573798055b0a42236a5b2df7fa82f4c3",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\ghostscript\\CVE-2018-16509.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1556,
+      "sha256": "110df1e7d88fdbbaee982af4054d0f7c12acba8134dd1fb4e61e9b84d5537ea5",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\ghostscript\\CVE-2018-19475.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1652,
+      "sha256": "4af2e257193ccf496c254003e4200aeb46a3fe69ea1f0fb985997c2f5109f232",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\ghostscript\\CVE-2019-6116.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1402,
+      "sha256": "f2715a59def63e1130fdb2264ea9d1f1f4ab52beed9800293b7e147d39a5db94",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\git\\CVE-2017-8386.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1797,
+      "sha256": "57956c3b5d92003f57d0afd1fe11c9e3dce3f18a632291c2e49c3e139f2f8f45",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\gitea\\GITEA-1.4-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1468,
+      "sha256": "971c328a79fb7be7972d6f98af4c7088c507686d6ae89530bdb619842b7eb1ef",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\gitlab\\CVE-2016-9086.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1158,
+      "sha256": "d7a73f3a8e8a2ffa0a1f594762ac97988546feb5762975b546a11db56d001135",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\gitlab\\CVE-2020-26413.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1902,
+      "sha256": "d233116f6fc9fd0bdf75edbef8ef4f84ada48c7bde56169cf5d696e1b4839d8b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\gitlab\\CVE-2021-22205.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3036,
+      "sha256": "0a33c18c5eaa0d81d1306c2fa297699c8fb8f36266b0241c9308020c1de63a1c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\gitlab\\CVE-2021-22214.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2027,
+      "sha256": "17bba487cced871145e2101cc6e073c9d4c728db1dd2d1396e5844b4ee957926",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\gitlist\\CVE-2018-1000533.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1582,
+      "sha256": "a86ffc61b346f6ebfaa82e67d145ca9029d316e9249f7be99ab64a686e575e2c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\glassfish\\CVE-2017-1000028.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1641,
+      "sha256": "5d2d06eb2d34e34c93ece2c78da95a65d07a8d76281a9e800c1165589c6a70a8",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\goahead\\CVE-2017-17562.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1466,
+      "sha256": "ea32fbbd206be5e91799cb428fcb4eabb7ef8b72cd154f3307035ebd6c418702",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\goahead\\CVE-2021-42342.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1376,
+      "sha256": "93488d93eaefb16aa54d02c3b195b6c025c473ae37cbf23b1b1a81b5d0062a96",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\gogs\\CVE-2018-18925.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1972,
+      "sha256": "d8014aa3881628373e27c1724583de62c4bb995602a94ec4ff4498fe874f5ee9",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\gogs\\GOGS-LFS-OVERWRITE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 6355,
+      "sha256": "6521803616baaa466fdcd37a93af255144e97b52585b56610ce8eb3d8230b324",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\gradio\\CVE-2023-51449.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1619,
+      "sha256": "9bc596ac255e3988c59a57d51e5fbbbf84cc1d476cbd00e8c83e21e0ee4a149f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\gradio\\CVE-2024-1561.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1783,
+      "sha256": "8a94c674edaa574c02866304570d6b789777eabf3e5eeac37a82007b9311c10b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\grafana\\CVE-2021-43798.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1549,
+      "sha256": "ccc6d5bb61413fd8ae3fb191fc4a643275e930ec91c115939211e77f83896b8e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\grafana\\CVE-2024-9264.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2983,
+      "sha256": "4c4ba0fa4ed7ac8327fb62f7f8c6a17e2edc38a00d1e50447f431e2d115edf67",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\grafana\\GRAFANA-ADMIN-SSRF.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1117,
+      "sha256": "9a5ae8d3b58bfd34f9e7a52fcba2dbba8d1bc96ba6131be62dadbd5469f3784b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\h2database\\CVE-2018-10054.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1342,
+      "sha256": "b564d41e1fcf45f9b100f1ba3c7f9dc02b4f68bd2e57815d5dd97d196ad14efe",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\h2database\\CVE-2021-42392.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2177,
+      "sha256": "e478be46738ed5fcf1faa1bf0da0ea30a1f0079f9dafcd71d9334673f1e157c2",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\h2database\\CVE-2022-23221.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1370,
+      "sha256": "a57cfa62c2c0a353f3da3d1b276d4f8621a61c41003dc15742d9f595d42467dd",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\hadoop\\HADOOP-UNAUTHORIZED-YARN.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1214,
+      "sha256": "53093cc259a8f9a03c9e7a448afd26ec9d4ca308569304cef5fb4f24bc3af0cb",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\harbor\\CVE-2022-46463.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2144,
+      "sha256": "de83b5d681ff347e8b5afac06cc5cbafdd3852a4c818b7991e1e94daa141009e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\harbor\\HARBOR-CVE-2019-16097.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3291,
+      "sha256": "1ee366c31cd87425432e263010cff0b873337e761795f583910a811543733aa7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\hertzbeat\\CVE-2024-42323.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1829,
+      "sha256": "5f15cb63f2351ffef77938870639ba0b38f78f755efb92e7c57dcf6826313514",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\httpd\\CVE-2017-15715.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1189,
+      "sha256": "996512760a46196476468ad6a70fc9d5efaaa8f4a49fae7577f5f5266cfb9e07",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\httpd\\CVE-2021-40438.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 5167,
+      "sha256": "4bbe5baedf6c403ca24d776005e4b5ac4f204b9e71d1d76eeac8e39b450b700b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\httpd\\CVE-2021-41773.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1429,
+      "sha256": "ee3a7cbbb5d4121f9f933f490a97dd3357250f82b93a6ff2ca75738852d5335b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\httpd\\CVE-2021-42013.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1547,
+      "sha256": "6d1d7be1a6b2f566854dc0caa0a7075154240a4df888772d04f47f87503be5c3",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\httpd\\HTTPD-APACHE_PARSING_VULNERABILITY.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1367,
+      "sha256": "df2517f30ba74ed8f64e80ca02d9e36c0c14fc125252b70668b1dcc89790d8f7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\httpd\\HTTPD-SSI-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1180,
+      "sha256": "f80b396850ea1ee107d34ad7f0d56f0f2b1ae6eece9401023b81b271a67bc787",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\hugegraph\\CVE-2024-27348.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2679,
+      "sha256": "d6a3e9337486edf8fccb7190ca2f1a2f90ab1474d55111c341798cd8470096ad",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\hugegraph\\CVE-2024-43441.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1584,
+      "sha256": "b87b8ba077a7360449a7a6de58727915fdcc73b143606cd99fd3b6137437c039",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\imagemagick\\CVE-2016-3714.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1647,
+      "sha256": "d6251df1a8d8d2fb361b147aed105c9607487e3695833252f0abc83c8510d314",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\imagemagick\\CVE-2020-29599.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1227,
+      "sha256": "18ddb771fa8d7e12ba558671f4cb22d4be167d3de6206f74ee741714c2f6864f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\imagemagick\\CVE-2022-44268.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1287,
+      "sha256": "bd9e314e8ccf3babcaeec6ed99b880d8e325698622ef56b9c2d54ccaf4fc7b58",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\inetutils\\CVE-2026-24061.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1165,
+      "sha256": "3e1055cd28f5b95255c5c76a40019ba8b14f78b0290a554a1a7172e645be76f3",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\influxdb\\CVE-2019-20933.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1274,
+      "sha256": "f0cbd8fdef54764938a76785de2d8cae332f5c2587e49a9086fc753eaa02f0d0",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\ingress-nginx\\CVE-2025-1974.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2749,
+      "sha256": "cbe32a1dd29733438858c7ab18e34c31b3f8b86cb80c8c21902f3d6c669ff777",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\inspur\\CVE-2020-21224.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1759,
+      "sha256": "3dda6ffaaae14ee5ffeca3930f42a394a7c0758df483bdbb0fbcf188885be1b8",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jackson\\CVE-2017-7525.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1487,
+      "sha256": "ef654c2de74cae699806822e316c0bb2eb674043041f204ef54ef6526ccc9bbb",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jackson\\CVE-2020-35728.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1418,
+      "sha256": "df8db475e8587b815767373c19c1ca01d296b2dd63d6cf1083908fced02f10e0",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jackson\\CVE-2020-8840.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1572,
+      "sha256": "cb9e1c60ba18e912b8f90bc49260ffaad9787212352780c9ecf12d9f67aca593",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\java\\JAVA-RMI-CODEBASE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1228,
+      "sha256": "09c1ff06565c1ee2bb5c0d9a4dc096e4f101152f2eef5309689d532abfc7cd46",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\java\\JAVA-RMI-REGISTRY-BIND-DESERIALIZATION-BYPASS.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1246,
+      "sha256": "bc1c5c9ca237e93347c56d0621ac2b4fc7358c9be979792f4767adeb661e21ca",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\java\\JAVA-RMI-REGISTRY-BIND-DESERIALIZATION.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1459,
+      "sha256": "35fef9d3a1be6a4681ca4efe7c9ad8a1308cf59850b45ca8a951ce51e3b846ff",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\java\\JDWP-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3954,
+      "sha256": "b7114f27695eaa54b2825c684a66fd71139a3a68c06b00a9f510e9ed9e515d40",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jboss\\CVE-2017-12149.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1364,
+      "sha256": "52d1f7ca34ab37856508536697112f3e6b939e1acc6e83771910575e644294bd",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jboss\\CVE-2017-7504.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1975,
+      "sha256": "e85aa7753f42bf9a85f2afcc813e115c4decd84a83ad0f539e29bb3fc98bfcb0",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jboss\\JBOSS-JMXINVOKERSERVLET-DESERIALIZATION.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1239,
+      "sha256": "bdc79739c451bad196bc1fdc82a0b23ec3b5e4d8a39eaf5660fd828c31de80a9",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jenkins\\CVE-2015-8103.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3690,
+      "sha256": "12c34c3d22f78c2134b5e37fb9c9973d31dd1465e22ec07e39780f5a981a3c85",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jenkins\\CVE-2016-0792.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3911,
+      "sha256": "007898d045501b5ff6b8ea232ce2f440dee26266ed86d636ccd29ac7f6b314cd",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jenkins\\CVE-2017-1000353.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1912,
+      "sha256": "49352d32fcf922108a64162aac76005a17d48f8b0e68ecef2f6efd6ca2a84764",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jenkins\\CVE-2018-1000861.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2291,
+      "sha256": "8a8cc84aa9f6da15eeafda75826ad26d6b323b8e9450e6094568396c82634970",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jenkins\\CVE-2019-1003000.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4631,
+      "sha256": "01e8b85c7e2a5f46c12962fb160571f6fc3ed9d8c96f5d7d6eea66412a7fea90",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jenkins\\CVE-2024-23897.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1574,
+      "sha256": "8ce00668252b39bcdf1780196a0df9d727f66ca0cc12e2d5db53793d5b816b2a",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jenkins\\JENKINS-SCRIPT-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3764,
+      "sha256": "1559452b6fae70a747086652ab4585bd6983982a9cc30d879a5e5c1d97c9a70c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jetty\\CVE-2021-28164.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1078,
+      "sha256": "739742d7e4e78f487887fa85dfba31d6448e8896df0b499dcb778f85dd8ebb10",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jetty\\CVE-2021-28169.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1065,
+      "sha256": "48f80f3c468b2c0b1dfa474719642e3f3a1cded905dc8ab6e80420848af33ced",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jetty\\CVE-2021-34429.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1180,
+      "sha256": "6b04069fec80750fadec4ceabfe81100ddda59cff2fdeafc6c7c42ad151b8aa9",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jimureport\\CVE-2023-1454.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2299,
+      "sha256": "b2d556a7124e1835f8fe580b5d93dd797523d928a093809080f4385b8bc8a1d1",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jimureport\\CVE-2023-4450.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1337,
+      "sha256": "5f066559175532dd78d1965845b2afc17af4b13c1eee4b9e105d992115044423",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jira\\CVE-2017-9506.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1343,
+      "sha256": "56322a9efbb1a743ca62ade3d02a8bc4690f76c7a45d00da616b898ab9d3b725",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jira\\CVE-2019-11581.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3274,
+      "sha256": "6b79ed14c1c778a69d76612a8398032811dd18346e2a19c79ba98f24f2e5a3f4",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jira\\CVE-2019-3403.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1119,
+      "sha256": "815337cf917d4287807930734f849a9b74d21a553d584f393a157cc5f02de3ee",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jira\\CVE-2019-8442.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1170,
+      "sha256": "5b517e4dc86ec2f19f352facc7cfede88b68fe5fa267794ea577afb80e86114a",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jira\\CVE-2019-8451.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1183,
+      "sha256": "e8f41bf92be077ce85f44a40da0263e0e482a61d5fb5406f01a0254e2c41b7c3",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jira\\CVE-2020-14181.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1161,
+      "sha256": "2dba23cddec474a6779411092bd8443bd83417e70711dd6264e5337af786b90d",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jira\\CVE-2022-26135.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3600,
+      "sha256": "3367df1231ad1cd49c378aecd771145b798411540e34d6e7e4fe014c97d0fe36",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jmeter\\CVE-2018-1297.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1525,
+      "sha256": "0296faa6a583fb9a0313a4036d0d497eb9ceff57d4c342921382d2bb66838339",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jumpserver\\CVE-2023-42820.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2620,
+      "sha256": "1728d3eba0a6212a31276aacbeb6c96b4c3bf8b3a052d4ac64bb85609ce6c5d6",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jumpserver\\JUMPSERVER-UNAUTH-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3091,
+      "sha256": "f63e95ae8058c9a02f43a14fa142d38797e2e46f21e2c35d20cfadf9be974bf7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\jupyter\\JUPYTER-NOTEBOOK-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1057,
+      "sha256": "dea1856182f3bc635acc27ad193f51ce01f3d571a6d9b2b37d1334c7532b759c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\kafka\\CVE-2023-25194.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2243,
+      "sha256": "515a9b2ab63e4c790e917b6018ae7bf35ea7705c721bea21f564ca3b25c5bb04",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\kibana\\CVE-2018-17246.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1240,
+      "sha256": "144325531ce41de6a2139035f7abeaed6a3fe46dcb5f9fd700189da71096f724",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\kibana\\CVE-2019-7609.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1308,
+      "sha256": "499afb3227249deb507d78cd0a239958571ef0fbdad85ae21e524577122a61bb",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\kibana\\CVE-2020-7012.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3664,
+      "sha256": "9f5493144b8c61e565dc38a76cdd8c37d8d5f8c4ea6e109a1bb0c67f0c3b7f9e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\kibana\\KIBANA-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3867,
+      "sha256": "a0bcac823ff5ad39ad7f7c0f09b5b11db868e98e013997bca1715c58d548c11d",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\kkfileview\\KKFILEVIEW-4.3-ZIPSLIP-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2321,
+      "sha256": "0027004d33ef8cf211fff4293aa2e8f67923a5cd39313a4ba6c1919ea24c2b6a",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\kubernetes\\K8S-APISERVER-UNAUTH.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3535,
+      "sha256": "2141cc2db23417e1ee738e4171b8f86cfe55c52469ad4860c6045ae4937cecce",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\kubernetes\\K8S-ETCD-UNAUTH.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3349,
+      "sha256": "df661b2895548cc8244dd7dc480b157fe3db2541c985db372a937e152c24c7d5",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\kubernetes\\K8S-KUBELET-UNAUTH.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3490,
+      "sha256": "e94f0497112949452073a9070e21f29ec45c302b5fab8be60d54e633f7882919",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\kylin\\CVE-2020-13925.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1457,
+      "sha256": "c0b19952c64721281d5a4b82c79514df8864710cb9d3fcc1b4616b1a26eb0e75",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\langflow\\CVE-2025-3248.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1299,
+      "sha256": "b7e562f4e9397670cbb9a2cc1b8387f086b6664946a0eb6cde7fb8b213a8db79",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\laravel\\CVE-2021-3129.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 7541,
+      "sha256": "1c17bfc4a1a4b9abed0267402bd3adc50dad87171513c3a9595c9dafa61e1f9f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\laravel\\CVE-2022-40734.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1922,
+      "sha256": "40d625027b0cf91083a64d190a3075c67f85e770c7748bb6231b57a6cb3d8cb6",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\laravel\\LARAVEL-ENV-LEAK.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2131,
+      "sha256": "5564ec37cb0447185614595817d4d3e24b3a2dd6c8bd76ab63843a27cb9a7ee1",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\librsvg\\CVE-2023-38633.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1298,
+      "sha256": "2469822e4721905c0352a66d78fa1e1c4fa51bcb26e99f2a2958f549dee6b2d4",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\libssh\\CVE-2018-10933.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1727,
+      "sha256": "fbf8ee202295b9c8b235bc624be596fa7e9e407f4b059c435f2723a9e8868f0e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\liferay-portal\\CVE-2020-7961.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1646,
+      "sha256": "215d1129e12c96e10add5d8ca41caa5a04c9ad92d143d7431b34e31076ba5853",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\livewire\\CVE-2025-54068.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1136,
+      "sha256": "284c91ca320f75c3c9a3f59fa101a90201a9ee1b1f8854a7c9f8361c8ea33c11",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\log4j\\CVE-2017-5645.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1448,
+      "sha256": "94c26a155ea088e67a93798a5828b3f0b18b0a68d278fdf772cf9e83c82c8de2",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\log4j\\CVE-2021-44228.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3184,
+      "sha256": "bb2d3dd1295228b79ffeed220964a821ad3a3cde8e78d1e4626a893bde917800",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\magento\\MAGENTO-2.2-SQLI.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1352,
+      "sha256": "ecc0327c13fc969f37a6c94d4186cfaa4d37eab92879a00ff0515cdfe6e9f351",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\metersphere\\CVE-2021-45788.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1491,
+      "sha256": "f7ee98a6e296253e038202e2d7f05414f3b5bbada55a244f76685535286737f8",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\metersphere\\METERSPHERE-PLUGIN-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1816,
+      "sha256": "464d996371211806203dc20b02ae9476b5d0fa726c69e1fa30db0177d0903eb6",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\minio\\CVE-2021-21287.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4317,
+      "sha256": "2c7e9d5bafe2dc4633b9222806c001d5b1ce5c84aadb80143fc1c716115b98d3",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\minio\\CVE-2023-28432.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1328,
+      "sha256": "ff7bc9478c30ce722435f19018858b3d9a99e56ac3b5a13ee4d99c5bd91eeb91",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\minio\\MINIO-INFO-DISCLOSURE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2627,
+      "sha256": "4dcffbeb76a40e31ccd177f901b6d3edecc0a31e2b410b7f24edcc69682c6400",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\mini_httpd\\CVE-2018-18778.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1172,
+      "sha256": "35ebe77a2d5ddc723f3259fc147feccf61fcbed2fa5dbe5bc39662dfd97b1dcf",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\mojarra\\MOJARRA-JSF-VIEWSTATE-DESERIALIZATION.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2224,
+      "sha256": "42d2284baf5652d638ed17263e504ce93a4c2293a23e726c33e90e33959fc35f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\mongo-express\\CVE-2019-10758.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2091,
+      "sha256": "d2df1ea6bc88f7a66b65023280105b6cf9ece73317159d55774b008c5d02c37f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\mysql\\CVE-2012-2122.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1270,
+      "sha256": "5f5f17c8eec7e7bdf29fcc2361197fec5383344376cfa20c02192e65f69a7c5e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\n8n\\CVE-2025-68613.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3314,
+      "sha256": "deb227a12144fa54db14afaabe5ef7622d26fb45a1db0d66fca257d0a4fcca5f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\n8n\\CVE-2026-21858.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1610,
+      "sha256": "c6c989eaf85055fc8913ddb9e23ed08d7cde323d5917f30b7046b833c36b9c7c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\n8n\\N8N-AUTH-BYPASS-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 9812,
+      "sha256": "03fd1d791f342c16bbbe94849bc6a6d8eaf7c631bb71387dda187114cc03ac8f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nacos\\CVE-2021-29441.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1369,
+      "sha256": "a1211eb089d8a8d5b30ade17b5de3ac9e190dd3b605264e931752eb7611e7360",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nacos\\CVE-2021-29442.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2235,
+      "sha256": "2b127b1043f64fba332db0d75da39911704aaec6bf501d144f3662ce136ca0fd",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nacos\\NACOS-AUTH-BYPASS.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3510,
+      "sha256": "e1f088ddf7882afb6a7c00b65190d91d702e2cf4947592f6ccd9bdcab7661066",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nacos\\NACOS-DESER-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2623,
+      "sha256": "75ada4712d5d2767b27fd05233ed0fb25e430ff23590c619c0213fa93e9c4bf6",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nagios\\CVE-2016-9565.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1683,
+      "sha256": "f7b7cbaf87edcd9b33cbe34d4261cf26cd4789ce26e7402ec44101d4b0f5e1e9",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\neo4j\\CVE-2021-34371.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1292,
+      "sha256": "8749705e9d235cdaa03af6ef71841f35689d63b7a7f5f08e1f57a5b82e97566f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\next.js\\CVE-2025-29927.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1485,
+      "sha256": "8d4884ad5e4e484493f13faef6be26137e6f9831c6d13d234d8e771c5ce1cf6c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nexus\\CVE-2019-5475.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3909,
+      "sha256": "92313f9489301e0973d6c8e49765a8ef2c809de790d72f6de8e68b9724a6edad",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nexus\\CVE-2019-7238.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2750,
+      "sha256": "e0869e4a44c270048d9b99476b5a6560f21dad6fea3bf59d2608ab998c43db39",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nexus\\CVE-2020-10199.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1517,
+      "sha256": "d3435b471ac8d35cb67bc89b83a33e8e3f746a141f50125e900bfa0d5ce0d6b0",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nexus\\CVE-2020-10204.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1595,
+      "sha256": "23fca770f64624baaa717fe69ddadfeb310d74f83871394741bf99a09d5495cb",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nexus\\CVE-2020-11444.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1264,
+      "sha256": "81d47532cecad67428aba9681ce8997b44f05716fb6439184190ffb24aa6dddb",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nexus\\CVE-2024-4956.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1070,
+      "sha256": "090f028f5268c5c0d96a5eda102cddb8d31590af317c4fb89fa43f6c9b552750",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nginx\\CVE-2013-4547.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1389,
+      "sha256": "913ebb4dab96abb11af2a54e69ed89f53cca541cb751d4de11e07946675aa9bb",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nginx\\CVE-2017-7529.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2190,
+      "sha256": "d8a3e55463910760ed48e0d190eca798d2967e0fb368d76cb5d42ed448223858",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nginx\\CVE-2021-23017.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1553,
+      "sha256": "d624062934d81ad658b1f5c33bbbaacf632f8e31d8c713b5497a1fbdab7143f0",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nginx\\NGINX-INSECURE-CONFIGURATION.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2461,
+      "sha256": "a79c7fc355d76e4dd22577f92d510d9c8b6b5c1248fc110e71685a854b822cd3",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nginx\\NGINX-PARSING-VULNERABILITY.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1339,
+      "sha256": "d73fb7af744523e77ebb270bbe9dc4e9fc71973748383a3dae21feab84b603b0",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nginx-ui\\CVE-2026-27944.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4113,
+      "sha256": "6039d5b20627ff4d4b353b51fa50f27a0e217d416a7a1d950a41cca7ae06e5d1",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nginx-ui\\CVE-2026-33032.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4017,
+      "sha256": "fd7fe040ca037ca9c5f5076ca4b794db29e645e231d4d4c887497e1bc585ffbd",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\node\\CVE-2017-14849.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1397,
+      "sha256": "80abac86f3e06e56962b2983505e8069f2a07e8febd1c0dd5d7de36cf3540d3c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\node\\CVE-2017-16082.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1277,
+      "sha256": "8aa7a319f0204f956a13ef0dfb8139bf7c88ae910df26f8b6e358bd0c308d57c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nodejs\\CVE-2017-5941.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1805,
+      "sha256": "ac393fa75facf16943ed35d4c94440b900755a26be836d6ed0536f6f3192edab",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nodejs\\CVE-2021-21315.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1317,
+      "sha256": "0385f84b3e3b87e4982b9c8b48efff3bb327dc3f2aeaa3303b5cbfbef4023dff",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nostromo\\CVE-2019-16278.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1408,
+      "sha256": "1da8a0ee72362e4b94a4b476428b8a06ed30882b9e46e0b681fa93fe25bc1aa1",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\nuxeo\\CVE-2018-16341.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1232,
+      "sha256": "b75e91b1cdae4d4ecb4064f867fb9f19d9bb9694e3e7f63fcebf1a2942ce929d",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\ofbiz\\CVE-2018-8033.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1390,
+      "sha256": "c84a7fa48f68f21eaa552f46cccee16a83969afbc224abe159405da9d9faa350",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\ofbiz\\CVE-2020-9496.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2973,
+      "sha256": "627b962d6cf82a3548594089f757d88c8b72f99a1b31584eee1198d0ec64a400",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\ofbiz\\CVE-2021-26295.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4167,
+      "sha256": "dfdc27e398fcc0edaf8caaf28ceb61006366b2b594d25119b3c54fbbd7a5738d",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\ofbiz\\CVE-2021-29200.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3980,
+      "sha256": "7b4e5d2cf350fa57814df580145e7c61db31f0f33066fa5949e24f0e022f9618",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\ofbiz\\CVE-2021-30128.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4248,
+      "sha256": "ee58b2dcaa89885836c8a1e26469235fb78e4de1d227ffa88f2ce5f4486e2b64",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\ofbiz\\CVE-2023-49070.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3457,
+      "sha256": "bd579e182386599c68f27029fd309cb281f6b96bebf7c3f29bae6a9a74c177fa",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\ofbiz\\CVE-2023-51467.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1431,
+      "sha256": "096a19d3faf7419b5cd39e68d3f8181f57c0eaba8ea72f4b55cc20396be87aad",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\ofbiz\\CVE-2024-36104.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3500,
+      "sha256": "4c62383ff5760912b4b854c986b7407ddf6730d6d3c93dacd4c20767505c7d72",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\ofbiz\\CVE-2024-38856.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1501,
+      "sha256": "3ba01c4b9b96e3b1a32d182cff48d037cb9653947488d11eef2d7d7d7828373c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\ofbiz\\CVE-2024-45195.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1741,
+      "sha256": "1e0e487c6886d41e7803762fa95471c7d3ff63c853b5e655b4adca497495176c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\ofbiz\\CVE-2024-45507.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2425,
+      "sha256": "e0c5fa6a3a869732880f5c1ebfa57d9f8819813e8f0ce1879b1ed8f1d9b41e29",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\openam\\CVE-2021-35464.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1409,
+      "sha256": "e65ef0d7da43b6d33b2a2bc1ebe9454890a59249394e971500144a4e0d971185",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\openfire\\CVE-2023-32315.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1664,
+      "sha256": "a84375360600745a644df9b3475f94f98251d2e8e8a620f377ea96369017965b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\opensmtpd\\CVE-2020-7247.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2750,
+      "sha256": "cf998f95d17479dd6491d9f59fa56deac19a1cfa6d54b37f7f6e5d97a44263cd",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\openssh\\CVE-2018-15473.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 945,
+      "sha256": "dc40c68d0dd48653a49cd3350a899d032c16c8880a2ad43b3e86d6d1c7633003",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\openssl\\CVE-2014-0160.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3096,
+      "sha256": "14f8e193fb5e1675ea15e5107fb1954d854855e4ca61ec4fed35ee7ce1bfbf76",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\openssl\\CVE-2022-0778.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1569,
+      "sha256": "7daba1076e595e395d99ae5e3e936badad7dfe2ff953c72b4ea355cf39f34db7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\opentsdb\\CVE-2020-35476.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2011,
+      "sha256": "95a06e39da3b3d1675e8ef96af3d053be5e9544fd92d3b28ff7458b11e98960f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\opentsdb\\CVE-2023-25826.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2057,
+      "sha256": "7e8172b9262af440068ef70f4b2873fdd6dd27ba46d24250fd482a203fca1732",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\owncloud\\CVE-2023-49103.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1499,
+      "sha256": "d4a339ac8a29a6bf7b784be9d8710bd83781ffb0edc53b0b25cc7c8d899bf7e5",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\pdfjs\\CVE-2024-4367.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1088,
+      "sha256": "f8977ac8402f47bd8e75bd3be5b450079d83379f4285f454699931c8156cd7a1",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\pgadmin\\CVE-2022-4223.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2057,
+      "sha256": "37aac5edc5ef094c602360744feae892c0a914b7f84ffc1e68569bbcd67ddcf5",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\pgadmin\\CVE-2023-5002.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2270,
+      "sha256": "72c6259da8547dccf35907e904f72bf1f14325e9963bd327eab0647bc6b834e9",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\pgadmin\\CVE-2025-13780.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1238,
+      "sha256": "d89cba912efa0d274d7ae1d4d6d576116c8c6f3ad6cdf3cae0c2e82fc7837ce8",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\pgadmin\\CVE-2025-2945.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3267,
+      "sha256": "234d0fb6f35c50f9bb1a0fc5531b385adbc5933ffbe535699cdb4478038e5ffa",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\php\\CVE-2012-1823.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1370,
+      "sha256": "512843a508b40eeb2632dcf04ec66f0fad43c9a465233e58a23283b7db837004",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\php\\CVE-2018-19518.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1969,
+      "sha256": "833c290eafb52eb0a2dbbd78bf6b905f34d4513124d2f867252da02cb01f9fd2",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\php\\CVE-2019-11043.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1239,
+      "sha256": "ea0c521cfaf358c4930d173530c305b9ffc085abf43ff6d37c9f9a865d0f1f48",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\php\\CVE-2024-2961.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1209,
+      "sha256": "2f149866cbf4ab110d0658195ef4a2a3a89d11db583108ae823a34b88093cd93",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\php\\CVE-2024-4577.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 5015,
+      "sha256": "7242908d2a91f660523b85649fc3864e3653ee9aa57a494750b438799d8ae37e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\php\\PHP-8.1-BACKDOOR.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 956,
+      "sha256": "eb2159b4ce62a010855835eddf1237c004ab38283c96aac132064a0b79a1e89c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\php\\PHP-FPM-FASTCGI-UNAUTHORIZED.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1215,
+      "sha256": "f580f9dd71108e585bf6fa1fc2b61aed1ae9bc575248c7de394add96d5873ee6",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\php\\PHP-INCLUSION.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1215,
+      "sha256": "d2db7691c5f438290dd23ceaf20198aa17cfcc8042c739a85ff57cc9bd3dd9b8",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\php\\PHP-XDEBUG-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2868,
+      "sha256": "086eb53eb1eb84e34e2b94395f6cbade4d1fb381ab4ebe09793e33575f5ac94c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\php\\PHP-XXE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1123,
+      "sha256": "498c2a127fd19261beb7b7f4eba135e9676ddfba0b833a4b57b9c855ee7a1d69",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\phpmailer\\CVE-2017-5223.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1275,
+      "sha256": "c15dcdcb5a8c6cb6f4cfcb2a62282988251f72349a210503094b4b5037e2eb8a",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\phpmyadmin\\CVE-2016-5734.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1401,
+      "sha256": "9de0f6e908da440b1e81148e113b88eaac31bd6860d382326742dd769b0cc71e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\phpmyadmin\\CVE-2018-12613.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1214,
+      "sha256": "7a1d3a46536655e0ffce2eb24cb4aa3b50e6e73eb965fdcbe1ca3bbfd9821eee",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\phpmyadmin\\PHPMYADMIN-WOOYUN-2016-199433.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1033,
+      "sha256": "f88b76c4d6ed3f8d88c1dfb4612265f80f1247201486226228744877a723ce13",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\phpunit\\CVE-2017-9841.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1222,
+      "sha256": "6ad9f78975166bb84fc76d267d530407d6ad4995d7687705b80f8668c98a2e7c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\polkit\\CVE-2021-4034.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1195,
+      "sha256": "b4c6df5738d78244a96e7367f88ab29443033b5b62bf945bbe0990d987079989",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\postgres\\CVE-2018-1058.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1972,
+      "sha256": "89e62f0543bfef01b3afa17908f3139861ecdab7a6035d44b35a25450ebd4f66",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\postgres\\CVE-2019-9193.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1151,
+      "sha256": "18081f4f28391161f59fea8f11a98338236585f6ef6e6978bd0457273939ee12",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\python\\CVE-2024-23334.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1083,
+      "sha256": "adaf2025cb5509c9a877ce53be4e95e60b220609a585da5f76b27574af38c1bd",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\python\\PYDASH-CVE-2023-26145.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 11978,
+      "sha256": "672fb6133893bb407d73c21a47f2240558a1d599cb265f6ad51ea8e924387cbe",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\python\\PYTHON-PIL-CVE-2017-8291.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1853,
+      "sha256": "27dc3f2d3d19b9732c7f73d2e411db82670c8e01af510fd4518cc4c6db076af5",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\python\\PYTHON-PIL-CVE-2018-16509.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2060,
+      "sha256": "e33b090f2eba06cc8c615de38b900a7edd1c3580a37a52f8dff0f836893571f7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\python\\PYTHON-UNPICKLE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1424,
+      "sha256": "0160c5fbb4a20782cd6289d11dfb53e40a38da98a177c2068dd16490754a6c4d",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\rails\\CVE-2018-3760.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1244,
+      "sha256": "8c59e7e305795bb7c6a7b58963e819c1c735ec94bf7f55ef015b16cf26b2c8bf",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\rails\\CVE-2019-5418.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1195,
+      "sha256": "541913326e0246f9a109dc872b9ea5dc4de854fad5e0d4c2e2764793784a5fc1",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\rails\\CVE-2019-5420.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1695,
+      "sha256": "0c09ee3302778426f4699ff570e939df7af3fddc40a37dd3a0b092fea7e09a69",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\react\\CVE-2025-55182.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1919,
+      "sha256": "539ed97cb88d250eaced3e6eedc0c1bfa88ef5139b29b666ad0652e96ff10372",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\redis\\CVE-2022-0543.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1370,
+      "sha256": "9ec88620b953eec390d8a3b9d32db41dfa35e8b8338a32f52d2a9dda1553c3df",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\redis\\REDIS-4-UNACC.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1081,
+      "sha256": "d101f92fcf4514536c35c7eeb921ec39c43fbff5edd450e4276066cdff0eea71",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\redis\\REDIS-MASTER-SLAVE-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3261,
+      "sha256": "b0d8a16fe38c99a318c545094d3a499442d00f832f9cc249536600d6dbb9e156",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\rocketchat\\CVE-2021-22911.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1106,
+      "sha256": "a4487a074007e20d61d0ce2702ae08048589db1b95687f022a5b40f06d6aed80",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\rocketmq\\CVE-2023-33246.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2149,
+      "sha256": "12d21a0d2325e3c911b7c5d29c71f44e62ead3c5302fc6b7920871d00f435dc9",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\rocketmq\\CVE-2023-37582.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1217,
+      "sha256": "34eb113b0642b17d28e6c2f48f35176e3cd33c269cca5e71770b61d8a7673bf8",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\roxy-wi\\CVE-2022-31137.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1712,
+      "sha256": "83d52491609c4f525040e68def2bb567caa9b18f8cd78601d6e95ff1250744a3",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\rsync\\RSYNC-COMMON.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1216,
+      "sha256": "87b4cd7494d8b070b998fb2b9c2c1e0af8dd9bf0f7c92dc3023b22ca40e398a0",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\ruby\\CVE-2017-17405.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1549,
+      "sha256": "6e01e510e3311c41890297306918ca56bd9d2bdee59bb5e3c08dcab99744321b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\saltstack\\CVE-2020-11651.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1250,
+      "sha256": "61cd24db853126d8aca192baa216fe7005be54908899caaa7c40f3b6e872dc6a",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\saltstack\\CVE-2020-11652.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1171,
+      "sha256": "4c4378f091bd86368df153e7cde5400d173499b365af864ae598ae0f645f60a9",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\saltstack\\CVE-2020-16846.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1769,
+      "sha256": "3b8ca1e5fe1ba716ceecc64d175169a436c678d84d9d9017953f81ab98da2dfd",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\saltstack\\CVE-2021-25281.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3277,
+      "sha256": "f5383e53de6481cc9517a23e67e3cb6bd971e8751c8a96175c660ac3f5fdd40a",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\saltstack\\CVE-2021-31607.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2050,
+      "sha256": "6437cfe6be8b35c8fe66246c042cbb69ee144f81a609a1cf06076dbf181d5db1",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\samba\\CVE-2017-7494.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1459,
+      "sha256": "a9f4bf4ff31e94da06b60c309edb144c38032499d82f8ebda4c5fe0342c0e7ea",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\scrapy\\SCRAPY-SCRAPYD-UNACC.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1287,
+      "sha256": "e0f2a67ac652c942013497df9897755e1a37c8417c0f355220ad023c3ddeae89",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\shardingsphere\\CVE-2020-1947.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1390,
+      "sha256": "1805375e982fc747a455c74a882e05077cfb052b10f1d12ff02b2eedf75ced8b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\shiro\\CVE-2010-3863.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1339,
+      "sha256": "e4e715068f8f97323fa2e21838586209c12c17d4e5a6e4dd132995bd12b2ff75",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\shiro\\CVE-2016-4437.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2230,
+      "sha256": "ab5296471f29da9f5af8e5bd2774a4c2cc93206c8c5d8f6022b33683318b544b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\shiro\\CVE-2020-11989.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1294,
+      "sha256": "26aecc711f062c7aaab1d663f088b157719f14b930bb08b478e2b15c02653425",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\shiro\\CVE-2020-13933.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1885,
+      "sha256": "df404314290d66ca3838fb478508d80a9dd01f1e744e0bbee19af254307e67ba",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\shiro\\CVE-2020-1957.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1380,
+      "sha256": "2afdb5c62d7f4a8656c1a48daeceb8def55c2fcaed651853853104e031a54f7a",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\shiro\\Shiro-550.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2351,
+      "sha256": "335a2e6f35b19ee2d77c486031b987259bd06cd5eced526e770bb6538fb5c55a",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\showdoc\\CNVD-2020-26585.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1384,
+      "sha256": "c13988bd0796db08debe19bad9a2625c99a8f9cd9e8da7003cd7ebacfc65c410",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\showdoc\\SHOWDOC-3.2.5-SQLI.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1037,
+      "sha256": "5fc71e84a112cac875d38e721ba85157e0ecad3781f0fb09f2b6b27c943c8521",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\skywalking\\CVE-2020-9483.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1449,
+      "sha256": "19c54dcdcb3be04d82603741d1bbc67d834d1d975ee67c0de61c410bd9070ec9",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\skywalking\\SKYWALKING-8.3.0-SQLI.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1018,
+      "sha256": "8232797ff1c012790357cd43d1f3fd256f67bd894ecfcc72b9fabc3e191655a3",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\solr\\CNVD-2023-27598.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3570,
+      "sha256": "0fe43038dd0b06198fbc8af2930cefa55e79fe8e99e0341a7f962ad9317b4914",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\solr\\CVE-2017-12629-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2436,
+      "sha256": "84f5a383672d8164ad304c5c1b87c23f6565a7b2ad4ba01ab9f81c220c4858d7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\solr\\CVE-2017-12629-XXE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1528,
+      "sha256": "07ca78f55bded3ea1feeefdf74a1e4c5379cbee5de2a03c1dd41550b5e73e899",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\solr\\CVE-2019-0193.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3202,
+      "sha256": "22b9e1108fdb1cdc0e9fbc452c3d1b7f5a5d68f06931649fc4d2342e77dec972",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\solr\\CVE-2019-12409.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2062,
+      "sha256": "fbf493b12b83707a7adbb02608c5262647ad4b6fb04a38d5bd04fd14c9a784bc",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\solr\\CVE-2019-17558.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2219,
+      "sha256": "7d5116139f9e055d91cc74c0097040718a647691b03b5f45cb3dd177b5ef49a7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\solr\\CVE-2020-13957.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4760,
+      "sha256": "b8271c5111127176a0a4342c668a83a082f31d854ce9f971c7e3181569efba42",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\solr\\CVE-2021-27905.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2945,
+      "sha256": "6176780198864f45ee16845b6670467d93abac8af657691bca7ecd290c83c6f3",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\solr\\CVE-2024-45216.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3093,
+      "sha256": "9d5a87c3aa7507af192e3a07080258e94e33b1a3dcdf6ba5476529dfa7092bfe",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\solr\\SOLR-LOG4J-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4008,
+      "sha256": "b6e0a972f3a507a9cd7210dae09326884882a4558f7249b5a507b1c572d797c4",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\solr\\SOLR-REMOTE-STREAMING-FILEREAD.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1458,
+      "sha256": "c857036d85dfe0083b8f356c5e77518dea491170fc16683e3a10b5776841fcca",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\sonarqube\\CVE-2020-27986.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1414,
+      "sha256": "667301d150dba898ca61e58e83714322322b236d49042a6b82d545ee39385ad0",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\spark\\CVE-2020-9480.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3246,
+      "sha256": "309ca11b27ff38c98d3c64b5240c9b0ee31b63a78a5d4933e53a26bf6f15ea63",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\spark\\CVE-2022-33891.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2384,
+      "sha256": "57e85a800f7db42513d424522d4941ce824e49fdb063ac16745bf03b86393ac2",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\spark\\SPARK-UNACC.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1919,
+      "sha256": "e003e82d41de460068c81985145967ae1bd259662bea91c15e3fe03b6c2919c1",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\spring\\CVE-2016-4977.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1369,
+      "sha256": "5aa6ba3f710099ce709190b6f300431cfd58d0838a682ae5908412518301f075",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\spring\\CVE-2017-4971.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1345,
+      "sha256": "27537a22cac1c593d49251436abd902a9503b0827d2426402a1a8064fdefd5fc",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\spring\\CVE-2017-8046.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2583,
+      "sha256": "b42ac4feb9fc6fdd082a40a5fc148ef5837502ad30ae954ee45203f117e9ed87",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\spring\\CVE-2018-1270.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1766,
+      "sha256": "7d3667342691fe34b1c59585012ebbc8f9fe3b9ad2b13ad67242f7611b3d2593",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\spring\\CVE-2018-1273.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2144,
+      "sha256": "d90b554df5c4202725b56915ee72bad28d8859db402932000caf5e05828e96f3",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\spring\\CVE-2019-3799.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1920,
+      "sha256": "fffd825d0393f6a78f3407bd925b881b1473c1668d29718e64713ce6276cb52a",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\spring\\CVE-2020-5398.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1269,
+      "sha256": "398bb8823bf6bc2af57d6249c1170319b31f0801b7fd6aa03e64a9fbe7d0b96f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\spring\\CVE-2020-5410.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1198,
+      "sha256": "fe62ded87e4a3bb184b2b18c129ebee339eda1e65885ea6305d2da210318e0e7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\spring\\CVE-2022-22963.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2370,
+      "sha256": "c8f00267cdffdb6f066269ddbfd112b01db833e7aac9db30269e87aba6ca20e7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\spring\\CVE-2022-22965.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 5760,
+      "sha256": "7ace59d3953770dadbb6803cdd8aa3f72ef5fc40c64578ce230a35c093ead664",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\spring\\CVE-2022-22978.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1399,
+      "sha256": "7d068035b60e0ec4b2b678c1f4fff4f5b991031201a3ee67cd770954560ce2c3",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\spring\\CVE-2024-38819.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2337,
+      "sha256": "49d8d6e833ea20f2d76be1b80596c41f496c118b20adbad2af4882037e2999f7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\spring-boot\\CVE-2021-21234.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2962,
+      "sha256": "a6c58bafe82554fa43213868f3e6e851695fe6056e1d7514063a4bc40714b3a5",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\spring-cloud\\SPRING-CLOUD-FUNCTION-SPEL.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4223,
+      "sha256": "896d94abc030d5adfe7d39ca9ce2c52a4bbec2cf58b5bb788d494aa51329f3e2",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-001.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2118,
+      "sha256": "129287fd04996a9fd740534c8e1dd061d9bd95d2356ef93d521fea5550176bbf",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-005.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2466,
+      "sha256": "84b13eddda9d7e1f45f864902dd377df009cf2ff7a8e6e5e0c36a0283e5cf139",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-007.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2473,
+      "sha256": "cba791eee2eb0747ff7089d0dd775199c483ba6338a884689373df38d96e0601",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-008.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1191,
+      "sha256": "dd4e11846e3152bbaa281b4dcd70c468828523ede3bace60ec42aaf960caf734",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-009.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2613,
+      "sha256": "bbc7ccf7a35d28518657011ec41c275d55b6871676527a9a1789af767b5adb45",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-012.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1640,
+      "sha256": "93a3365c40f2e4c780a520dbd36e2941ebef8d38811ca81319d61047bf2ce86c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-013.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1546,
+      "sha256": "14201ba4fd9cd8f578768a1f454af9ed93f43f05eefe0d643b8d224e08df2b67",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-015.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1431,
+      "sha256": "b8250ac9886c24e284e88d880e91991820e011cd7b8b1aacfb6695e849d2c5de",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-016.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1874,
+      "sha256": "fc976e900083bff0b61275d179fc5e8ce3036eae2eaff0361b32e0919201ea6c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-029.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1360,
+      "sha256": "7124590dc1c3788daed5263a37fe698a8bfb05364e7f1d9c154cdf9db2a00dc0",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-032.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1790,
+      "sha256": "5b5ade430fc778376dceea3b12942f95a6898609b6825b6adbe31300870690bd",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-033.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2097,
+      "sha256": "25a716224e9fce5a4aaaa3c1fa520e6d5c118cbb3e9d17aa74c90e44dad8965b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-037.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1789,
+      "sha256": "14d04b2b710eb3067062ed2b97e8e4525b768e5815014f67e503ced03071f7f5",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-045.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1485,
+      "sha256": "cc7e20383c3a0b0feab084d7acff0dae661e85f4a3fa820044a8609efed76875",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-046.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1503,
+      "sha256": "ca03abe1fd4b8072406b24e9752b9e1723f87c36c3021de658a2dd33045fe561",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-048.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1893,
+      "sha256": "28497c9f5971d97bcaae8853e4231a234de2aaa66245e0aa2c963da87f5681cb",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-052.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3235,
+      "sha256": "94ecd5522327aab35827659f266b08de7cf37974e619c3c91c4a38df4caa6892",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-053.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1938,
+      "sha256": "0f79847a79c458ad0d93df28c3448a4c5fe1ae2ac15a6d81f3b93e82cca5a1c5",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-057.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1969,
+      "sha256": "caabdc829b58b32033e38f85c5bd8b3867640808d8b727ea17fef48f2a7e3ddd",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-059.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2356,
+      "sha256": "e84195577b3d958926bfea0459e108ae0d1905a4fbdf5b61edf8b01f7c6d2139",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-061.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1942,
+      "sha256": "5b4db1290c54c294c4fc82867f11a8ee05b4c4a9a60b0c2f1078181add1df62f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-066.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1799,
+      "sha256": "a1a273870386a96eb071399df782837104a61dc0a6dda6d2336ff25e26231945",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\struts2\\S2-067.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1639,
+      "sha256": "5af0a1205608b65ab23e152bdf63518d686dc075495148fee260bbf8aeab8e70",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\superset\\CVE-2023-27524.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1549,
+      "sha256": "2d22f470434d7b91a3fb459ed8a1be5e25277bd9dc586688ec829d0bea5f60ba",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\superset\\CVE-2023-37941.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1917,
+      "sha256": "aecd297105e6757c6203db19b1aa80a73c37d999a742463020b60d9be89752cf",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\supervisor\\CVE-2017-11610.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2504,
+      "sha256": "b2530e33baa5ef53185b080035a7d1d982c89838d0599ebe23414a583d5ef9ea",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\teamcity\\CVE-2023-42793.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1700,
+      "sha256": "64e016b5433a2067d95125df10a676dca91fcbe0f87ac7e3f4629b591f672072",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\teamcity\\CVE-2024-27198.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1842,
+      "sha256": "fe09ab20ce260f4b8e0455f1bfe33d447032e961c422a484dfb384e834748b54",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\tikiwiki\\CVE-2020-15906.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2897,
+      "sha256": "e09a28ecaddbaf94e7d3369ee0b76d4a11397db389650cb1402b1409e0b7bc1e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\tomcat\\CVE-2017-12615.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1696,
+      "sha256": "3d1ddeceb8a47175be184df2a5f76b6953f4e1fe6b688b1b1e44e0ca2bef8500",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\tomcat\\CVE-2017-12617.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2533,
+      "sha256": "63d3d76404e6f04452c41c2289ad5bbac847f6b2760b477ca0bc3dcd59d3e3f9",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\tomcat\\CVE-2020-11996.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1251,
+      "sha256": "140d9e21e17bde67b66c9c0c851f929b690f9e1d5e4371dc60dd167bcb7c4ac2",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\tomcat\\CVE-2020-1938.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1518,
+      "sha256": "f97cf3d73a41aedd78e96b12ed4df989e54d085276da59ae6c8a300cf3edb1eb",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\tomcat\\CVE-2020-9484.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1796,
+      "sha256": "e0a4721c0e2d2ccedcb8838b9ce09d7f52bc6f4903bbcad688d09da1a3b5a963",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\tomcat\\CVE-2025-24813.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1552,
+      "sha256": "82a037cbd8439412f6863986842451d01b125f22bebac844e6ee116aeae42947",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\tomcat\\TOMCAT-TOMCAT8.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1126,
+      "sha256": "76cb95b091778756569eef5afd2f9a3b9a5149976a1b48b244c04a0f77dea9b6",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\unomi\\CVE-2020-13942.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3040,
+      "sha256": "e48a155262fab7b75225620b5ac8b447a0f38b89f85fb5374108fa9e88efe973",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\uwsgi\\CVE-2018-7490.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1026,
+      "sha256": "9258f5f311cfb2d9254e7e3fd00c66aa85046836618e43c782a19aafc733ef32",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\uwsgi\\UWSGI-UNACC.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2642,
+      "sha256": "936bff327525531effc741a7a65d5370e382a6d63f79fdaa2efc2f92c2a67524",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\v2board\\V2BOARD-1.6-PRIVILEGE-ESCALATION.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1479,
+      "sha256": "7dab0e7a7f2853655431d3a9398235f2e807f3b99ca9632294b7c28343bb89d5",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\vcenter\\CVE-2021-21972.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3930,
+      "sha256": "d900a30cd48db28814dea8e5eb47f77327b262f4f42eee2eb03d6ad987965866",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\vcenter\\CVE-2021-21973.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2774,
+      "sha256": "ff699aae9991762033d77bec7b6c3a5fb9453cd086071db4439457fb4e358a36",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\vcenter\\CVE-2021-22005.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 5138,
+      "sha256": "0c63d3abcd6183b9ea74379cf63dcddc17471e76a5c3bce10a182565d22fb8f8",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\vcenter\\VCENTER-FILE-READ.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2225,
+      "sha256": "9b56f0185e4a0f771244aeb42bbe9a568adf842ee9416be2ffd374f57c5d7be6",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\vite\\CNVD-2022-44615.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 998,
+      "sha256": "11b8bf4218d662cddec1fa34bbb05dc0b8d2f3d5adf4897d4c6cd71f5af0a0c7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\vite\\CVE-2025-30208.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1321,
+      "sha256": "ae536c6f64e879d68a21e35d6234501b9c29d816e118559493acf9fee6860809",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\vmware\\CVE-2021-21975.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2375,
+      "sha256": "35dab425be55ac0feaca45ebe6852c93282101b28bc7bcf8194656eafc13ef1c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\vmware\\CVE-2021-21978.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1954,
+      "sha256": "a0809c8450d5e26ecdc72e86a4345916ab650024858a09bcb5f71bfbc9397f85",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\vmware\\CVE-2022-22954.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2590,
+      "sha256": "8b24c01f438b9e93f392d6415a282a1a49c00148196fe81e4230810a801b074f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2014-4210.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4713,
+      "sha256": "5f4b1314ae65093fb0feca8e92b312d167e4acbf0152030196fea263c8206562",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2016-3510.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4226,
+      "sha256": "9691522128dce07e9d8eb751033a0fff6ed162583d32fa20dd106073262d3906",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2017-10271.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3587,
+      "sha256": "23f74dcf98abe3b00a9b2fe934806089635822fd0e60547ed8162fd564513abb",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2017-3248.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1818,
+      "sha256": "cdb5982f3e5600ead0b04706424aafceeb1b99fb2aa71fc880cb1739c2613741",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2018-2628.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2215,
+      "sha256": "488b742b2e3ff0affca34da58f715c006605c22f24274e40e1afbf17d89307cf",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2018-2893.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1372,
+      "sha256": "b5015622dd079a10834e4d321eac62f483f88af0cd86e3c9f746e07853a1369f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2018-2894.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1535,
+      "sha256": "a3b4fb2496f20ecc4a9cb93054e98e9d393945fa3ffdd77a1379a5b7f042e5b6",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2018-3245.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1307,
+      "sha256": "da6888cef598640fa4cce04bb1a0ce8864d4c6fdfee1cef03ae44b35d1ea7d6b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2019-2725.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 5840,
+      "sha256": "ed3e23197374310fe57ba80a719fe68a00911816b43fd0b94f8e1f6f06496d5d",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2019-2729.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2451,
+      "sha256": "cfa4b820d6a413aaa85d0f744f39122aa9cb4fd3ce25993ad598c8d553ca5729",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2020-14750.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2182,
+      "sha256": "49fcf6129d43e8efac839875a19c3d6a7a282b8182740603959d04c90a898afc",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2020-14756.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3727,
+      "sha256": "922f7aa358f90ad7229863f47eb2b010bd6420a09f7075becaeafe1904cb416e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2020-14825.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1367,
+      "sha256": "f8501be7a1c34cbecc0713027d3d8d03e2e8471866edc876a743dda9e43e3897",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2020-14882.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2423,
+      "sha256": "77ae938f898637f3cac66c465c25558db34e3ed5b3c7c66d73104d449f225cfd",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2020-14883.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1988,
+      "sha256": "3c868956b80bff266cf3571ad62b612f81c501aadc59c4d5ff2807e67be0727b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2020-2551.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1292,
+      "sha256": "bbaa1bf3a1c043ae7d6af84a50b46a1320a4e7af03d5751ebe74ba721071bd24",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2020-2555.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1400,
+      "sha256": "66da3b890fc322e1cbc0738c08dff20559ee66322acd7ad04f3df06643dbb1e1",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2020-2883.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1427,
+      "sha256": "6d7cbf2959b906a0aebda5aa2c5ef1bba41119c740ae6baee14f24d448b8fde0",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2021-2109.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4980,
+      "sha256": "fa832435f33f185830f3932a35a69a05a9cbd652be7c657199b751a454ae9e2f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2021-2394.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3801,
+      "sha256": "3517718b2139b0edfe705b8a6933ea4f1d96f0c75eaf876366b5b301947b5b8f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2022-21371.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3188,
+      "sha256": "547aac7fe26b1d16f121948008dd55e10299cd9687dfa1afc4c3db4fa69be819",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\CVE-2023-21839.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1150,
+      "sha256": "95d93f9f300fc43a569dadca156878f3985edce312440bf45c6ccc87f5b61e1e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\WEBLOGIC-SSRF.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1581,
+      "sha256": "d11b6b013d5a58269412b1921462ba23348fa269fd2c63839e08ce24d8b41a9c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\WEBLOGIC-WEAK-UPLOAD.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 5879,
+      "sha256": "da730bc626980219c8a226336515ee2c08a0638a8eac09cb83cf2a4383870040",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\weblogic\\WEBLOGIC-WEAK_PASSWORD.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1223,
+      "sha256": "27ec25af8daf5e1e0c3d5a699a9f382a703ddcf01be9c58259edf61c065c1832",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\webmin\\CVE-2019-15107.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1320,
+      "sha256": "d3f3d109faa77607de56ea98a6118703df355ccb996381340362cc3e4359e958",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\wso2\\CVE-2022-29464.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2856,
+      "sha256": "ae5e1d096587724160f003f7498742a2ada40cab2de1ba3ea29d1659697bcd3f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\xstream\\CVE-2020-26258.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1284,
+      "sha256": "7c54bb4c5bea906009172f0d3e9e16f4e6c4df0fb3c2cd09c5b7eb64c99f6d69",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\xstream\\CVE-2020-26259.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1633,
+      "sha256": "fce3fea7813d12739297340f1c82a4c170ffbe9cd5c726ba651294f1397224f8",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\xstream\\CVE-2021-21351.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1498,
+      "sha256": "a3bfb99a2c60921364021f86431040ae3d49d8b79fa6013be04ace7dc102265b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\xstream\\CVE-2021-29505.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2142,
+      "sha256": "e30f79b4508fb483411f45417861d396763962bc755305aa35f37c3599894a37",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\yapi\\YAPI-MONGODB-INJ.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2314,
+      "sha256": "ef4eb1f75d91cd5c1903fd26a6d348fdd7e74cf3d58bc7982c3111543f852eb6",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\yapi\\YAPI-UNACC.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1160,
+      "sha256": "7f0f26e81b1b71e25eb0c2366864e1a5d65d598e5574c270b04b6cbecaa242d7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\zabbix\\CVE-2016-10134.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1370,
+      "sha256": "c88ee366842d6f9411db1f83c242fcf8c148ea63469e82ac369dd4a248a7cc29",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\zabbix\\CVE-2017-2824.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2468,
+      "sha256": "913a1caeb1b6959d60dbe46cbaf8e34dee2e13148a1d25cfa32f68fba4bca446",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\zabbix\\CVE-2020-11800.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2254,
+      "sha256": "edf2b45fb9c19519b40feb1605c820ed82b1a3a0c18b05dabf2bb49c63b71fe4",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\middleware\\zabbix\\CVE-2022-23131.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2344,
+      "sha256": "14735f40b2fbf20f31f385f0f256e36b39c0e7d9d8487e4c262b9dcd9f757730",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\anheng\\ANHENG-GATEWAY-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2505,
+      "sha256": "a71c441b2c327787f66553a0fcd5b428bb1f0c3b8c4afb5edbc04c2cbe1b248f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\cisco\\CVE-2020-3331.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1543,
+      "sha256": "ffecc6b6f2c7f8ae1b2b1d966d2562444a87b614d4a24ea337fab42865aac85c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\cisco\\CVE-2020-3452.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3033,
+      "sha256": "5ef83ea0889ca43a8272d881ab4f50a177d468e83a8cb52607ecade53834f9b7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\cisco\\CVE-2021-1497.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2354,
+      "sha256": "9bd1738411672a53d1d6347d388e47dbf8fab295befddaa83d18c92249ad6282",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\citrix\\CVE-2019-19781.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3664,
+      "sha256": "2d9e33cadaff780a94367fb46a695f06dfff0cc9e0ae4555b1160d836cb1c041",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\citrix\\CVE-2023-4966.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3869,
+      "sha256": "4236638cb9e68bcaa311909840ecd9778fba8c63e1ddf3dddf1555e122abbc1c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\dahua\\DAHUA-SMART-PARK-UPLOAD.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3160,
+      "sha256": "524898670d6942dbe3b733e4b2da82cdd8b1bcc8fa0a2a2818a8a5dafbddb33e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\dns\\DNS-DNS-ZONE-TRANSFER.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1222,
+      "sha256": "797f1aed0760c5b73b5edbd0982c8c07fe2f46892b456357d4138dcd63459012",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\fortinet\\CVE-2022-40684.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2678,
+      "sha256": "d3ac40d8c7e18f6980263c048dcf588ddad6ba2a6090649a59d474b571130cda",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\h3c\\H3C-SECPATH-LOGIN.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2249,
+      "sha256": "55a77f5159da2c1fed86b4fb330b4322d9b9a78c5ae8a8017be63fcd43834ef8",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\h3c\\H3C-SECPATH-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2255,
+      "sha256": "d3b9596521ddd0056f8c6207c0f98734b73f451dc34b79215dee1c4e804bed59",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\hikvision\\CVE-2021-36260.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3387,
+      "sha256": "8a14abe4eb4c0db826faa5475bd5b4d76d736d4b2781cbb13873aea3f7e21153",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\huawei\\CVE-2017-17215.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1600,
+      "sha256": "59bd4568aaa6bd6fe48d8aeebf0ae0d6e0d0faf352c9bfd2c08a856382df0f4a",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\nsfocus\\NSFOCUS-SAS-LOGIN.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2740,
+      "sha256": "118119f4500367abd66cfbdf189dc9afdcc80d8871e85b9e1214ebfef330831d",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\nsfocus\\NSFOCUS-SAS-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2087,
+      "sha256": "f888ead61fc1b8b7a5959827b80e1ab5cfe222bcfd753acae6475d12c93693a0",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\ntopng\\CVE-2021-28073.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2121,
+      "sha256": "4f84eddb44908adc2f99492f7fe3f76ba5aa9f4e7305ecdba575f47de5599a6c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\ruijie\\RUIJIE-EG-FILE-READ.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2106,
+      "sha256": "09d6561e5e88508635a6b6a697e921bb9a48ba56922e0a86e3801d91de5825a7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\ruijie\\RUIJIE-EG-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2779,
+      "sha256": "c69fb8aeb5b4b803a6839491becfb9e1037c9353635666aa04dd5d9a96d90e9e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\sangfor-ngaf\\SANGFOR-NGAF-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3348,
+      "sha256": "f5bdb04ebda86c16d661c83efc38741c45c775d56b74850f2aa6f407bb0262f7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\network\\zeroshell\\CVE-2019-12725.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2267,
+      "sha256": "f03ba40368706891ac13ca5dd6d52a619779d002fd66c0c69a05e8965ce2f66b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\1panel\\CVE-2024-39907.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2095,
+      "sha256": "6224561ba5f2fe272ae1adaad89b8294411772c9169b178dd0c3f0528b3b3141",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\adminer\\CVE-2021-21311.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1782,
+      "sha256": "0c4fdd2e73e1b3cdfa18f3de08c9c02554d6851e4b20842d5daf470bd5dc4b82",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\adminer\\CVE-2021-43008.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1737,
+      "sha256": "8f63f60cf0d286b53ed1dd484f7602452645541ddb7f97050204798c8b7608c8",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\aj-report\\CNVD-2024-15077.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2687,
+      "sha256": "9689ed8ca993a8bdf27c34c5c1cbb52da7e9e4543436168bd724d576b974bc1b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\apache-cxf\\CVE-2024-28752.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2459,
+      "sha256": "5686d0410558f0006a3dc996a1563e4e9abbcc94e0c32a1a7f95aa0d8310e3c6",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\apache-druid\\CVE-2021-25646.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2763,
+      "sha256": "a44333f3505073f5f09e4cb22f8a695c1d85fa93dda0b856513d5ef2d168ba8c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\apache-druid\\CVE-2021-36749.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3597,
+      "sha256": "13c69aa81e9fd06d7caaf152e2a7aae56b3f0c9f1778941c58835852ebc1371a",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\apache-druid\\QVD-2023-9629.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4359,
+      "sha256": "cd10959c541004f56d61fdf3d046406a6b7e50cbbc5e5577e16e1530199f816b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\apereo-cas\\APEREO-CAS-4.1-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2342,
+      "sha256": "863994c60dd00b71357c6065fb90d7f9ab39c721493a1e0690a3b66f4d911b4f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\budibase\\BUDIBASE-UNAUTH-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 6119,
+      "sha256": "6b507488a4cc5ba48e7e324f51966aecbd5142ca644cd5ffa0f00928540e1fb6",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\budibase\\CVE-2026-31816.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2152,
+      "sha256": "45263ddd967d27d07a44be2e46710ad594cb20462c21472368991aebda6a22ac",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\cacti\\CVE-2022-46169.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2306,
+      "sha256": "9201330437c8c9978e5e0f84a3af8cd427574c28a300bac607a8869770ba126e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\cacti\\CVE-2023-39361.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2119,
+      "sha256": "9c107f8be28fb1632e1799684f2f08f1399f06b67f547be844156d4dfccfb7b2",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\cacti\\CVE-2025-24367.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2090,
+      "sha256": "df888def942a8a35b91172eb9fbbe7cb02a853c646674cc9914f03c54d2ffac1",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\chartbrew\\CVE-2026-25887.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2329,
+      "sha256": "ec4cea878d5d2e6c9aecccb4b6fa6624fba6ced52b56f1c83d93de55a6cf523f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\cmsms\\CVE-2019-9053.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1369,
+      "sha256": "4490eb925a91fcf7b2c7796bc2cb5f5187a44d966ed8f0901c16ecba0c8c3bc5",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\cmsms\\CVE-2021-26120.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1774,
+      "sha256": "bec1d12b58de11ac4b1dab4a865fdead5791258ed93b9d25c8189e422ea90b0b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\comfyui\\CVE-2025-67303.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2105,
+      "sha256": "4027c63c71ddf03390e2bc6ac97323350130c2302a50c02218563efb8f28eb9a",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\comfyui\\CVE-2026-22777.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1779,
+      "sha256": "e0000d3d46e6ec623b6f75721d2714c2f0a0a32ec8deeed0380e73b905e94812",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\coremail\\COREMAIL-INFO-LEAK.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 998,
+      "sha256": "3100c07c1a47221b15d46a88f7ef733f175463255b3b1a5ea087853f0994c418",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\craftcms\\CVE-2023-41892.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2167,
+      "sha256": "9b2f3a68ae6dcea21a5c062a0e76097f74cdcd3ceb5d2062af0b37baa4c04aa6",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\craftcms\\CVE-2024-56145.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1352,
+      "sha256": "8f6244d1b1c0d5493ce4e28409893b03f7f15dfd5f941d3726b63fad8f4be470",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\craftcms\\CVE-2025-32432.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2680,
+      "sha256": "6fc0e765efdba2c8faff72cdc8c923d146b613ba26bf14957709240a04a7e319",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\cups-browsed\\CVE-2024-47177.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2213,
+      "sha256": "d95ac9ba767ee6b392733c7486e9b497e920afd33d47ca43a0842ba0297fcb8b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\dedecms\\DEDECMS-5.8-SHOWMSG-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1683,
+      "sha256": "14639d974ed9c89c6421566fe5f4caa6fd898e943d0f9d9cf69fc4c88810e077",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\discuz\\DISCUZ-WOOYUN-2010-080723.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1448,
+      "sha256": "328bc27adf01a531fdffd493085658b14ab539acffcfe46704dee1b9da49759b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\discuz\\DISCUZ-X3.4-ARBITRARY-FILE-DELETION.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1559,
+      "sha256": "67673d2ebe9e72254fcd5f67b00518fc4dc7fadc85cea71ec0ebed0b2f5d676b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\drupal\\CVE-2014-3704.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1223,
+      "sha256": "ba953f1fbd34e701f27fa1d6cd988e12188cc5ddd1a109ecb567cba164fbfbae",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\drupal\\CVE-2017-6920.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1636,
+      "sha256": "36769376198ff300ee12079f7aa8acf3091753d029f0f4342b99382b2e8f8571",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\drupal\\CVE-2018-7600.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1589,
+      "sha256": "cbbcddd2fd15abc27446892313497eb21450a38fd081d601507a7ef7177728f3",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\drupal\\CVE-2018-7602.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 952,
+      "sha256": "c0188fd4f56b2f041e4bd87e7cdeb42536403e96cabf111d1d2bad032ec0245c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\drupal\\CVE-2019-6339.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1416,
+      "sha256": "544143f632efe1fcc23155a4e94bc2b7f25de1f4b7bf20dc9bf6a27ab487bfb8",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\drupal\\CVE-2019-6340.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2245,
+      "sha256": "922b8faa9daeda469127019ee09386b1237f6628d202750e5057205fb11938b8",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\ecshop\\ECSHOP-SQLi-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3063,
+      "sha256": "7f1999af949c08df45f82870e3107101a22543492aee5e68cdc786814fb872cd",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\epoint-oa\\EPOINT-INFO-LEAK.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1410,
+      "sha256": "3a6bcca48322c8ae3f9446c982fb6ac117c33038b3be61ca95d56d7f5cc737e4",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\esafenet\\ESAFENET-DATAIMPORT-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4220,
+      "sha256": "3e75cca70b8d86262aadacaf1f54f5bb1a1882ab0f560383c96d5b84b571e731",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\eyou\\EYOU-MONI-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1761,
+      "sha256": "f516579183ef252df7b40f96e5db16ed1b3b58fb4cccbd33eeab91d4b337b210",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\finereport\\CNVD-2018-04757.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1413,
+      "sha256": "195de89a979b17dbffa65c7357108d387634916ba35fbbccccef5ea7033c6cd7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\finereport\\FINEREPORT-CHANNEL-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1161,
+      "sha256": "58e42132bbde2953dc32a74c19dac453a64bb68f151a0b08fd39cbc81a00f9ba",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\finereport\\FINEREPORT-DIRECTORY-TRAVERSAL.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2422,
+      "sha256": "d9b93eb2e0cd8e92e4580e333cfcd6ba170812eb6a499853ac36855938c5cb68",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\finereport\\FINEREPORT-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2503,
+      "sha256": "23674e0c5e221ffcf63a9acb9464197a545a5770935be02ae6cd70a86956427c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\finereport\\FINEREPORT-SSRF.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1265,
+      "sha256": "1861ca0bb565450f6f2fa96267f28d39f5f599e57183dec9bd5f500164a52afe",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\finereport\\FINEREPORT-V9-UPLOAD.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1464,
+      "sha256": "cf87013a995696375620f8ff7b578d5616522ebb1b6bce171f3144d34a2a49e1",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\fuelcms\\FUELCMS-1.4-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1625,
+      "sha256": "ed64f36e237c16dcc44af86547be8cfa94a6af7fca9a0d871b8782bc5b7eab2b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\glpi\\CVE-2022-35914.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2271,
+      "sha256": "44ef18ca50b61c80d39568affcbc5a87f5eba9b5940d477b668389a579025684",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\hexin\\HEXIN-UPLOAD-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1603,
+      "sha256": "7da8e60103b837cdc108ac4855752f9e3097a94c58d8e6fb0c6f893dffafc915",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\hongfan-oa\\HONGFAN-FILE-READ.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1528,
+      "sha256": "f4d5d38d8de4bbbd0efd82790fe19d8921aaa19fce2c8ec3e9bf9a86da12bb6e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\huatian-oa\\HUATIAN-SQLI.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2103,
+      "sha256": "1c7b6ef98a299a2347af9c772d2e7a7000c25d1b680f6e1374ac9ad9cefe0a73",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\huijietong\\HUIJIETONG-FILE-READ.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1442,
+      "sha256": "8086ea38d9e4b8c7a17014eaa9d1bf1a08c8aae294d088450e991292f87afcc9",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\imo\\IMO-MULTI-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1752,
+      "sha256": "d70094eb6affffa493080cd71e0009eb820c3d61a18e8974885e835970d47264",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\jinher-oa\\JINHER-FILE-READ.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1384,
+      "sha256": "7ac626a0dc535e3b432023fb268975fc2ca881ce259ebdc5c66e9b52c0e0b3ed",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\jixian-oa\\JIXIAN-FILE-READ.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1364,
+      "sha256": "040adb72e2c4e1255bb0235646cb43c080e495c7d8b31cd187f9de2876c5d7a6",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\joomla\\CVE-2015-8562.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2568,
+      "sha256": "213ffbe27b983ad9aec68eb3a7af9ef2352030bd7be57e30c37496886a9d3ba4",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\joomla\\CVE-2017-8917.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1309,
+      "sha256": "704306ee95930a4861e638a16ff5aefa2238c786ac4fe73fdcfbb81320072f3d",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\joomla\\CVE-2023-23752.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1111,
+      "sha256": "86578cdc4512cbf24d1de858df029d4620af57dbb731210e33c8680bbf5d5d42",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\kingdee\\KINGDEE-CLOUD-FILE-READ.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1162,
+      "sha256": "974e525377caa0ad247fad18f7d9df0e4eda53c282e6d6830d3b180301e71a34",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\kingdee\\KINGDEE-CLOUD-UPLOAD.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2214,
+      "sha256": "ad5231ffecbbefddc8642e9dff4d760e0aacdf917036cc31264fdaca741c3b90",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\kingdee\\KINGDEE-EAS-DESER.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2412,
+      "sha256": "ce591d51a4d8da08c7913e4d5e2d7348f22dbf9c91a80ffb3e7be224104ae22c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\kingdee\\KINGDEE-EAS-TRAVERSAL.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2241,
+      "sha256": "a88c8fffa845ebbc6eed1a76da9cbad8281ef5fe07793588c7b2f42825787e79",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\kingdee\\KINGDEE-K3CLOUD-DESER.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1236,
+      "sha256": "2a230379c4db2972180c1ba65422607f6365bbddfc6060945a16ae99f3058279",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\kingsoft-v8\\KINGSOFT-V8-MULTI-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2139,
+      "sha256": "63563a1d6f62a619c98872fb76c95752adf24179b786af995ef7358a264bf3ae",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\landray-oa\\LANDRAY-ADMIN-JNDI-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1922,
+      "sha256": "b823687af7bd5bcb0f2261725c48333fe021ecf67f91ab37655c9dcfb6cd6f3d",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\landray-oa\\LANDRAY-EIS-UPLOAD.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1078,
+      "sha256": "00f094c3567756fd0a6fafd9ab3bd05c24fceaf2a602e762a30196d0ab78ccb2",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\landray-oa\\LANDRAY-OA-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2585,
+      "sha256": "a8191d2205a1a180920848e8628d3dde7263492798de00c22b414b101dbfb655",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\landray-oa\\LANDRAY-SEARCHMAIN-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1129,
+      "sha256": "9cdc80c7568e7791cbf0f0c8e3e4d8b66e1e0eb09e1a8e55489606036a1ef103",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\landray-oa\\LANDRAY-TREEXML-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2184,
+      "sha256": "626db26156069a382ad5344d13a0ccdb53993a7eac5b7ce66ed514dc92b74d6f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\lanproxy\\CVE-2021-3019.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1085,
+      "sha256": "43200e13a990792403d12259655445c01397a0076f4e05d4a6d4b0582bcc089d",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\metabase\\CVE-2021-41277.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1024,
+      "sha256": "ee02d7188ee2da53373844853a239c9baa56f056db5c00f7bcf30882c5a37f0b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\metabase\\CVE-2023-38646.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1841,
+      "sha256": "fa387b26d4c8208cddfe71dca2c74392ea2bcd764161c678007b5ad7061d678f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\newcapec\\NEWCAPEC-SSTI-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2411,
+      "sha256": "d402619b13df74405a0134c7208a96dcdbc6d7a7412709ffb42218fade2bb96c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\nextjs\\REACT2SHELL-CVE-2025-55182.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 6111,
+      "sha256": "f551d317c4d7b9d47d48307df9c2aff4da0694e73d92e5cd04dd796311e85baf",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\nocobase\\NOCOBASE-SANDBOX-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 5652,
+      "sha256": "fc33c529992c7079ff0a01a1d563647a5debf088d4919c2e08ce9dbb2d76cb98",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\opensns\\OPENSNS-SHARE-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2116,
+      "sha256": "be36681a80855eccba1772b382898962f1f145589ed23d51144d1e1b1cc30fa6",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\pbootcms\\PBOOTCMS-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1927,
+      "sha256": "f7b31a027595d13f57c4745dbb3c116d8822141126a5ade5409f95c38362d5ec",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\phpmoadmin\\CVE-2015-2208.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1111,
+      "sha256": "8538cd753bc0fe7c235a0fb75d68c8cc19ade597553812566c4662a9c6b2c7ba",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\phpmyadmin\\CVE-2020-5504.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1355,
+      "sha256": "c3579b2db4bc09a1b2c5684c2f00c24e5bbbb93ef0da957b6f688d12245fd3a1",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\pigcms\\PIGCMS-UPLOAD.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1669,
+      "sha256": "02e1349fa183faea4920b291b2ce1c5ecd5c525dfcd5c8124c778beb0072e964",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\qilai-oa\\QILAI-SQLI.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1741,
+      "sha256": "4e801063749efd8a1ab7077f40ff34222bd8589351c207489205a8af8cfd8bcf",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\realfriend\\REALFRIEND-AGENTBOARD-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2028,
+      "sha256": "d7189c150a4dd9c5ae6c67986c777cd5c3f183821f345ddffd4b386dc5773683",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\ruoyi\\RUOYI-SHIRO-DESER.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2650,
+      "sha256": "621a2bc8306edcfad4904ab1fb13a08a9440a9a0aae0cdf83b0e406c637412a6",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\ruoyi\\RUOYI-SQLI.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2362,
+      "sha256": "aa1043fb29888d392e178d499b3ba389571dd0f40242550995f4797c1a32e37c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\sangfor\\SANGFOR-AD-LOGIN-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2052,
+      "sha256": "d4668de5d4e2c3f32f41af2c0172dbac4319b59e529cdc951e6f190ff20a3668",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\sangfor\\SANGFOR-EDR-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2230,
+      "sha256": "a181d962bf5e81d9838cc0d782e1d8b5179f26ad54d70cadbb91cf2ea20e3bbf",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\seeyon-oa\\CNVD-2020-62422.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1139,
+      "sha256": "475835c5256cc7a10a04ccf4904ff7ea9eb7a97face88d97d8c5f9c07f54a49d",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\seeyon-oa\\SEEYON-A6-INFO-LEAK.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1225,
+      "sha256": "52937b57b72a10c7450f13599d098a5e299782d4cf3ad36df95e6c4f7a111747",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\seeyon-oa\\SEEYON-A6-SQLI-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4141,
+      "sha256": "f77164c73f4262c24a79aea05dcdd4a40d1bce7a70b70b6b3fea658e8e265825",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\seeyon-oa\\SEEYON-A8-HTMLOFFICE-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3150,
+      "sha256": "0ada7936c48d21cfed669f6bf5686b9d1616ee277a504b3bd16bb24978b7ec60",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\seeyon-oa\\SEEYON-AJAX-UPLOAD-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2245,
+      "sha256": "8c2111cf93ad6e72f12e7df636dbc98f33ff5c275e21988db72fa217d9e81a6e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\seeyon-oa\\SEEYON-M1SERVER-DESER-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1703,
+      "sha256": "843d0d59453c26056a7042060625a7f2e8b2be107824f33ebdcb5636af708cc2",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\seeyon-oa\\SEEYON-PASSWORD-RESET.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1193,
+      "sha256": "432bb3deabc4637b42d3e8693ac0b26100a94c9c172ed3fc12164542fa3ec425",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\seeyon-oa\\SEEYON-SESSION-LEAK.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2181,
+      "sha256": "04a0d5c289950bd9291b33adf148eda5a104d925c77693c55098d91a3360047b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\seeyon-oa\\SEEYON-WPSASSIST-UPLOAD.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1491,
+      "sha256": "b846bafb644b12a20d537e619219a48668f3c611d261ea2141c83b8ee4c6ad37",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\shiziyucms\\SHIZIYUCMS-MULTI-UPLOAD.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1904,
+      "sha256": "90525078e3951b420f40040f5c642023dc293e60c69a521c901164103212dc46",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\shopxo\\SHOPXO-FILE-READ.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1620,
+      "sha256": "171dfa9ba884fa3d604acb521300243bbe4d9b6d907586e967ed11c1afdc5ce2",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\smartbi\\SMARTBI-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1628,
+      "sha256": "c8888df1c64bdd0a02d498698a589ff569a2e1bcb8dda7e8cc7493091d8560d0",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\smartoa\\SMARTOA-FILE-READ.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1354,
+      "sha256": "2c34c4855f55f37ded2994d7fadbda2625c149dd7b263ff71173e8985c65b947",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\spiderflow\\SPIDERFLOW-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1817,
+      "sha256": "db5be4372e51b21c22bdd2f84ee44b803782acf188e2f75b29da3903fe09ddb6",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\spring\\CVE-2022-22947.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1835,
+      "sha256": "c34381b6df3d2b76423439ea9b408cd6e98ab927a1b3ffb11e91115979f11681",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\sunlogin\\CNVD-2022-10270.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2796,
+      "sha256": "c6c692c511396c9becd340cd64bd30214c975c7a76d94399388cef1c6f2b5270",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\thinkadmin\\CVE-2020-25540.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3298,
+      "sha256": "c8bebfad735f9fd0ce598b51b5003a98feca39165a0bdd5298f2ce776d1c1df8",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\thinkphp\\CNVD-2018-24942.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2235,
+      "sha256": "6e228aa6c201cea8d3fdac49f4dadfd3e92b959d194d0ccd0d384fc8641d0b05",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\thinkphp\\THINKPHP-2-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1154,
+      "sha256": "f398b503b64d95e424755b982bacd9c4eba9e3bc474cf67624fa02f4524e3351",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\thinkphp\\THINKPHP-5-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1458,
+      "sha256": "74db932a7e0ea85db1f84303c2ee250ac0ad8e374d0b6bccf86899d426bccc31",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\thinkphp\\THINKPHP-5.0.23-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1259,
+      "sha256": "c006cfd4c6d13b8767c077666ae6e37a0dddf8ec8c8833ec0c4131aad34d1b43",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\thinkphp\\THINKPHP-IN-SQLINJECTION.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1096,
+      "sha256": "96ad494b473a9a1172473f524a739222465f649aaf8acce8138f1d21a6147bbd",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\thinkphp\\THINKPHP-LANG-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1182,
+      "sha256": "98b0a680ed8e001c19d715df6f6b962a3390d7d091a70e14c470ba9a73718b5f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\tongda-oa\\CNVD-2019-34895.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2190,
+      "sha256": "a3b11204bf8fca23b0a1a6c9f64d768241bd61f4ebd23fda5565fda43519c9fd",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\tongda-oa\\TONGDA-API-ALI-UPLOAD.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1145,
+      "sha256": "bfc31d4e51471556c2362fccd8de5ad48d64ce85b1cd18ef0af654e724f0a71c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\tongda-oa\\TONGDA-LOGIN-BYPASS.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2039,
+      "sha256": "cc699113c7c2a01ff21818ff80a78c90d62ce659094a263b18eac34b02481b98",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\tongda-oa\\TONGDA-SWFUPLOAD-SQLI.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2135,
+      "sha256": "e68438794b3d885680a569c5e6120a7cbfb06013b5aa8618b0b01d656a6b1c1b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\tongda-oa\\TONGDA-V116-PRINT-DELETE-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1900,
+      "sha256": "fa5c9cc793847d50e868052687a7008ca4fc3a06618988fe165d39a543f39ba1",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\tongda-oa\\TONGDA-V118-GETWAY-RFI.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1308,
+      "sha256": "39f70a724fd304c5f4b4c3406b1c69ab107e94d19f6787523ed2af648c559240",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\tongda-oa\\TONGDA-V119-GETDATA-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1440,
+      "sha256": "836cf260bf2ff1e3d65b45bb0b81130e8d83d2d7cc60f7bd058d6c8d27a60d61",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\tongda-oa\\TONGDA-V2017-FILE-READ.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1725,
+      "sha256": "83bbc8b0b9d7d28eae374c8f374172cc4482b9322f2e81154aeb6d030816edb7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\topsec\\TOPSEC-TOPAPP-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2065,
+      "sha256": "11189f334ee52f8d4f63029818cca02a4147be05f3ab5a9682ac6a1e8bb257b7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\trs\\TRS-TEST-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1747,
+      "sha256": "79225c36f7d0042c8674be5881a2f01cf82c0dd5f42a1bbe43130521765da70c",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\ueditor\\UEDITOR-NET-UPLOAD.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3214,
+      "sha256": "71e5d8dbf3ff2c0bae98414b06c710702252ac6897b643885f17be37c575c08e",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\ueditor\\UEDITOR-SSRF.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3127,
+      "sha256": "8dae17d8dd18756e2ee4a0801cdf1759736a7aa4d0feeb343de42fa54839a512",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\vbulletin\\CVE-2019-16759.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1390,
+      "sha256": "22f4eb860a02c2ab8f575ed18dcee06d61dd11dc75479e9bdd2a375e3b8367d9",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\wanhu-oa\\WANHU-FILE-READ.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2430,
+      "sha256": "5d020371eef6ee86785c738d86abad4b556ffb8082503fdbdefce05c35221d81",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\wanhu-oa\\WANHU-FILE-UPLOAD.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3534,
+      "sha256": "350989c63d80162178a9e7f54010670400c277ae4a4a5849dec281684cbca414",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\wanhu-oa\\WANHU-SQLI.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1945,
+      "sha256": "658af7b49be57fb860865b157e9ece417268a0ae80716a80d8847c09d3c4feeb",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\wanhu-oa\\WANHU-XXE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2775,
+      "sha256": "b5d1f37905766544bf92455a590bb5cef1defc741966f6c3d721a6b89137d655",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\weaver-oa\\CNVD-2021-01603.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1672,
+      "sha256": "434952ed39c9e7ff6e34ced349ee14bd0aeaa822c89154c50461bd39e6eb52ca",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\weaver-oa\\CNVD-2021-33202.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1138,
+      "sha256": "e334777a59f575c94c4bc590c1dd1ed66bf75cc7a5fcde3c7c4fc0611bcc685d",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\weaver-oa\\WEAVER-DBCONFIG-LEAK.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 994,
+      "sha256": "f79fdbdfeb2f2d23ac7134e32534137dd8a19fde8aed8958fb466c3ce132e76b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\weaver-oa\\WEAVER-ECOLOGY-BSH-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2179,
+      "sha256": "94ef7f6c5e77f8899544c5ab8bc5c4b9765f5cdbc2a85302a7017a22e1e2e193",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\weaver-oa\\WEAVER-ECOLOGY-FILEREAD.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2234,
+      "sha256": "6ff51d5659bce20abc9c3e8e1506159b44baf997799fc5c49c04257be07725f2",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\weaver-oa\\WEAVER-ECOLOGY-SQLI.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3125,
+      "sha256": "9b81e3faa5271da9d919fcfb1a3c66d029672ab4f5b115fb349bdd6f03a97bfc",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\weaver-oa\\WEAVER-ECOLOGY-UPLOAD-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2825,
+      "sha256": "71b3c3997eda9f7c326ddee5bddefd33fa1016b3e49576bcf6e33fdf00a6acf9",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\weaver-oa\\WEAVER-EOFFICE-UPLOAD-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2474,
+      "sha256": "4e0d38c1b45624a8bcaeb6344aa3cdfd7015fdce36b1bcfe81e30dd8059e28aa",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\weaver-oa\\WEAVER-OA-AUTH-BYPASS.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2023,
+      "sha256": "0834fb37663c10f771b7f8137c0e830cbc69cf21158feec1bb2780835a082d03",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\weaver-oa\\WEAVER-WORKFLOWSERVICE-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 4184,
+      "sha256": "df3f2d9b459b040abdbea55485d9c9270c6e6759ff077e6ca6a0e68eb3db82aa",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\webmin\\CVE-2020-35606.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1013,
+      "sha256": "68abdec0a149eb66e97c37759f493efa7fdc3f847a1d7124e7caa0c37c3815f4",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\webmin\\CVE-2021-31760.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1290,
+      "sha256": "71f58871b1661cc960d8d5a83b653993c1128cfc70dd251c3ba2d5e98db23d8f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\weiphp\\WEIPHP-FILE-READ.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1753,
+      "sha256": "31f72f62f4270f818045f5887529c1340a33cb8ea60072187af5391755f8232f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\wework\\WEWORK-AGENTINFO-LEAK.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2501,
+      "sha256": "2a630b16c470854bbff37a881dcb56f7a9338bdb6047a2805234fa6d446e60f4",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\wordpress\\CVE-2016-10033.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1429,
+      "sha256": "1ee2a2c9925b2e3d8e20f54205730db09ea8497078f3cd74d20bacfb08460f00",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\wordpress\\CVE-2020-11738.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1659,
+      "sha256": "2d68d7bd506dbba7b5e6272141d5284430d07dc21a707c764ce2298ab800694f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\wordpress\\CVE-2020-25213.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1846,
+      "sha256": "5a455507ebfd8ef0f820b66758f132d7ea83acc9d4ce670c72900159058f0916",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\wordpress\\CVE-2022-1119.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1558,
+      "sha256": "3536d88c5f8fcfdf512e86965ddcefb4648217cf1238246d5c61ec1995bcdaa4",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\wordpress\\WORDPRESS-PWNSCRIPTUM.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1018,
+      "sha256": "c3c01ded15e5061e9ae89e24ba2ce3e7bb1e967751f2829028dfbc39ad4ef420",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\wordpress\\WP-3DPRINT-UPLOAD.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1648,
+      "sha256": "9a535e4b46d9cd14fe795218bafd2275f2b518fab486cfd0faa6789fb3a3e6a3",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\xxl-job\\CVE-2022-43183.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3812,
+      "sha256": "71abf5385f4ff911e89d74d14245e81fc17288e1b5fb70929fd4c17f8d7831d5",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\xxl-job\\XXL-JOB-DEFAULT-TOKEN.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 3449,
+      "sha256": "6e7442f058f38c78b56435849e5f5f32fe7cacd64a658fb73360598c8b3f7e30",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\xxl-job\\XXL-JOB-UNACC.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2023,
+      "sha256": "b6dd9832edd1ba2e2feee352f3c7399de447d5178e29d4d424e33d0ea936f66b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\yimi-oa\\YIMI-FILE-READ.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1631,
+      "sha256": "dc5b1926bf3c8e74c07071234087d5350888bb37750c87fe5dd133c25e1636bd",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\yongyou\\CHANJET-TPLUS-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2207,
+      "sha256": "482ec957ca4cc296e2adf18fa2b2e0b35332f195269016c800e3bab6728eb485",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\yongyou\\CNVD-2021-01627.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1539,
+      "sha256": "ea96cd4a3948ccc981b27cf60756fe4c0b12c6eed5fea104707b1997b7953a45",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\yongyou\\YONGYOU-GRP-U8-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2374,
+      "sha256": "bf9cede3b10f28d807db5fdcdec170e78172ab5d15b7a8f1026b3fd3cf2ff9ff",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\yongyou\\YONGYOU-KSOA-UPLOAD.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1642,
+      "sha256": "98186a6c722e1f58342375bcc649bea927b6f068ca43d15351ef774378fb4e67",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\yongyou\\YONGYOU-MOBILE-UPLOAD.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2081,
+      "sha256": "ea8b13a90bde163d6ff585552f67da2d5a8e4994e0f0a8e005de7d088569d0d3",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\yongyou\\YONGYOU-NC-DESER-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1962,
+      "sha256": "0cdedbdbf635f87a32d488c3e086b5597eadc3609fa867c1d518069d706ff5eb",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\yongyou\\YONGYOU-NC-JSINVOKE-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2419,
+      "sha256": "43f66331d06b53d5e65ddb8809092bd818a65f2e55071e68bf81ea56b33a4054",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\yongyou\\YONGYOU-U8-CLOUD-UPLOAD.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1983,
+      "sha256": "fb4530da37f5034e1d85e632bcca69936e2847cd3a2ad9a8c800dd84a3a59242",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\yongyou\\YONGYOU-U8-CRM-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2144,
+      "sha256": "64641c57db063482382318a8a5b4d2e48660bf911103d46780a4c0ef49f404cf",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\zentao\\ZENTAO-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 2490,
+      "sha256": "4195570b1c2e8799593bb9a36123cf345463596dd7a07c7244c511932141cab0",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\zentao\\ZENTAO-SQLI.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1891,
+      "sha256": "96d912d59dd11836e7d45de18e2c8dfec00a34140d59a9a51b5e1fab009bca72",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\zhixiang-oa\\ZHIXIANG-SQLI.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1151,
+      "sha256": "659cd988fd206f890486af68c3798fc9bcd5330dc03e9df2b57cfd9a5122867a",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\zhiyuan-oa\\CNVD-2019-19299.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1601,
+      "sha256": "24889c06584e7bd2909440282c71904b7c74c235e4d73f14287ddaa19310ef91",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__vulndb\\web\\zzzcms\\ZZZCMS-SSTI-RCE.md",
+      "source": "tchkiller/vulndb",
+      "bytes": 1631,
+      "sha256": "956d7c12d061b58aecc8e5e907ff8db6f6583fa3382437ecfda8e4bb06e5fd61",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\auth-portal\\README.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 168,
+      "sha256": "e48709e7e25f480ee7cad11f0290953067a4894634268a64342d561356e6fc27",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\auth-portal\\sso-portal-info-gathering.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 2306,
+      "sha256": "78852ed44330c5261175290f70bdda0751a42949b780a87cf366954788d96e8d",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\browser-context-headers\\browser-context-request-headers.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 2497,
+      "sha256": "48b9c4f3c5779958cfafb347bb5245f5bc879a15a19a8e5d237c44c4ab125e24",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\browser-context-headers\\README.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 228,
+      "sha256": "ee10e5ebd37125596c7f88539f7529d3e43a8731d26be3181383c8ab759621e8",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\crypto-attacks\\01-symmetric-auth-and-modes.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 6731,
+      "sha256": "13f41c4c3f7c074ef5d4dc11855dcd629805222f7b78c265348a54a88286d6cf",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\crypto-attacks\\02-rsa-oracles-and-attacks.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 6729,
+      "sha256": "1db41f673cd1de16aae1ffec62c05a2cefdb0942dd44126196b04a7ed9d6a393",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\crypto-attacks\\03-hash-attacks.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 3434,
+      "sha256": "89bc6fcfeac78f2d20d9b7748aefae9a5afba8472aeac7a9ecb8015fa8d88628",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\crypto-attacks\\04-crc-linear-algebra.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 3469,
+      "sha256": "a57da21121539a8004abda23caba36fcb7ce4694943fc245e66237a7fb87d000",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\crypto-attacks\\05-leakage-abuse-and-academic-crypto.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 4858,
+      "sha256": "0fef7cef84d58be0833e3bea6dae01c1c7ca2a27826669d4cee85db7f6ed7564",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\crypto-attacks\\06-classical-and-custom-ciphers.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 3587,
+      "sha256": "f41948eeb68e0d6c53362c19dc9521679d97685929d5116088d5a71ba4997cd5",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\crypto-attacks\\07-dlog-dh-and-lattices.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 3766,
+      "sha256": "b4361e037433a99cdef92d236547730b63f41662f030b4b3158bb8aa14d46952",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\crypto-attacks\\INDEX.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 4054,
+      "sha256": "8b43a2f13aa2610f40eb6b1408bfcc7b459b4e23e55681229d042f9bc4761c8f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\db-postexploit\\postgresql-injection-post-exploitation.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 3204,
+      "sha256": "6303a359b728b5d4f79b100f74e07f161832bf1401cac89a42bffa119735b5ea",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\db-postexploit\\README.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 181,
+      "sha256": "55d5334846e8f7dae8b6247e15ea1a5fe7689a41a6979565e1387bac5714d386",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\debug-unlock\\error-page-unlock.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 1928,
+      "sha256": "3564e6ca8ff3726c1b17ea0ac2ef62e043cd525d1a40f6dce62c47da78f9df10",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\debug-unlock\\README.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 232,
+      "sha256": "21b263342aa6655592ebce4bc45f89da91d6cb19d82e6cb71bf1f4319500fce1",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\lang-jails\\erlang-and-ruby.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 2584,
+      "sha256": "10f06e17b2af85200fb458e578f1c33cacbfd54ef2f27ef76cf43a7755f98fe9",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\lang-jails\\lua.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 1947,
+      "sha256": "5fd3501fa4a917ced3ab87dffa3d969e207a2d4aeece34cbf3cd2b3962c94afe",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\lang-jails\\pickle-and-marshal.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 3201,
+      "sha256": "a17ce3ee4d17ec9d4ee80181142211cb53c230a879e9d4654a5f7b74ae6b1c8d",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\lang-jails\\pike.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 2275,
+      "sha256": "b79afb553fb5a3c6f3460a97537604971ccb50ca6274f3996c69ec7451a27957",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\mobile-re\\apk-reverse-three-step.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 1982,
+      "sha256": "fdbb7015c70aca7652f9c576730535148e96042be62e77a8d7b380051fcae46b",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\mobile-re\\README.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 170,
+      "sha256": "94ca0bfff496b819839a55945d33ca92cc4795dc317765e6d39ed10d20b90ec8",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\node-vm\\README.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 2302,
+      "sha256": "7de15dd544637462cfb316b7f23c2d98da7a1d5cca9ef13cfd541572b36c2111",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\pyjail\\README.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 2579,
+      "sha256": "2b91d84f6f280cee0d53be7cdba36612b39aca8260ad71dab166174e4f6240d8",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\supply-chain\\npm-registry-verdaccio-supply-chain.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 3049,
+      "sha256": "4f2e08ed7016695b4047c8ceeb8077430c5cf55aafe1817f8c7d348549bf94cc",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\supply-chain\\README.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 168,
+      "sha256": "315f558a9c3b392dd637be25beef4754e5e0d1c64acf7da8d28a418ddb4de798",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\vm2\\CVE-2023-32314\\README.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 1896,
+      "sha256": "158401d77e353d6f55d5e8aa42b9d9144f8f64cc2713362334fd52fe6c770ec7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\web-logic\\business-logic-audit.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 4297,
+      "sha256": "41e68f2257f5428649ab77266b0ccccecd3a65b53b21f4cd662ed67a144ea0d9",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\hxbai__kb-extra\\web-logic\\default-credentials-ttp.md",
+      "source": "hxbai/kb-extra",
+      "bytes": 3112,
+      "sha256": "ad567cd096a4d90143d47ca43bbf250c4e7780248a433b6e4af11c9179a0e8f7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__prompt__modes\\auto.md",
+      "source": "tchkiller/prompt/modes",
+      "bytes": 1304,
+      "sha256": "82ed53a268bad3ffc9580454760daa540d2ffb3e74cbf8850a545518f3629d3a",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__prompt__modes\\cve_cloud.md",
+      "source": "tchkiller/prompt/modes",
+      "bytes": 2327,
+      "sha256": "e527f67ad98aec7eaf92ef4c1449cf0bf596b551628358c6d8069a44b41d46da",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__prompt__modes\\domain.md",
+      "source": "tchkiller/prompt/modes",
+      "bytes": 3543,
+      "sha256": "57525c85a350a7b394583a7c30585e12ddadd60203fe381d85d9103502eee7b8",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__prompt__modes\\network.md",
+      "source": "tchkiller/prompt/modes",
+      "bytes": 5181,
+      "sha256": "cbab10289d335c454c4c25283d1dc1a4e178023cec14259525da62877dc41486",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__prompt__modes\\src_hunt.md",
+      "source": "tchkiller/prompt/modes",
+      "bytes": 3153,
+      "sha256": "88666a999f0e6f4fbcb93134d9fb0216390f188c460febdcc9bb1e1b85099bc7",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__prompt__agents\\analyze.md",
+      "source": "tchkiller/prompt/agents",
+      "bytes": 2138,
+      "sha256": "333269c067c33aaee86f401fcc0c4cd2bb38602e416e29c1913db2afb4c77427",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__prompt__agents\\exploit.md",
+      "source": "tchkiller/prompt/agents",
+      "bytes": 2987,
+      "sha256": "12707f6b8b709774bb3088662d87de72ac850a141c396164b3db10dfcaad913f",
+      "executable": false,
+      "inject_by_default": false
+    },
+    {
+      "path": "references\\tchkiller__prompt__agents\\recon.md",
+      "source": "tchkiller/prompt/agents",
+      "bytes": 2637,
+      "sha256": "30d50283dd8198378a831ddc077dc3fb2d8cf398e2ade695d3f76177fbcb2e9f",
+      "executable": false,
+      "inject_by_default": false
+    }
+  ]
+}

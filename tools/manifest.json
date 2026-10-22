@@ -1,0 +1,860 @@
+{
+  "version": 1,
+  "build": {
+    "base_image": "ubuntu:22.04",
+    "install_at_build_only": true,
+    "runtime_network": [
+      "platform_base_url",
+      "model_api"
+    ],
+    "max_output_bytes": 262144,
+    "worker_max_memory_mb": 300,
+    "ghidra": {
+      "mode": "headless-fallback",
+      "single_instance": true,
+      "jvm_heaps_mb": {
+        "under_5mb": 384,
+        "under_25mb": 512,
+        "under_50mb": 640
+      },
+      "rlimit_as_mb": 700,
+      "timeout_s": 900,
+      "temp_project_quota_mb": 512,
+      "cleanup_on_exit": true,
+      "gui": false
+    },
+    "skill_storage": {
+      "decision_cards": 44,
+      "reference_documents": 637,
+      "reference_bytes": 1429194,
+      "runtime_metadata_only": true
+    }
+  },
+  "tools": [
+    {
+      "name": "file",
+      "category": "general",
+      "command": [
+        "/usr/bin/file"
+      ],
+      "packages": [
+        "file"
+      ],
+      "timeout_s": 10,
+      "max_memory_mb": 50,
+      "tags": [
+        "type",
+        "signature"
+      ],
+      "risk": "low",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "strings",
+      "category": "general",
+      "command": [
+        "/usr/bin/strings"
+      ],
+      "packages": [
+        "binutils"
+      ],
+      "timeout_s": 20,
+      "max_memory_mb": 50,
+      "tags": [
+        "binary",
+        "text"
+      ],
+      "risk": "low",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "min_length": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "max_bytes": {
+            "type": "integer"
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "xxd",
+      "category": "general",
+      "command": [
+        "/usr/bin/xxd"
+      ],
+      "packages": [
+        "xxd"
+      ],
+      "timeout_s": 10,
+      "max_memory_mb": 50,
+      "tags": [
+        "hex",
+        "header"
+      ],
+      "risk": "low",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "offset": {
+            "type": "integer"
+          },
+          "length": {
+            "type": "integer"
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "readelf",
+      "category": "binary",
+      "command": [
+        "/usr/bin/readelf"
+      ],
+      "packages": [
+        "binutils"
+      ],
+      "timeout_s": 20,
+      "max_memory_mb": 60,
+      "tags": [
+        "elf"
+      ],
+      "risk": "low",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "path",
+          "mode"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "headers",
+              "sections",
+              "symbols",
+              "notes"
+            ]
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "objdump",
+      "category": "binary",
+      "command": [
+        "/usr/bin/objdump"
+      ],
+      "packages": [
+        "binutils"
+      ],
+      "timeout_s": 30,
+      "max_memory_mb": 80,
+      "tags": [
+        "elf",
+        "disassembly"
+      ],
+      "risk": "medium",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "path",
+          "mode"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "headers",
+              "disassemble",
+              "private-headers"
+            ]
+          },
+          "function": {
+            "type": "string"
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "unzip",
+      "category": "archive",
+      "command": [
+        "/usr/bin/unzip"
+      ],
+      "packages": [
+        "unzip"
+      ],
+      "timeout_s": 30,
+      "max_memory_mb": 80,
+      "tags": [
+        "zip"
+      ],
+      "risk": "medium",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "archive",
+          "action"
+        ],
+        "properties": {
+          "archive": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "test",
+              "extract"
+            ]
+          },
+          "dest": {
+            "type": "string"
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "tar",
+      "category": "archive",
+      "command": [
+        "/usr/bin/tar"
+      ],
+      "packages": [
+        "tar"
+      ],
+      "timeout_s": 30,
+      "max_memory_mb": 80,
+      "tags": [
+        "tar",
+        "archive"
+      ],
+      "risk": "medium",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "archive",
+          "action"
+        ],
+        "properties": {
+          "archive": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "extract"
+            ]
+          },
+          "dest": {
+            "type": "string"
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "seven_zip",
+      "category": "archive",
+      "command": [
+        "/usr/bin/7z"
+      ],
+      "packages": [
+        "p7zip-full"
+      ],
+      "timeout_s": 60,
+      "max_memory_mb": 120,
+      "tags": [
+        "7z",
+        "archive"
+      ],
+      "risk": "medium",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "archive",
+          "action"
+        ],
+        "properties": {
+          "archive": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "list",
+              "test",
+              "extract"
+            ]
+          },
+          "dest": {
+            "type": "string"
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "binwalk",
+      "category": "firmware",
+      "command": [
+        "/usr/bin/binwalk"
+      ],
+      "packages": [
+        "binwalk"
+      ],
+      "timeout_s": 60,
+      "max_memory_mb": 180,
+      "tags": [
+        "firmware",
+        "embedded"
+      ],
+      "risk": "medium",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "path",
+          "mode"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "scan",
+              "extract"
+            ]
+          },
+          "dest": {
+            "type": "string"
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "rabin2",
+      "category": "binary",
+      "command": [
+        "/usr/bin/rabin2"
+      ],
+      "packages": [
+        "radare2"
+      ],
+      "timeout_s": 30,
+      "max_memory_mb": 120,
+      "tags": [
+        "elf",
+        "pe",
+        "metadata"
+      ],
+      "risk": "medium",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "path",
+          "mode"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "info",
+              "imports",
+              "exports",
+              "sections",
+              "symbols"
+            ]
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "radare2",
+      "category": "binary",
+      "command": [
+        "/usr/bin/r2",
+        "-2",
+        "-q"
+      ],
+      "packages": [
+        "radare2"
+      ],
+      "timeout_s": 90,
+      "max_memory_mb": 280,
+      "tags": [
+        "elf",
+        "pe",
+        "reverse"
+      ],
+      "risk": "high",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "path",
+          "commands"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "commands": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "upx",
+      "category": "binary",
+      "command": [
+        "/usr/bin/upx"
+      ],
+      "packages": [
+        "upx-ucl"
+      ],
+      "timeout_s": 60,
+      "max_memory_mb": 180,
+      "tags": [
+        "packer",
+        "unpack"
+      ],
+      "risk": "medium",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "path",
+          "action"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "test",
+              "list",
+              "unpack"
+            ]
+          },
+          "dest": {
+            "type": "string"
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "tshark",
+      "category": "network",
+      "command": [
+        "/usr/bin/tshark"
+      ],
+      "packages": [
+        "tshark"
+      ],
+      "timeout_s": 120,
+      "max_memory_mb": 250,
+      "tags": [
+        "pcap",
+        "protocol"
+      ],
+      "risk": "high",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "path",
+          "mode"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "protocol-hierarchy",
+              "conversations",
+              "objects",
+              "display"
+            ]
+          },
+          "display_filter": {
+            "type": "string"
+          },
+          "frame_range": {
+            "type": "string"
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "capinfos",
+      "category": "network",
+      "command": [
+        "/usr/bin/capinfos"
+      ],
+      "packages": [
+        "tshark"
+      ],
+      "timeout_s": 30,
+      "max_memory_mb": 120,
+      "tags": [
+        "pcap",
+        "metadata"
+      ],
+      "risk": "medium",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "scapy",
+      "category": "network",
+      "command": [
+        "python",
+        "-m",
+        "cobble.worker.handlers.scapy_adapter"
+      ],
+      "packages": [
+        "python3-scapy"
+      ],
+      "timeout_s": 90,
+      "max_memory_mb": 220,
+      "tags": [
+        "pcap",
+        "packet",
+        "protocol"
+      ],
+      "risk": "high",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "path",
+          "mode"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "summary",
+              "layers",
+              "payloads"
+            ]
+          },
+          "max_packets": {
+            "type": "integer"
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "exiftool",
+      "category": "forensics",
+      "command": [
+        "/usr/bin/exiftool"
+      ],
+      "packages": [
+        "libimage-exiftool-perl"
+      ],
+      "timeout_s": 30,
+      "max_memory_mb": 120,
+      "tags": [
+        "image",
+        "metadata"
+      ],
+      "risk": "medium",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "zbar",
+      "category": "forensics",
+      "command": [
+        "/usr/bin/zbarimg"
+      ],
+      "packages": [
+        "zbar-tools"
+      ],
+      "timeout_s": 30,
+      "max_memory_mb": 120,
+      "tags": [
+        "qrcode",
+        "barcode"
+      ],
+      "risk": "medium",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "path"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "curl",
+      "category": "web",
+      "command": [
+        "/usr/bin/curl"
+      ],
+      "packages": [
+        "curl"
+      ],
+      "timeout_s": 30,
+      "max_memory_mb": 80,
+      "tags": [
+        "http",
+        "authorized-target"
+      ],
+      "risk": "high",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "url",
+          "method"
+        ],
+        "properties": {
+          "url": {
+            "type": "string"
+          },
+          "method": {
+            "type": "string",
+            "enum": [
+              "GET",
+              "POST",
+              "HEAD"
+            ]
+          },
+          "headers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "data": {
+            "type": "string"
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "python_crypto",
+      "category": "crypto",
+      "command": [
+        "python",
+        "-m",
+        "cobble.worker.handlers.crypto_adapter"
+      ],
+      "packages": [
+        "python3-pycryptodome",
+        "python3-gmpy2"
+      ],
+      "timeout_s": 30,
+      "max_memory_mb": 180,
+      "tags": [
+        "crypto",
+        "math"
+      ],
+      "risk": "medium",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "program"
+        ],
+        "properties": {
+          "program": {
+            "type": "string"
+          },
+          "timeout_s": {
+            "type": "integer"
+          }
+        }
+      },
+      "max_output_bytes": 262144
+    },
+    {
+      "name": "ghidra",
+      "category": "binary-fallback",
+      "command": [
+        "/usr/local/bin/ghidra-headless-capped"
+      ],
+      "packages": [
+        "openjdk-17-jre-headless",
+        "ghidra"
+      ],
+      "timeout_s": 900,
+      "max_memory_mb": 700,
+      "max_output_bytes": 262144,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "path",
+          "functions"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "functions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 10
+          },
+          "export": {
+            "type": "string",
+            "enum": [
+              "pseudocode",
+              "xrefs",
+              "strings",
+              "signatures"
+            ]
+          }
+        }
+      },
+      "tags": [
+        "ghidra",
+        "reverse",
+        "decompile",
+        "binary",
+        "fallback"
+      ],
+      "risk": "high",
+      "fallback": true,
+      "requires_exclusive_worker": true
+    },
+    {
+      "name": "log_analysis",
+      "category": "forensics",
+      "command": [
+        "python",
+        "-m",
+        "cobble.worker.handlers.log_adapter"
+      ],
+      "packages": [
+        "python3"
+      ],
+      "timeout_s": 90,
+      "max_memory_mb": 180,
+      "max_output_bytes": 262144,
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "path",
+          "mode"
+        ],
+        "properties": {
+          "path": {
+            "type": "string"
+          },
+          "mode": {
+            "type": "string",
+            "enum": [
+              "detect",
+              "index",
+              "counts",
+              "timeline",
+              "sequence"
+            ]
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "top": {
+            "type": "integer"
+          }
+        }
+      },
+      "tags": [
+        "log",
+        "timeline",
+        "anomaly",
+        "forensics"
+      ],
+      "risk": "medium"
+    }
+  ]
+}
