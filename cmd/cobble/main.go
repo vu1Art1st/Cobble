@@ -144,13 +144,7 @@ func main() {
 		}
 
 	case "platform-check":
-		cfg := platform.Config{
-			BaseURL:    os.Getenv("COBBLE_PLATFORM_URL"),
-			UID:        os.Getenv("COBBLE_UID"),
-			Password:   os.Getenv("COBBLE_PASSWORD"),
-			CookiePath: envOr("COBBLE_COOKIE_PATH", "cookies.json"),
-			AllowHosts: splitCSV(os.Getenv("COBBLE_ALLOW_HOSTS")),
-		}
+		cfg := platformConfigFromEnv()
 		pc, err := platform.New(cfg)
 		if err != nil {
 			logger.Error("platform config", "err", err)
@@ -184,13 +178,7 @@ func main() {
 			logger.Error("gateway config", "err", err)
 			os.Exit(1)
 		}
-		pc, err := platform.New(platform.Config{
-			BaseURL:    os.Getenv("COBBLE_PLATFORM_URL"),
-			UID:        os.Getenv("COBBLE_UID"),
-			Password:   os.Getenv("COBBLE_PASSWORD"),
-			CookiePath: envOr("COBBLE_COOKIE_PATH", "cookies.json"),
-			AllowHosts: splitCSV(os.Getenv("COBBLE_ALLOW_HOSTS")),
-		})
+		pc, err := platform.New(platformConfigFromEnv())
 		if err != nil {
 			logger.Error("platform config", "err", err)
 			os.Exit(1)
@@ -210,6 +198,14 @@ func main() {
 		roundMinutes := 90
 		if v := os.Getenv("COBBLE_ROUND_MINUTES"); v != "" {
 			fmt.Sscanf(v, "%d", &roundMinutes)
+		}
+		roundDuration := time.Duration(roundMinutes) * time.Minute
+		if v := os.Getenv("COBBLE_ROUND_SECONDS"); v != "" {
+			var secs int
+			fmt.Sscanf(v, "%d", &secs)
+			if secs > 0 {
+				roundDuration = time.Duration(secs) * time.Second
+			}
 		}
 		mach := &state.Machine{
 			Platform: pc,
@@ -232,7 +228,7 @@ func main() {
 			},
 			Cfg: state.MachineConfig{
 				Workdir:           workdir,
-				RoundDuration:     time.Duration(roundMinutes) * time.Minute,
+				RoundDuration:     roundDuration,
 				WrapUpLead:        5 * time.Minute,
 				PollInterval:      2 * time.Second,
 				MaxReasonPerRound: 64,
@@ -260,6 +256,15 @@ func skillsPathFlag(fs *flag.FlagSet) string {
 	return "skills/manifest.json"
 }
 
+func platformConfigFromEnv() platform.Config {
+	return platform.Config{
+		BaseURL:    os.Getenv("COBBLE_PLATFORM_URL"),
+		UID:        os.Getenv("COBBLE_UID"),
+		Password:   os.Getenv("COBBLE_PASSWORD"),
+		CookiePath: envOr("COBBLE_COOKIE_PATH", "cookies.json"),
+		AllowHosts: splitCSV(os.Getenv("COBBLE_ALLOW_HOSTS")),
+	}
+}
 func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v

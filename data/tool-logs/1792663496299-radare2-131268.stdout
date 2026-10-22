@@ -1,0 +1,4 @@
+[Entrypoints]
+vaddr=0x00006ab0 paddr=0x00006ab0 haddr=0x00000018 hvaddr=0x00000018 type=program
+
+1 entrypoints

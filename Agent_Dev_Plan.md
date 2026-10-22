@@ -619,7 +619,12 @@ docker run --rm \
 ```
 
 - 网络白名单（iptables 或容器网络策略），禁止访问 `169.254.169.254`；
-- 压测：空载、单题、连续 10 题，记录 RSS/CPU/token 曲线。
+- 压测：空载、单题、连续 10 题，记录 RSS/CPU/token 曲线；
+- **原生运行方案（默认部署形态）**：Go 静态二进制直接在宿主机执行，无需容器；
+  - `deploy/run-native.sh`：守护进程，崩溃自动重启（指数退避 1s→60s，健康长跑后重置）；
+  - 心跳看门狗：`state.json` 超过 120s 未更新即强杀并重启，防止假死；
+  - `deploy/cobble.service`：systemd 生产单元（`Restart=always` / `WatchdogSec` / `MemoryMax=700M` / `TasksMax=256`）；
+  - Docker 方案保留为可选隔离层，构建产物不变，两种形态共享同一压测与验收口径。
 
 **验收门**：见下方验收清单。
 

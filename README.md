@@ -40,6 +40,23 @@ contest box. See `Agent_Dev_Plan.md` for the full design.
 - [x] Python one-shot JSON-RPC worker (`worker/main.py`)
 - [x] `state.json` heartbeat + `slog` JSON logs
 
+## Run (native, default)
+
+```bash
+# Build once
+go build -trimpath -ldflags="-s -w" -o bin/cobble ./cmd/cobble
+
+# Daemon: one `run` = one round; crashes restart with backoff,
+# stale heartbeats are force-killed and restarted.
+export COBBLE_PLATFORM_URL=...  COBBLE_UID=...  COBBLE_PASSWORD=...
+export COBBLE_MODEL_API_KEY=...  COBBLE_TOKEN_BUDGET=100000
+deploy/run-native.sh
+```
+
+Production systemd unit: `deploy/cobble.service` (Restart=always,
+WatchdogSec, memory/pids ceilings). Docker packaging is kept as an optional
+isolation layer in `deploy/Dockerfile` + `deploy/run.sh`.
+
 ## Build & test
 
 ```bash
