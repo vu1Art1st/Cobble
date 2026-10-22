@@ -1,0 +1,14 @@
+[project]
+name = "cobble-worker"
+version = "0.1.0"
+description = "Cobble one-shot CTF worker (build-time dependencies only; runtime is offline)"
+requires-python = ">=3.10"
+dependencies = [
+    "scapy==2.6.1",
+    "pycryptodome==3.21.0",
+    "gmpy2==2.2.1",
+    "beautifulsoup4==4.12.3",
+]
+
+[tool.uv]
+# Locked at build time; the contest runtime never installs packages.
