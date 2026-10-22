@@ -196,6 +196,13 @@ func (e *Executor) normalizeRunToolIntent(it blackboard.Intent) (blackboard.Inte
 			}
 		}
 	}
+	if outer.Tool == "python_script" {
+		if _, ok := outer.Params["code"]; !ok {
+			if v, ok := outer.Params["script"]; ok {
+				outer.Params["code"] = v
+			}
+		}
+	}
 	if rawArgs, ok := outer.Params["args"]; ok {
 		var args []string
 		switch v := rawArgs.(type) {
@@ -212,6 +219,19 @@ func (e *Executor) normalizeRunToolIntent(it blackboard.Intent) (blackboard.Inte
 				outer.Params["path"] = args[i+1]
 			case "-Y":
 				outer.Params["display_filter"] = args[i+1]
+			case "-z":
+				if strings.Contains(args[i+1], "io,phs") {
+					outer.Params["mode"] = "protocol-hierarchy"
+				}
+			}
+		}
+	}
+	if outer.Tool == "tshark" {
+		if v, ok := outer.Params["mode"]; !ok || fmt.Sprint(v) == "" {
+			if _, hasFields := outer.Params["fields"]; hasFields {
+				outer.Params["mode"] = "fields"
+			} else {
+				outer.Params["mode"] = "display"
 			}
 		}
 	}

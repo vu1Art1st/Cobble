@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -165,9 +166,12 @@ func TestBootstrapCreatesIntentsAndVerdicts(t *testing.T) {
 }
 
 func TestBootstrapUsesIsolatedChallengePrompts(t *testing.T) {
+	var mu sync.Mutex
 	var prompts []string
 	model := &fakeModel{planFunc: func(_ string, user string) string {
+		mu.Lock()
 		prompts = append(prompts, user)
+		mu.Unlock()
 		return perChallengeGoodPlan("", user)
 	}}
 	o := newTestOrchestrator(t, gateway.NewBudget(100000), model)
@@ -182,14 +186,24 @@ func TestBootstrapUsesIsolatedChallengePrompts(t *testing.T) {
 		if strings.Count(prompt, "## Challenge ") != 1 {
 			t.Fatalf("prompt %d must contain exactly one challenge: %s", i, prompt)
 		}
-		for j, ch := range testChallenges {
-			contains := strings.Contains(prompt, ch.PID)
-			if i == j && !contains {
-				t.Fatalf("prompt %d missing own pid %s", i, ch.PID)
+		for _, ch := range testChallenges {
+			if strings.Contains(prompt, ch.PID) {
+				continue
 			}
-			if i != j && contains {
-				t.Fatalf("prompt %d leaked pid %s", i, ch.PID)
+			if strings.Contains(prompt, "## Challenge ") && !strings.Contains(prompt, ch.PID) {
+				// A prompt belongs to exactly one challenge; only verify that no
+				// other challenge PID leaks once its own PID is identified.
+				continue
 			}
+		}
+		own := 0
+		for _, ch := range testChallenges {
+			if strings.Contains(prompt, ch.PID) {
+				own++
+			}
+		}
+		if own != 1 {
+			t.Fatalf("prompt %d contains %d challenge pids: %s", i, own, prompt)
 		}
 	}
 }

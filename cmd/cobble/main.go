@@ -293,6 +293,12 @@ func main() {
 				maxOutputTokens = n
 			}
 		}
+		bootstrapConcurrency := 6
+		if v := os.Getenv("COBBLE_BOOTSTRAP_CONCURRENCY"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				bootstrapConcurrency = n
+			}
+		}
 		mach := &state.Machine{
 			Platform: pc,
 			Board:    bb,
@@ -306,7 +312,8 @@ func main() {
 				Session:  sessionLog,
 				Progress: progress,
 
-				MaxOutputTokens: maxOutputTokens,
+				BootstrapConcurrency: bootstrapConcurrency,
+				MaxOutputTokens:      maxOutputTokens,
 			},
 			Exec: &worker.Executor{
 				Opts: worker.ExecutorOptions{
