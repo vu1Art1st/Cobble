@@ -225,6 +225,8 @@ func main() {
 				Skills: skillManifest,
 				Tools:  toolManifest,
 				Logger: logger,
+
+				MaxOutputTokens: 4096,
 			},
 			Exec: &worker.Executor{
 				Opts: worker.ExecutorOptions{

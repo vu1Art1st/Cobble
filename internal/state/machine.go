@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"cobble/internal/blackboard"
+	"cobble/internal/gateway"
 	"cobble/internal/grounding"
 	"cobble/internal/platform"
 	"cobble/internal/worker"
@@ -82,6 +83,7 @@ func (m *Machine) RunRound(ctx context.Context) error {
 	}
 
 	reasons := 0
+	recoveryAttempts := make(map[string]int)
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -120,7 +122,7 @@ func (m *Machine) RunRound(ctx context.Context) error {
 			if !pending && it.ChallengeID != "" && reasons < m.Cfg.MaxReasonPerRound {
 				reasons++
 				if input, found := inputs[it.ChallengeID]; found {
-					if err := m.Orch.Reason(ctx, input); err != nil {
+					if err := m.reasonWithRecovery(ctx, input, recoveryAttempts); err != nil {
 						m.Logger.Warn("reason", "pid", it.ChallengeID, "err", err)
 					}
 				}
@@ -145,7 +147,7 @@ func (m *Machine) RunRound(ctx context.Context) error {
 							continue
 						}
 						reasons++
-						if err := m.Orch.Reason(ctx, input); err != nil {
+						if err := m.reasonWithRecovery(ctx, input, recoveryAttempts); err != nil {
 							m.Logger.Warn("reason", "pid", pid, "err", err)
 							continue
 						}
@@ -237,7 +239,7 @@ func (m *Machine) fetchRound(ctx context.Context) (map[string]ChallengeInput, ma
 // assignBudgets sets per-type token budgets (TYPE SCHEDULER).
 func (m *Machine) assignBudgets(inputs map[string]ChallengeInput) {
 	byType := map[string]int{
-		"reverse": 60000, "traffic": 80000, "log": 50000, "crypto": 40000, "misc": 40000,
+		"reverse": 60000, "traffic": 120000, "log": 50000, "crypto": 40000, "misc": 40000,
 	}
 	for pid, in := range inputs {
 		limit := byType[in.Type]
@@ -245,6 +247,7 @@ func (m *Machine) assignBudgets(inputs map[string]ChallengeInput) {
 			limit = 40000
 		}
 		m.Orch.Budget.SetChallengeLimit(pid, limit)
+		m.Orch.Budget.SetRecoveryLimit(pid, 30000)
 	}
 }
 
@@ -256,6 +259,27 @@ func (m *Machine) noActiveChallenges() (bool, error) {
 		return false, err
 	}
 	return len(active) == 0, nil
+}
+
+// reasonWithRecovery runs a normal reason pass. If only that challenge's
+// normal budget is exhausted, it gives the model a bounded recovery pass that
+// must produce a materially different action rather than repeating tool calls.
+func (m *Machine) reasonWithRecovery(ctx context.Context, input ChallengeInput, attempts map[string]int) error {
+	err := m.Orch.Reason(ctx, input)
+	if err == nil || !gateway.IsBudgetExhausted(err) {
+		return err
+	}
+	if attempts[input.PID] >= 2 {
+		m.Orch.abandon(input.PID, "recovery attempts exhausted after normal budget failure")
+		return err
+	}
+	attempts[input.PID]++
+	m.Logger.Warn("normal challenge budget exhausted; entering recovery", "pid", input.PID, "err", err)
+	if recErr := m.Orch.RecoveryReason(ctx, input, err.Error()); recErr != nil {
+		m.Orch.abandon(input.PID, "recovery failed after normal budget failure: "+recErr.Error())
+		return recErr
+	}
+	return nil
 }
 
 // allSubmittableAccepted reports whether every challenge that allows flag

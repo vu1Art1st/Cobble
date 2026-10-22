@@ -94,7 +94,6 @@ func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
 		return fmt.Errorf("reason: upsert %s: %w", ch.PID, err)
 	}
 	if err := o.Budget.Reserve(ch.PID, o.reserveTokens()); err != nil {
-		o.abandon(ch.PID, err.Error())
 		return err
 	}
 	facts, err := o.Board.ListFacts(ch.PID, 200)
@@ -114,6 +113,49 @@ func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
 	plan, err := gateway.ParsePlan([]byte(content))
 	if err != nil {
 		return fmt.Errorf("reason: %w", err)
+	}
+	return o.applyPlan(plan)
+}
+
+// RecoveryReason is the bounded second chance after a challenge's normal
+// token budget is exhausted. It asks the model to explain the failure and
+// produce one materially different action, preferably a general Python script
+// when the remaining work is deterministic.
+func (o *Orchestrator) RecoveryReason(ctx context.Context, ch ChallengeInput, failure string) error {
+	if err := o.Board.UpsertChallenge(blackboard.Challenge{
+		PID: ch.PID, Title: ch.Title, Type: ch.Type, Score: ch.Score,
+	}); err != nil {
+		return fmt.Errorf("recovery: upsert %s: %w", ch.PID, err)
+	}
+	maxTokens := 4096
+	if o.MaxOutputTokens > maxTokens {
+		maxTokens = o.MaxOutputTokens
+	}
+	if err := o.Budget.ReserveRecovery(ch.PID, maxTokens); err != nil {
+		return err
+	}
+	facts, err := o.Board.ListFacts(ch.PID, 200)
+	if err != nil {
+		return fmt.Errorf("recovery: list facts: %w", err)
+	}
+	block := o.challengeBlock(ch)
+	block += "\n## Normal budget failure\n" + failure
+	block += "\n## Recovery task\nAnalyze why the previous strategy failed. Do not repeat the same tool-parameter search. If a short deterministic Python transformation can use existing evidence or workdir files, return a python_script intent. If a required field is genuinely missing, request a different extraction. Only abandon if no concrete recovery action exists.\n"
+	if len(facts) > 0 {
+		block += "\n## Known facts (oldest first, trimmed)\n" + foldFacts(facts, 12<<10)
+	}
+
+	content, usage, err := o.Model.Chat(ctx, o.systemPrompt(), o.userPrompt([]string{block}), maxTokens)
+	o.Budget.CommitRecovery(ch.PID, usage)
+	if err != nil {
+		return fmt.Errorf("recovery: model: %w", err)
+	}
+	plan, err := gateway.ParsePlan([]byte(content))
+	if err != nil {
+		return fmt.Errorf("recovery: %w", err)
+	}
+	if err := o.Board.AddFact(ch.PID, "recovery analysis: "+failure, "model", 0.9); err != nil {
+		return err
 	}
 	return o.applyPlan(plan)
 }
@@ -182,7 +224,10 @@ func (o *Orchestrator) systemPrompt() string {
 		"- Every new intent MUST have kind exactly \"run_tool\" and payload exactly {\"tool\":<name>,\"params\":{...}}.",
 		"- Never invent a kind or tool name. Use only the tools and params in the catalog below.",
 		"- Tool results are summarized back as facts; request one focused tool action at a time when uncertain.",
-		"- If an HTTP Basic credential is decoded and an encrypted archive is recovered, test that password with seven_zip.",
+		"- If you can express the next step as a short deterministic Python script, call python_script immediately; do not keep varying another tool's parameters.",
+		"- python_script is a general compute primitive: use it for parsing, decoding, arithmetic, field transformation, and custom file formats.",
+		"- A missing specialized tool is not a reason to abandon; check whether python_script can solve the step first.",
+		"- After extracting an archive, use the extracted file path from the high-value evidence facts; never pass the original archive to a capture parser.",
 		"- Only propose candidate_flags after a flag-shaped value appears literally in observed tool evidence.",
 		"- The challenge's explicit flag format is authoritative; otherwise known formats are flag{...} and poa::...",
 		"- Keep reasoning under 120 words; keep payloads small and precise.",
@@ -237,21 +282,54 @@ func (o *Orchestrator) challengeBlock(ch ChallengeInput) string {
 	return b.String()
 }
 
-// foldFacts keeps the newest facts within limit bytes, dropping oldest first
-// (context folding: no full history is ever replayed to the model).
+// foldFacts keeps high-value evidence within limit bytes, then fills the
+// remaining context with the newest ordinary facts. This prevents a long
+// output history from evicting extracted file paths, credentials, or flag
+// candidates that later planning steps still need.
 func foldFacts(facts []blackboard.Fact, limit int) string {
 	var b strings.Builder
-	start := 0
-	for b.Len() < limit && start < len(facts) {
-		start++
-		b.Reset()
-		for _, f := range facts[len(facts)-start:] {
-			line := fmt.Sprintf("- [%.2f] %s\n", f.Confidence, f.Content)
-			if b.Len()+len(line) > limit {
+	appendFact := func(f blackboard.Fact) bool {
+		line := fmt.Sprintf("- [%.2f] %s\n", f.Confidence, f.Content)
+		if b.Len()+len(line) > limit {
+			return false
+		}
+		b.WriteString(line)
+		return true
+	}
+
+	// Keep high-value facts in chronological order first.
+	for _, f := range facts {
+		if isHighValueFact(f.Content) {
+			if !appendFact(f) {
 				return b.String()
 			}
-			b.WriteString(line)
+		}
+	}
+
+	// Fill remaining space with newest ordinary facts, then restore their
+	// chronological order for readability.
+	var ordinary []blackboard.Fact
+	for i := len(facts) - 1; i >= 0; i-- {
+		if !isHighValueFact(facts[i].Content) {
+			ordinary = append(ordinary, facts[i])
+		}
+	}
+	for i, j := 0, len(ordinary)-1; i < j; i, j = i+1, j-1 {
+		ordinary[i], ordinary[j] = ordinary[j], ordinary[i]
+	}
+	for _, f := range ordinary {
+		if !appendFact(f) {
+			break
 		}
 	}
 	return b.String()
+}
+
+func isHighValueFact(content string) bool {
+	return strings.Contains(content, "extracted files:") ||
+		strings.Contains(content, "exported object paths:") ||
+		strings.Contains(content, "credential candidate:") ||
+		strings.Contains(content, "flag-like strings:") ||
+		strings.HasPrefix(content, "candidate flag: ") ||
+		strings.HasPrefix(content, "attachments: ")
 }

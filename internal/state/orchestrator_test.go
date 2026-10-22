@@ -154,7 +154,7 @@ func TestBootstrapCreatesIntentsAndVerdicts(t *testing.T) {
 	}
 }
 
-func TestReasonRespectsChallengeBudget(t *testing.T) {
+func TestReasonRespectsChallengeBudgetWithoutPrematureAbandon(t *testing.T) {
 	model := &fakeModel{plan: goodPlan}
 	budget := gateway.NewBudget(100000)
 	budget.SetChallengeLimit("65711f4e2b1c3d4e5f607182", 50)
@@ -169,8 +169,43 @@ func TestReasonRespectsChallengeBudget(t *testing.T) {
 		t.Fatalf("model must not be called past budget, calls=%d", model.calls)
 	}
 	abandoned, _ := o.Board.ListChallengesByStatus("abandoned")
-	if len(abandoned) != 1 || abandoned[0].PID != "65711f4e2b1c3d4e5f607182" {
-		t.Fatalf("challenge not abandoned: %+v", abandoned)
+	if len(abandoned) != 0 {
+		t.Fatalf("budget exhaustion must defer to recovery instead of abandoning: %+v", abandoned)
+	}
+}
+
+func TestRecoveryReasonAllowsGeneralPythonScript(t *testing.T) {
+	plan := `{"reasoning":"switch to deterministic transform","challenges":[{"pid":"65711f4e2b1c3d4e5f607182","verdict":"continue","new_intents":[{"direction":"reason","kind":"run_tool","payload":{"tool":"python_script","params":{"code":"print(1)"}},"rationale":"transform existing evidence"}]}]}`
+	model := &fakeModel{plan: plan}
+	budget := gateway.NewBudget(100000)
+	pid := "65711f4e2b1c3d4e5f607182"
+	budget.SetChallengeLimit(pid, 50)
+	budget.Commit(pid, gateway.Usage{TotalTokens: 40})
+	budget.SetRecoveryLimit(pid, 5000)
+	o := newTestOrchestrator(t, budget, model)
+
+	if err := o.RecoveryReason(context.Background(), testChallenges[0], "normal budget exhausted"); err != nil {
+		t.Fatal(err)
+	}
+	if model.calls != 1 {
+		t.Fatalf("recovery model calls=%d want 1", model.calls)
+	}
+	intents, err := o.Board.ListIntents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(intents) != 1 || intents[0].ChallengeID != pid {
+		t.Fatalf("recovery did not create a python_script intent: %+v", intents)
+	}
+	var payload struct {
+		Tool string `json:"tool"`
+	}
+	if err := json.Unmarshal([]byte(intents[0].Payload), &payload); err != nil || payload.Tool != "python_script" {
+		t.Fatalf("bad recovery intent payload: %s", intents[0].Payload)
+	}
+	abandoned, _ := o.Board.ListChallengesByStatus("abandoned")
+	if len(abandoned) != 0 {
+		t.Fatalf("successful recovery must not abandon: %+v", abandoned)
 	}
 }
 
@@ -281,5 +316,28 @@ func TestContinueWithoutIntentsAbandonsInsteadOfStalling(t *testing.T) {
 	}
 	if len(abandoned) != 1 || abandoned[0].PID != "p1" {
 		t.Fatalf("empty continue did not abandon: %+v", abandoned)
+	}
+}
+
+func TestFoldFactsKeepsHighValueEvidenceWhenHistoryGrows(t *testing.T) {
+	facts := []blackboard.Fact{{Content: "attachments: original.zip"}}
+	for i := 0; i < 100; i++ {
+		facts = append(facts, blackboard.Fact{Content: strings.Repeat("ordinary ", 100)})
+	}
+	facts = append(facts,
+		blackboard.Fact{Content: "extracted files: extracted/TCP-urgent-pointer.pcapng"},
+		blackboard.Fact{Content: "credential candidate: username=user password=pass"},
+		blackboard.Fact{Content: "candidate flag: flag{later}"},
+	)
+	folded := foldFacts(facts, 12<<10)
+	for _, needle := range []string{
+		"attachments: original.zip",
+		"extracted files: extracted/TCP-urgent-pointer.pcapng",
+		"credential candidate: username=user password=pass",
+		"candidate flag: flag{later}",
+	} {
+		if !strings.Contains(folded, needle) {
+			t.Fatalf("folded facts missing %q: %s", needle, folded)
+		}
 	}
 }

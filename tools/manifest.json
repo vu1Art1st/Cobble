@@ -531,7 +531,8 @@
               "protocol-hierarchy",
               "conversations",
               "objects",
-              "display"
+              "display",
+              "fields"
             ]
           },
           "display_filter": {
@@ -541,6 +542,16 @@
             "type": "string"
           },
           "dest": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 12
+          },
+          "filter": {
             "type": "string"
           }
         }
@@ -881,6 +892,47 @@
         "forensics"
       ],
       "risk": "medium"
+    },
+    {
+      "name": "python_script",
+      "category": "general",
+      "command": [
+        "tools/bin/python"
+      ],
+      "packages": [
+        "python3"
+      ],
+      "timeout_s": 20,
+      "max_memory_mb": 200,
+      "tags": [
+        "python",
+        "script",
+        "transform",
+        "decode",
+        "parse"
+      ],
+      "risk": "high",
+      "input_schema": {
+        "type": "object",
+        "required": [
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string",
+            "maxLength": 16384
+          },
+          "input": {
+            "type": "object"
+          },
+          "timeout_s": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 20
+          }
+        }
+      },
+      "max_output_bytes": 262144
     }
   ]
 }

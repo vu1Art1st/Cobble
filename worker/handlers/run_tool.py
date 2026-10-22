@@ -140,6 +140,18 @@ def _argv_radare2(params: dict) -> list[str]:
 def _argv_tshark(params: dict) -> list[str]:
     path = str(_safe_path(params["path"]))
     mode = params.get("mode", "display")
+    if mode == "fields":
+        fields = params.get("fields") or ["frame.number", "_ws.col.Info"]
+        if not isinstance(fields, list) or not fields or len(fields) > 12:
+            raise ValueError("tshark fields requires 1-12 field names")
+        argv = ["-r", path, "-T", "fields", "-E", "separator=|"]
+        for field in fields:
+            field = _safe_filter(str(field))
+            argv += ["-e", field]
+        flt = params.get("filter") or params.get("display_filter")
+        if flt:
+            argv += ["-Y", _safe_filter(str(flt))]
+        return argv
     if mode == "objects":
         dest = _safe_path(params.get("dest") or "tshark-objects")
         dest.mkdir(parents=True, exist_ok=True)
@@ -157,6 +169,79 @@ def _argv_tshark(params: dict) -> list[str]:
     if params.get("display_filter"):
         argv += ["-Y", _safe_filter(params["display_filter"])]
     return argv
+
+
+def _run_python_script(params: dict, tool: dict, run_id: str) -> dict:
+    """Run a model-authored Python script in the round work directory.
+
+    This is intentionally a general compute primitive for CTF work: the model
+    may use the standard library, installed analysis packages, and files in
+    the current work directory. Existing worker resource limits still apply.
+    """
+    code = params.get("code")
+    if not isinstance(code, str) or not code.strip():
+        raise ValueError("python_script requires non-empty code")
+
+    scripts = _workdir() / "data" / "scripts"
+    scripts.mkdir(parents=True, exist_ok=True)
+    script_path = scripts / f"{run_id}.py"
+    input_path = scripts / f"{run_id}.input.json"
+    input_path.write_text(json.dumps(params.get("input") or {}, ensure_ascii=False), encoding="utf-8")
+
+    wrapper = (
+        "import json\n"
+        "with open(r\"%s\", encoding='utf-8') as _f:\n"
+        "    input = json.load(_f)\n"
+    ) % str(input_path)
+    script_path.write_text(wrapper + code, encoding="utf-8")
+
+    base = list(tool["command"])
+    executable = base[0]
+    if not Path(executable).is_absolute():
+        candidate = _repo_root() / executable
+        if candidate.exists():
+            executable = str(candidate)
+    timeout_s = min(int(params.get("timeout_s") or tool.get("timeout_s", 20)), 20)
+
+    before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+    started = time.monotonic()
+    try:
+        proc = subprocess.run(
+            [executable, str(script_path)],
+            capture_output=True,
+            timeout=timeout_s,
+            cwd=str(_workdir()),
+            preexec_fn=_seal(int(tool.get("max_memory_mb", 200)), timeout_s),
+        )
+        exit_code, stdout, stderr = proc.returncode, proc.stdout, proc.stderr
+        timed_out = False
+        error = None
+    except subprocess.TimeoutExpired as exc:
+        exit_code, stdout, stderr = 124, exc.stdout or b"", exc.stderr or b""
+        timed_out = True
+        error = f"timeout after {timeout_s}s"
+    after = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
+
+    out_path, err_path = _write_raw(run_id, stdout, stderr)
+    summary = _normalize("python_script", stdout, stderr)[:SUMMARY_LINES]
+    result = {
+        "tool": "python_script",
+        "argv_hash": hashlib.sha256(script_path.read_bytes()).hexdigest()[:16],
+        "exit_code": exit_code,
+        "timed_out": timed_out,
+        "duration_ms": int((time.monotonic() - started) * 1000),
+        "max_rss_kb": max(after, before) if after >= before else after,
+        "stdout_bytes": len(stdout),
+        "stderr_bytes": len(stderr),
+        "stdout_path": str(out_path),
+        "stderr_path": str(err_path),
+        "script_path": str(script_path),
+        "input_path": str(input_path),
+        "summary": summary,
+    }
+    if error:
+        result["error"] = error
+    return result
 
 
 def _argv_capinfos(params: dict) -> list[str]:
@@ -458,6 +543,8 @@ def run(tool_name: str, params: dict, manifest_path: str | None = None) -> dict:
     params = dict(params)
     if params.get("path"):
         params["path"] = str(_safe_path(str(params["path"])))
+    if tool_name == "python_script":
+        return _run_python_script(params, tool, run_id)
     if tool_name == "python_crypto":
         from . import crypto_adapter
         return crypto_adapter.run(params, run_id)
@@ -495,6 +582,12 @@ def run(tool_name: str, params: dict, manifest_path: str | None = None) -> dict:
     out_path, err_path = _write_raw(run_id, stdout, stderr)
     argv_hash = hashlib.sha256(" ".join(base + argv).encode()).hexdigest()[:16]
     summary = _normalize(tool_name, stdout, stderr)[:SUMMARY_LINES]
+    if tool_name == "tshark" and params.get("mode") == "fields":
+        rows = []
+        for line in stdout.decode("utf-8", "replace").splitlines()[:200]:
+            rows.append(line.split("|"))
+        if rows:
+            summary.insert(1, "field rows: " + " || ".join(",".join(row) for row in rows))
     if tool_name == "tshark" and params.get("mode") == "objects":
         dest = _safe_path(params.get("dest") or "tshark-objects")
         exported = sorted((p for p in dest.rglob("*") if p.is_file()), key=lambda p: str(p))
