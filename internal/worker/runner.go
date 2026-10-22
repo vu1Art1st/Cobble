@@ -1,0 +1,155 @@
+// Package worker runs one-shot Python workers under hard resource seals.
+package worker
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"os/exec"
+	"strings"
+	"syscall"
+	"time"
+
+	"cobble/internal/blackboard"
+)
+
+const maxOutputBytes = 64 * 1024
+
+// Options configure a single worker run.
+type Options struct {
+	Self        string        // path to the cobble binary (used for the shim)
+	Script      string        // Python worker script path
+	Interpreter string        // Python interpreter
+	MemLimitMB  int64         // RLIMIT_AS for the worker process tree
+	CPULimitSec int64         // RLIMIT_CPU for the worker process tree
+	Timeout     time.Duration // wall-clock timeout
+}
+
+// RunResult is the outcome of one worker execution.
+type RunResult struct {
+	Result   json.RawMessage // raw JSON-RPC "result" field on success
+	Stdout   string
+	Stderr   string
+	TimedOut bool
+	Err      error
+}
+
+type rpcResponse struct {
+	JSONRPC string          `json:"jsonrpc"`
+	ID      any             `json:"id"`
+	Result  json.RawMessage `json:"result"`
+	Error   *struct {
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	} `json:"error"`
+}
+
+// Run executes the worker for one intent. The worker is launched through the
+// cobble binary itself in "__shim" mode, which applies RLIMIT_AS / RLIMIT_CPU
+// before exec-ing Python, so the limits cover the interpreter and every child
+// it spawns.
+func Run(ctx context.Context, o Options, intent blackboard.Intent) RunResult {
+	actx, cancel := context.WithTimeout(ctx, o.Timeout)
+	defer cancel()
+
+	params, err := json.Marshal(map[string]any{
+		"kind":    intent.Kind,
+		"payload": json.RawMessage(intent.Payload),
+	})
+	if err != nil {
+		return RunResult{Err: fmt.Errorf("marshal params: %w", err)}
+	}
+	req, err := json.Marshal(map[string]any{
+		"jsonrpc": "2.0",
+		"id":      1,
+		"method":  "run",
+		"params":  json.RawMessage(params),
+	})
+	if err != nil {
+		return RunResult{Err: fmt.Errorf("marshal request: %w", err)}
+	}
+
+	cmd := exec.CommandContext(actx, o.Self,
+		"__shim",
+		fmt.Sprintf("--as=%d", o.MemLimitMB*1024*1024),
+		fmt.Sprintf("--cpu=%d", o.CPULimitSec),
+		"--", o.Interpreter, o.Script,
+	)
+	cmd.Stdin = bytes.NewReader(append(req, '\n'))
+	out := newTruncBuffer(maxOutputBytes)
+	errb := newTruncBuffer(maxOutputBytes)
+	cmd.Stdout = out
+	cmd.Stderr = errb
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // own process group
+	var timedOut bool
+	cmd.Cancel = func() error {
+		timedOut = true
+		if cmd.Process != nil {
+			// Kill the whole group: worker + any tool subprocesses.
+			return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+		}
+		return nil
+	}
+	cmd.WaitDelay = 3 * time.Second
+
+	runErr := cmd.Run()
+	if timedOut {
+		return RunResult{Stdout: out.String(), Stderr: errb.String(), TimedOut: true}
+	}
+	if runErr != nil {
+		return RunResult{
+			Stdout: out.String(),
+			Stderr: errb.String(),
+			Err:    fmt.Errorf("worker exited: %w; stderr: %s", runErr, tail(errb.String(), 400)),
+		}
+	}
+
+	// Parse the single JSON-RPC response line.
+	line := strings.TrimSpace(out.String())
+	if i := strings.LastIndexByte(line, '\n'); i >= 0 {
+		line = strings.TrimSpace(line[i+1:])
+	}
+	if line == "" {
+		return RunResult{Stdout: out.String(), Stderr: errb.String(), Err: fmt.Errorf("worker produced no response")}
+	}
+	var resp rpcResponse
+	if err := json.Unmarshal([]byte(line), &resp); err != nil {
+		return RunResult{Stdout: out.String(), Stderr: errb.String(), Err: fmt.Errorf("bad response: %w; stdout: %s", err, tail(out.String(), 200))}
+	}
+	if resp.Error != nil {
+		return RunResult{Stdout: out.String(), Stderr: errb.String(), Err: fmt.Errorf("rpc error %d: %s", resp.Error.Code, resp.Error.Message)}
+	}
+	return RunResult{Result: resp.Result, Stdout: out.String(), Stderr: errb.String()}
+}
+
+// truncBuffer keeps at most cap bytes of output but always reports full write
+// lengths so the pipe never blocks.
+type truncBuffer struct {
+	buf bytes.Buffer
+	cap int
+}
+
+func newTruncBuffer(cap int) *truncBuffer {
+	return &truncBuffer{cap: cap}
+}
+
+func (b *truncBuffer) Write(p []byte) (int, error) {
+	n := len(p)
+	if room := b.cap - b.buf.Len(); room > 0 {
+		if len(p) > room {
+			p = p[:room]
+		}
+		b.buf.Write(p)
+	}
+	return n, nil
+}
+
+func (b *truncBuffer) String() string { return b.buf.String() }
+
+func tail(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	return s[len(s)-n:]
+}

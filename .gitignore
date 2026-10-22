@@ -1,0 +1,9 @@
+bin/
+*.db
+*.db-journal
+*.db-shm
+*.db-wal
+state.json
+*.log
+.env
+__debug/
