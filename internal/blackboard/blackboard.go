@@ -369,6 +369,27 @@ func (b *Blackboard) ListFacts(challengeID string, limit int) ([]Fact, error) {
 	return out, rows.Err()
 }
 
+// ListToolRuns returns the most recent audit rows.
+func (b *Blackboard) ListToolRuns(limit int) ([]ToolRun, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := b.db.Query(`SELECT id, challenge_id, intent_id, tool, exit_code, stdout_bytes, stderr_bytes, rss_kb, duration_ms FROM tool_runs ORDER BY id DESC LIMIT ?`, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ToolRun
+	for rows.Next() {
+		var r ToolRun
+		if err := rows.Scan(&r.ID, &r.ChallengeID, &r.IntentID, &r.Tool, &r.ExitCode, &r.StdoutBytes, &r.StderrBytes, &r.RSSKB, &r.DurationMS); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
 // ---- tool runs ----
 
 // RecordToolRun persists one execution audit row.

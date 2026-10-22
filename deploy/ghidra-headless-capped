@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Ghidra headless, capped: single instance, sized JVM heap, hard timeout,
+# temp project cleanup, OOM circuit breaker.
+# Usage: ghidra-headless-capped <binary> [extra analyzeHeadless args...]
+set -euo pipefail
+
+BIN="${1:?usage: ghidra-headless-capped <binary> [args...]}"
+shift || true
+
+GHIDRA_INSTALL="${GHIDRA_INSTALL_DIR:-/opt/ghidra}"
+ANALYZE="$GHIDRA_INSTALL/support/analyzeHeadless"
+if [ ! -x "$ANALYZE" ]; then
+    echo "ghidra not installed at $GHIDRA_INSTALL" >&2
+    exit 127
+fi
+BIN="$(readlink -f "$BIN")"
+
+LOCK=/tmp/cobble-ghidra.lock
+exec 9>"$LOCK"
+if ! flock -n 9; then
+    echo "ghidra busy: another instance is running" >&2
+    exit 75
+fi
+
+SIZE=$(stat -c%s "$BIN")
+case "$SIZE" in
+    [1-4]??????) HEAP=384 ;;   # < 5 MB
+    *) HEAP=512 ;;             # 5–50 MB; >50 MB uses 640 via the next cap
+esac
+[ "$SIZE" -gt 52428800 ] && HEAP=640
+HEAP=$((HEAP > 640 ? 640 : HEAP))
+
+PROJ_DIR="$(mktemp -d /tmp/cobble-ghidra.XXXXXX)"
+trap 'rm -rf "$PROJ_DIR"' EXIT
+PROJ="$PROJ_DIR/cobble"
+
+RLIMIT_AS_MB=700
+ulimit -v $((RLIMIT_AS_MB * 1024)) 2>/dev/null || true
+
+set +e
+timeout --signal=KILL 900 "$ANALYZE" \
+    -jvm "-Xmx${HEAP}m" \
+    "$PROJ_DIR" cobble \
+    -import "$BIN" \
+    -deleteProject \
+    "$@" 2>&1
+RC=$?
+set -e
+
+if [ $RC -eq 137 ] || [ $RC -eq 152 ]; then
+    echo "ghidra OOM-killed; marking file hash exhausted" >&2
+    exit 137
+fi
+exit $RC

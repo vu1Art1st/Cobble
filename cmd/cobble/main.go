@@ -16,6 +16,7 @@ import (
 	"cobble/internal/blackboard"
 	"cobble/internal/platform"
 	"cobble/internal/state"
+	"cobble/internal/tools"
 	"cobble/internal/worker"
 )
 
@@ -46,6 +47,7 @@ func main() {
 	var (
 		dbPath      = fs.String("db", "cobble.db", "SQLite database path")
 		workerPath  = fs.String("worker", "worker/main.py", "Python worker script")
+		toolsPath   = fs.String("tools", "tools/manifest.json", "tool whitelist manifest")
 		interpreter = fs.String("python", "python3", "Python interpreter")
 		statePath   = fs.String("state", "state.json", "heartbeat state file path")
 		pollEvery   = fs.Duration("poll", 2*time.Second, "pending-intent poll interval")
@@ -86,6 +88,20 @@ func main() {
 		}
 		fmt.Println(id)
 
+	case "runs":
+		runs, err := bb.ListToolRuns(50)
+		if err != nil {
+			logger.Error("list tool runs", "err", err)
+			os.Exit(1)
+		}
+		enc := json.NewEncoder(os.Stdout)
+		for _, r := range runs {
+			if err := enc.Encode(r); err != nil {
+				logger.Error("encode tool run", "err", err)
+				os.Exit(1)
+			}
+		}
+
 	case "ls":
 		intents, err := bb.ListIntents()
 		if err != nil {
@@ -114,7 +130,12 @@ func main() {
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
 		hb := state.New(*statePath, version)
-		if err := runLoop(ctx, logger, bb, hb, opts); err != nil {
+		tm, err := tools.LoadManifest(*toolsPath)
+		if err != nil {
+			logger.Error("load tool manifest", "err", err)
+			os.Exit(1)
+		}
+		if err := runLoop(ctx, logger, bb, hb, tm, opts); err != nil {
 			logger.Error("run loop", "err", err)
 			os.Exit(1)
 		}
@@ -167,7 +188,7 @@ func splitCSV(s string) []string {
 	return out
 }
 
-func runLoop(ctx context.Context, logger *slog.Logger, bb *blackboard.Blackboard, hb *state.Heartbeat, o options) error {
+func runLoop(ctx context.Context, logger *slog.Logger, bb *blackboard.Blackboard, hb *state.Heartbeat, tm *tools.Manifest, o options) error {
 	self, err := os.Executable()
 	if err != nil {
 		return err
@@ -195,7 +216,7 @@ func runLoop(ctx context.Context, logger *slog.Logger, bb *blackboard.Blackboard
 			if err := hb.Beat("running", it.ID); err != nil {
 				logger.Warn("heartbeat write failed", "err", err)
 			}
-			handleIntent(ctx, logger, bb, self, it, o)
+			handleIntent(ctx, logger, bb, tm, self, it, o)
 			if err := hb.Beat("idle", 0); err != nil {
 				logger.Warn("heartbeat write failed", "err", err)
 			}
@@ -213,7 +234,41 @@ func runLoop(ctx context.Context, logger *slog.Logger, bb *blackboard.Blackboard
 	}
 }
 
-func handleIntent(ctx context.Context, logger *slog.Logger, bb *blackboard.Blackboard, self string, it blackboard.Intent, o options) {
+func handleIntent(ctx context.Context, logger *slog.Logger, bb *blackboard.Blackboard, tm *tools.Manifest, self string, it blackboard.Intent, o options) {
+	// Tool intents get a per-tool seal from the manifest (whitelist + limits).
+	var toolName string
+	if it.Kind == "run_tool" {
+		var p struct {
+			Tool string `json:"tool"`
+		}
+		if err := json.Unmarshal([]byte(it.Payload), &p); err != nil || p.Tool == "" {
+			logger.Warn("run_tool payload missing tool", "id", it.ID)
+			if err := bb.FailIntent(it.ID, "run_tool requires {tool, params}"); err != nil {
+				logger.Error("fail intent", "id", it.ID, "err", err)
+			}
+			return
+		}
+		toolName = p.Tool
+		tool, ok := tm.Lookup(toolName)
+		if !ok {
+			// Hard whitelist gate: never execute unknown commands.
+			logger.Warn("tool not whitelisted", "tool", toolName, "id", it.ID)
+			if err := bb.FailIntent(it.ID, "tool not whitelisted: "+toolName); err != nil {
+				logger.Error("fail intent", "id", it.ID, "err", err)
+			}
+			if err := bb.RecordToolRun(blackboard.ToolRun{ChallengeID: it.ChallengeID, IntentID: it.ID, Tool: toolName, ExitCode: 126}); err != nil {
+				logger.Error("record tool run", "id", it.ID, "err", err)
+			}
+			return
+		}
+		// Interpreter margin: the Python worker itself needs ~60-100 MB.
+		// Both AS and CPU seals must cover the tool's manifest budget so the
+		// child can tighten them without raising the inherited hard limits.
+		o.memLimitMB = int64(tool.MaxMemoryMB) + 100
+		o.cpuLimitSec = int64(tool.TimeoutS)
+		o.workerWait = time.Duration(tool.TimeoutS) * time.Second
+	}
+
 	res := worker.Run(ctx, worker.Options{
 		Self:        self,
 		Script:      o.workerPath,
@@ -246,6 +301,40 @@ func handleIntent(ctx context.Context, logger *slog.Logger, bb *blackboard.Black
 		if err := bb.FinishIntent(it.ID, string(res.Result)); err != nil {
 			logger.Error("finish intent", "id", it.ID, "err", err)
 		}
+		if it.Kind == "run_tool" {
+			recordToolRun(logger, bb, it, toolName, res)
+		}
+	}
+}
+
+// recordToolRun persists the worker's execution audit for scheduling data.
+func recordToolRun(logger *slog.Logger, bb *blackboard.Blackboard, it blackboard.Intent, toolName string, res worker.RunResult) {
+	var r struct {
+		Tool        string `json:"tool"`
+		ExitCode    int    `json:"exit_code"`
+		StdoutBytes int64  `json:"stdout_bytes"`
+		StderrBytes int64  `json:"stderr_bytes"`
+		RSSKB       int64  `json:"max_rss_kb"`
+		DurationMS  int64  `json:"duration_ms"`
+	}
+	if err := json.Unmarshal(res.Result, &r); err != nil {
+		logger.Warn("decode tool result for audit", "id", it.ID, "err", err)
+		return
+	}
+	if r.Tool != "" {
+		toolName = r.Tool
+	}
+	if err := bb.RecordToolRun(blackboard.ToolRun{
+		ChallengeID: it.ChallengeID,
+		IntentID:    it.ID,
+		Tool:        toolName,
+		ExitCode:    r.ExitCode,
+		StdoutBytes: r.StdoutBytes,
+		StderrBytes: r.StderrBytes,
+		RSSKB:       r.RSSKB,
+		DurationMS:  r.DurationMS,
+	}); err != nil {
+		logger.Error("record tool run", "id", it.ID, "err", err)
 	}
 }
 
