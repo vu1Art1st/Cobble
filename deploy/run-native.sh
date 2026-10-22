@@ -13,6 +13,15 @@
 set -uo pipefail
 
 cd "${COBBLE_HOME:-$(cd "$(dirname "$0")/.." && pwd)}"
+
+# Load the private runtime configuration by default. Shell exports still work.
+COBBLE_ENV_FILE="${COBBLE_ENV_FILE:-$PWD/cobble.env}"
+if [ -f "$COBBLE_ENV_FILE" ]; then
+  set -a
+  . "$COBBLE_ENV_FILE"
+  set +a
+fi
+
 BIN="${COBBLE_BIN:-$PWD/bin/cobble}"
 DB="${COBBLE_DB:-$PWD/data/cobble.db}"
 STATE="${COBBLE_STATE:-$PWD/data/state.json}"

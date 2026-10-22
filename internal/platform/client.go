@@ -76,7 +76,11 @@ func (c *Client) Login(ctx context.Context) error {
 	c.uid, c.sig, c.cookieAge = resp.UID, resp.Sig, time.Now()
 	c.authCount++
 	c.mu.Unlock()
-	return c.saveCookies()
+	// Cookie persistence is an optimization. A read-only or unwritable cookie
+	// path must not fail the current round because the in-memory session is
+	// already authenticated.
+	_ = c.saveCookies()
+	return nil
 }
 
 // logout clears in-memory cookies.

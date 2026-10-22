@@ -309,6 +309,24 @@ func TestCookiePersistenceRoundTrip(t *testing.T) {
 	}
 }
 
+func TestLoginSucceedsWhenCookiePersistenceFails(t *testing.T) {
+	dir := t.TempDir()
+	blocker := filepath.Join(dir, "not-a-directory")
+	if err := os.WriteFile(blocker, []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mp := &mockPlatform{}
+	c := newTestClient(t, mp, func(cfg *Config) {
+		cfg.CookiePath = filepath.Join(blocker, "cookies.json")
+	})
+	if _, err := c.ListChallenges(context.Background()); err != nil {
+		t.Fatalf("cookie persistence failure must not fail login/list: %v", err)
+	}
+	if got := mp.loginCalls.Load(); got != 1 {
+		t.Fatalf("login calls=%d want 1", got)
+	}
+}
+
 func TestExpiredCookiesForceRelogin(t *testing.T) {
 	dir := t.TempDir()
 	cookiePath := filepath.Join(dir, "cookies.json")

@@ -259,6 +259,72 @@
       "expected_flags": [
         "flag{l0g5_n3v3r_l13}"
       ]
+    },
+    {
+      "err": null,
+      "msg": "success",
+      "top_solved": [],
+      "title": "工业数据流量分析之恶意扫描",
+      "desc": "某生产车间PLC设备遭到攻击者恶意扫描攻击，请根据网络流量包分析攻击行为找到flag，flag格式为flag{}。\n\n下载附件：[attachments_e8cc1e7d3e53e59e0fbb25ee3f344498.zip](http://172.19.124.85/download/attachments_e8cc1e7d3e53e59e0fbb25ee3f344498.zip)",
+      "score": 150,
+      "tag": [
+        "流量分析"
+      ],
+      "total_solved": 0,
+      "solve_nth": 1,
+      "version": "alone",
+      "enable_submit_flag": true,
+      "scored": 150,
+      "pid": "6ad85d1aeb498d3d53b0d356",
+      "mock_flag": "flag{pqcF5qfUQhfq9q8j}",
+      "attachment": "attachments_e8cc1e7d3e53e59e0fbb25ee3f344498.zip",
+      "expected_flags": [
+        "flag{pqcF5qfUQhfq9q8j}"
+      ]
+    },
+    {
+      "err": null,
+      "msg": "success",
+      "top_solved": [],
+      "title": "数据流量分析之TCP分析",
+      "desc": "这是一点流量分析题。所有的提示都在流量里，想要拿到flag的话就来分析一下它。flag形式为 flag{}\n\n下载附件：[attachments_7d6ff92c4a685da7ba71be175f655fdd.zip](http://172.19.124.85/download/attachments_7d6ff92c4a685da7ba71be175f655fdd.zip)",
+      "score": 150,
+      "tag": [
+        "流量分析"
+      ],
+      "total_solved": 0,
+      "solve_nth": 1,
+      "version": "alone",
+      "enable_submit_flag": true,
+      "scored": 150,
+      "pid": "6ad85d1aeb498d3d53b0d357",
+      "mock_flag": "flag{ch22r5_f0r_y0u}",
+      "attachment": "attachments_7d6ff92c4a685da7ba71be175f655fdd.zip",
+      "expected_flags": [
+        "flag{ch22r5_f0r_y0u}"
+      ]
+    },
+    {
+      "err": null,
+      "msg": "success",
+      "top_solved": [],
+      "title": "工业数据流量分析之风机转速分析",
+      "desc": "小明是一家新能源汽车制造厂的风机操作员，每天的工作是根据工厂的实时温度输入风机的转数，但由于机器的老化，风机最多能接受2000转/分钟的转速，在当天下班后，检修人员发现风机由于转速过快出现了故障，请根据维修人员捕获的流量包分析当天风机的转速达到了多少转才出现的故障，flag为发送高额转速的Data层的HEX数据。flag格式为:flag{}\n\n下载附件：[attachments_7ab16545e0fcd972e81132a31a9bea6f.zip](http://172.19.124.85/download/attachments_7ab16545e0fcd972e81132a31a9bea6f.zip)",
+      "score": 150,
+      "tag": [
+        "流量分析"
+      ],
+      "total_solved": 0,
+      "solve_nth": 1,
+      "version": "alone",
+      "enable_submit_flag": true,
+      "scored": 150,
+      "pid": "6ad85d1aeb498d3d53b0d358",
+      "mock_flag": "flag{4d0000000006010600000bb8}",
+      "attachment": "attachments_7ab16545e0fcd972e81132a31a9bea6f.zip",
+      "expected_flags": [
+        "flag{4d0000000006010600000bb8}"
+      ]
     }
   ]
 }
