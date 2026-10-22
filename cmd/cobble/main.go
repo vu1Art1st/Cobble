@@ -9,10 +9,12 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"cobble/internal/blackboard"
+	"cobble/internal/platform"
 	"cobble/internal/state"
 	"cobble/internal/worker"
 )
@@ -117,10 +119,52 @@ func main() {
 			os.Exit(1)
 		}
 
+	case "platform-check":
+		cfg := platform.Config{
+			BaseURL:    os.Getenv("COBBLE_PLATFORM_URL"),
+			UID:        os.Getenv("COBBLE_UID"),
+			Password:   os.Getenv("COBBLE_PASSWORD"),
+			CookiePath: envOr("COBBLE_COOKIE_PATH", "cookies.json"),
+			AllowHosts: splitCSV(os.Getenv("COBBLE_ALLOW_HOSTS")),
+		}
+		pc, err := platform.New(cfg)
+		if err != nil {
+			logger.Error("platform config", "err", err)
+			os.Exit(1)
+		}
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		problems, err := pc.ListChallenges(ctx)
+		if err != nil {
+			logger.Error("platform check failed", "err", err)
+			os.Exit(1)
+		}
+		for _, p := range problems {
+			fmt.Printf("%s\t%d\t%s\n", p.PID, p.Score, p.Title)
+		}
+		logger.Info("platform check ok", "problems", len(problems), "logins", pc.LoginCount())
+
 	default:
 		fmt.Fprintf(os.Stderr, "unknown subcommand %q\n", fs.Arg(0))
 		os.Exit(2)
 	}
+}
+
+func envOr(key, def string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return def
+}
+
+func splitCSV(s string) []string {
+	var out []string
+	for _, part := range strings.Split(s, ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 func runLoop(ctx context.Context, logger *slog.Logger, bb *blackboard.Blackboard, hb *state.Heartbeat, o options) error {
