@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -286,6 +287,12 @@ func main() {
 		}
 		defer sessionLog.Close()
 		progress := harness.NewProgress()
+		maxOutputTokens := 131072
+		if v := os.Getenv("COBBLE_MAX_OUTPUT_TOKENS"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				maxOutputTokens = n
+			}
+		}
 		mach := &state.Machine{
 			Platform: pc,
 			Board:    bb,
@@ -299,7 +306,7 @@ func main() {
 				Session:  sessionLog,
 				Progress: progress,
 
-				MaxOutputTokens: 4096,
+				MaxOutputTokens: maxOutputTokens,
 			},
 			Exec: &worker.Executor{
 				Opts: worker.ExecutorOptions{
