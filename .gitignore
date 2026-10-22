@@ -6,4 +6,9 @@ bin/
 state.json
 *.log
 .env
-__debug/
+__debug/data/
+cookies.json
+cobble.env
+.gopath/
+.cache/
+m2-sync.tar.gz

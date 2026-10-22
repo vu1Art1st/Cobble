@@ -1,0 +1,19 @@
+{
+  "status": "ok",
+  "generated_at": "2026-10-22T09:58:19.497230+00:00",
+  "root": "/home/xue/Cobble/tools",
+  "versions": {
+    "ghidra": "12.2_PUBLIC_20261016",
+    "python": "3.12.15",
+    "go": "1.26.10",
+    "cobble": "static-prebuilt",
+    "jdk": "25.0.5+8",
+    "radare2": "6.2.4",
+    "upx": "5.2.1",
+    "7zip": "26.05",
+    "tshark": "3.6.2",
+    "binwalk": "2.3.3",
+    "exiftool": "12.40",
+    "zbar": "0.23.92"
+  }
+}
