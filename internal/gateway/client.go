@@ -8,6 +8,9 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
+	"os"
+	"path/filepath"
+	"sync"
 	"time"
 )
 
@@ -47,10 +50,28 @@ type chatResponse struct {
 	Usage Usage `json:"usage"`
 }
 
+// auditRecord is the durable transcript for one model call. The API key is
+// intentionally absent; prompts and responses are retained for debugging.
+type auditRecord struct {
+	CallID     string    `json:"call_id"`
+	Timestamp  time.Time `json:"timestamp"`
+	Model      string    `json:"model"`
+	System     string    `json:"system"`
+	User       string    `json:"user"`
+	MaxTokens  int       `json:"max_tokens"`
+	Response   string    `json:"response"`
+	Usage      Usage     `json:"usage"`
+	DurationMS int64     `json:"duration_ms"`
+	Attempts   int       `json:"attempts"`
+	Error      string    `json:"error,omitempty"`
+}
+
 // Client talks to one OpenAI-compatible chat-completions endpoint.
 type Client struct {
-	cfg Config
-	hc  *http.Client
+	cfg      Config
+	hc       *http.Client
+	auditMu  sync.Mutex
+	auditSeq uint64
 }
 
 // New builds a gateway client.
@@ -64,7 +85,19 @@ func New(cfg Config) (*Client, error) {
 
 // Chat performs one chat completion. system and user are the prompt halves;
 // JSON mode is requested because every Cobble prompt demands a strict schema.
-func (c *Client) Chat(ctx context.Context, system, user string, maxTokens int) (string, Usage, error) {
+func (c *Client) Chat(ctx context.Context, system, user string, maxTokens int) (content string, usage Usage, err error) {
+	started := time.Now()
+	attempts := 0
+	defer func() {
+		if auditErr := c.writeAudit(auditRecord{
+			System: system, User: user, MaxTokens: maxTokens,
+			Response: content, Usage: usage, DurationMS: time.Since(started).Milliseconds(),
+			Attempts: attempts, Error: errString(err),
+		}); auditErr != nil && err == nil {
+			err = fmt.Errorf("gateway: write model audit log: %w", auditErr)
+		}
+	}()
+
 	req := chatRequest{
 		Model:          c.cfg.Model,
 		Messages:       []Message{{Role: "system", Content: system}, {Role: "user", Content: user}},
@@ -80,6 +113,7 @@ func (c *Client) Chat(ctx context.Context, system, user string, maxTokens int) (
 
 	target := c.cfg.BaseURL + "/chat/completions"
 	for attempt := 0; ; attempt++ {
+		attempts = attempt + 1
 		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
 		if err != nil {
 			return "", Usage{}, err
@@ -130,6 +164,44 @@ func (c *Client) Chat(ctx context.Context, system, user string, maxTokens int) (
 		}
 		return cr.Choices[0].Message.Content, cr.Usage, nil
 	}
+}
+
+// writeAudit appends one JSONL record. Audit failures are surfaced by Chat so
+// an operator never silently loses the model transcript needed for debugging.
+func (c *Client) writeAudit(r auditRecord) error {
+	if c.cfg.AuditPath == "" {
+		return nil
+	}
+	c.auditMu.Lock()
+	defer c.auditMu.Unlock()
+	c.auditSeq++
+	r.CallID = fmt.Sprintf("%d-%d", time.Now().UnixNano(), c.auditSeq)
+	r.Timestamp = time.Now().UTC()
+	r.Model = c.cfg.Model
+
+	if err := os.MkdirAll(filepath.Dir(c.cfg.AuditPath), 0o700); err != nil {
+		return fmt.Errorf("create directory: %w", err)
+	}
+	data, err := json.Marshal(r)
+	if err != nil {
+		return fmt.Errorf("encode: %w", err)
+	}
+	f, err := os.OpenFile(c.cfg.AuditPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return fmt.Errorf("open: %w", err)
+	}
+	defer f.Close()
+	if _, err := f.Write(append(data, '\n')); err != nil {
+		return fmt.Errorf("write: %w", err)
+	}
+	return nil
+}
+
+func errString(err error) string {
+	if err == nil {
+		return ""
+	}
+	return err.Error()
 }
 
 // sleepJitter sleeps for d scaled by a random factor in [0.5, 1.5).

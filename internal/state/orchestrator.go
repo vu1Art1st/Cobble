@@ -133,6 +133,10 @@ func (o *Orchestrator) applyPlan(plan *gateway.ModelPlan) error {
 				}
 			}
 		case "continue":
+			if len(cv.NewIntents) == 0 {
+				o.abandon(cv.PID, "model verdict continue without a next action")
+				continue
+			}
 			for _, pi := range cv.NewIntents {
 				if _, err := o.Board.AddChallengeIntent(cv.PID, pi.Direction, pi.Kind, string(pi.Payload), pi.Rationale); err != nil {
 					return err

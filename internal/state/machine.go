@@ -109,13 +109,51 @@ func (m *Machine) RunRound(ctx context.Context) error {
 			continue
 		}
 		if ok {
-			// EXECUTE → REASON: after each tool result, re-evaluate its
-			// challenge (budget-gated inside the orchestrator).
-			if it.ChallengeID != "" && reasons < m.Cfg.MaxReasonPerRound {
+			// EXECUTE → REASON: drain an already-planned intent batch
+			// before asking the model for another plan. This avoids one
+			// model round-trip (and one possible timeout/retry) after
+			// every individual tool when a plan already queued several.
+			pending, pendingErr := m.Board.HasPendingIntents()
+			if pendingErr != nil {
+				m.Logger.Warn("check pending intents", "err", pendingErr)
+			}
+			if !pending && it.ChallengeID != "" && reasons < m.Cfg.MaxReasonPerRound {
 				reasons++
 				if input, found := inputs[it.ChallengeID]; found {
 					if err := m.Orch.Reason(ctx, input); err != nil {
 						m.Logger.Warn("reason", "pid", it.ChallengeID, "err", err)
+					}
+				}
+				// The current challenge may have queued another batch. If
+				// it did, execute that batch before paying for more model
+				// calls. If it did not, re-plan the other unfinished
+				// challenges so one solved/empty plan cannot starve them.
+				if pending, err = m.Board.HasPendingIntents(); err != nil {
+					m.Logger.Warn("check pending intents", "err", err)
+				}
+				if !pending {
+					for pid, input := range inputs {
+						if pid == it.ChallengeID || reasons >= m.Cfg.MaxReasonPerRound {
+							continue
+						}
+						accepted, err := m.Board.HasAcceptedSubmission(pid)
+						if err != nil {
+							m.Logger.Warn("check accepted", "pid", pid, "err", err)
+							continue
+						}
+						if accepted {
+							continue
+						}
+						reasons++
+						if err := m.Orch.Reason(ctx, input); err != nil {
+							m.Logger.Warn("reason", "pid", pid, "err", err)
+							continue
+						}
+						if pending, err := m.Board.HasPendingIntents(); err != nil {
+							m.Logger.Warn("check pending intents", "err", err)
+						} else if pending {
+							break
+						}
 					}
 				}
 			}
@@ -130,7 +168,14 @@ func (m *Machine) RunRound(ctx context.Context) error {
 			continue
 		}
 
-		// No pending work: wait for the round to end.
+		// No pending work: all challenges should now be solved, abandoned,
+		// or otherwise terminal. Avoid idling until the round clock expires.
+		if terminal, err := m.noActiveChallenges(); err != nil {
+			return err
+		} else if terminal {
+			m.Logger.Info("no active challenges; stopping round early")
+			return m.endRound()
+		}
 		time.Sleep(m.Cfg.PollInterval)
 	}
 }
@@ -201,6 +246,16 @@ func (m *Machine) assignBudgets(inputs map[string]ChallengeInput) {
 		}
 		m.Orch.Budget.SetChallengeLimit(pid, limit)
 	}
+}
+
+// noActiveChallenges reports whether the blackboard has no active challenges.
+// It is used as a terminal-state guard after model plans produce no work.
+func (m *Machine) noActiveChallenges() (bool, error) {
+	active, err := m.Board.ListChallengesByStatus("active")
+	if err != nil {
+		return false, err
+	}
+	return len(active) == 0, nil
 }
 
 // allSubmittableAccepted reports whether every challenge that allows flag

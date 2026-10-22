@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -169,10 +170,16 @@ func main() {
 			logger.Error("load tool manifest", "err", err)
 			os.Exit(1)
 		}
+		workdir := envOr("COBBLE_WORKDIR", ".")
+		auditPath := os.Getenv("COBBLE_MODEL_AUDIT_PATH")
+		if auditPath == "" {
+			auditPath = filepath.Join(workdir, "data", "model-calls", "model-calls.jsonl")
+		}
 		gw, err := gateway.New(gateway.Config{
-			APIKey:  os.Getenv("COBBLE_MODEL_API_KEY"),
-			BaseURL: os.Getenv("COBBLE_MODEL_BASE_URL"),
-			Model:   os.Getenv("COBBLE_MODEL"),
+			APIKey:    os.Getenv("COBBLE_MODEL_API_KEY"),
+			BaseURL:   os.Getenv("COBBLE_MODEL_BASE_URL"),
+			Model:     os.Getenv("COBBLE_MODEL"),
+			AuditPath: auditPath,
 		})
 		if err != nil {
 			logger.Error("gateway config", "err", err)
@@ -194,7 +201,6 @@ func main() {
 		}
 		budget := gateway.NewBudget(totalBudget)
 		self, _ := os.Executable()
-		workdir := envOr("COBBLE_WORKDIR", ".")
 		// Prefer the bundled portable Python (has scapy/gmpy2) when present.
 		workerInterpreter := envOr("COBBLE_PYTHON", *interpreter)
 		roundMinutes := 90

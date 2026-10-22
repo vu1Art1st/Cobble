@@ -16,3 +16,6 @@ m2-sync.tar.gz
 # Local test runs and Python bytecode
 runs/
 __pycache__/
+
+# Runtime attachments, tool output, and model audit logs
+data/

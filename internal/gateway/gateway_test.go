@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -168,5 +171,52 @@ func TestParsePlanStrict(t *testing.T) {
 		if _, err := ParsePlan([]byte(s)); err == nil {
 			t.Errorf("invalid plan accepted: %s", s)
 		}
+	}
+}
+
+func TestChatWritesModelAuditRecord(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"ok\":true}"}}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`)
+	}))
+	defer srv.Close()
+
+	path := filepath.Join(t.TempDir(), "model-calls", "audit.jsonl")
+	c, err := New(Config{APIKey: "sk-secret", BaseURL: srv.URL, Model: "deepseek-v4.1-flash", AuditPath: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, usage, err := c.Chat(context.Background(), "system prompt", "user prompt", 128); err != nil {
+		t.Fatal(err)
+	} else if usage.TotalTokens != 15 {
+		t.Fatalf("usage=%+v", usage)
+	}
+
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(data)), "\n")
+	if len(lines) != 1 {
+		t.Fatalf("audit lines=%d want 1", len(lines))
+	}
+	var rec struct {
+		System     string `json:"system"`
+		User       string `json:"user"`
+		Response   string `json:"response"`
+		MaxTokens  int    `json:"max_tokens"`
+		Attempts   int    `json:"attempts"`
+		DurationMS int64  `json:"duration_ms"`
+	}
+	if err := json.Unmarshal([]byte(lines[0]), &rec); err != nil {
+		t.Fatal(err)
+	}
+	if rec.System != "system prompt" || rec.User != "user prompt" || rec.Response != `{"ok":true}` {
+		t.Fatalf("bad audit record: %+v", rec)
+	}
+	if rec.MaxTokens != 128 || rec.Attempts != 1 || rec.DurationMS < 0 {
+		t.Fatalf("bad audit metrics: %+v", rec)
+	}
+	if strings.Contains(string(data), "sk-secret") {
+		t.Fatal("audit log leaked API key")
 	}
 }

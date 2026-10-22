@@ -227,6 +227,15 @@ func (b *Blackboard) AddChallengeIntent(challengeID, direction, kind, payload, r
 	return id, nil
 }
 
+// HasPendingIntents reports whether any intent is still waiting to execute.
+// The machine uses this to defer model reasoning until a planned batch has
+// drained, avoiding a model round-trip after every individual tool.
+func (b *Blackboard) HasPendingIntents() (bool, error) {
+	var n int
+	err := b.db.QueryRow(`SELECT EXISTS(SELECT 1 FROM intents WHERE status='pending')`).Scan(&n)
+	return n == 1, err
+}
+
 // ClaimPending atomically moves the oldest pending intent to running and
 // returns it with Attempts already incremented. ok=false means no work.
 func (b *Blackboard) ClaimPending() (Intent, bool, error) {

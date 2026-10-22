@@ -131,8 +131,22 @@ func TestBootstrapCreatesIntentsAndVerdicts(t *testing.T) {
 		t.Fatalf("model-only verdict must not mark solved: %+v", solved)
 	}
 	abandoned, _ := o.Board.ListChallengesByStatus("abandoned")
-	if len(abandoned) != 1 || !strings.Contains(abandoned[0].AbandonReason, "traffic too large") {
-		t.Fatalf("unexpected abandoned: %+v", abandoned)
+	if len(abandoned) != 2 {
+		t.Fatalf("unexpected abandoned count: %+v", abandoned)
+	}
+	for _, c := range abandoned {
+		switch c.PID {
+		case "65711f4e2b1c3d4e5f607184":
+			if !strings.Contains(c.AbandonReason, "traffic too large") {
+				t.Fatalf("unexpected traffic abandon reason: %+v", c)
+			}
+		case "65711f4e2b1c3d4e5f607185":
+			if !strings.Contains(c.AbandonReason, "without a next action") {
+				t.Fatalf("unexpected empty-continue abandon reason: %+v", c)
+			}
+		default:
+			t.Fatalf("unexpected abandoned challenge: %+v", c)
+		}
 	}
 	facts, _ := o.Board.ListFacts("65711f4e2b1c3d4e5f607183", 10)
 	if len(facts) == 0 {
@@ -227,5 +241,45 @@ func TestAllSubmittableAccepted(t *testing.T) {
 	empty := map[string]*platform.ChallengeDetail{"p3": {PID: "p3"}}
 	if done, err := m.allSubmittableAccepted(empty); err != nil || done {
 		t.Fatalf("non-submittable challenge triggered early stop: done=%v err=%v", done, err)
+	}
+}
+
+func TestHasPendingIntents(t *testing.T) {
+	b, err := blackboard.Open(filepath.Join(t.TempDir(), "bb.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { b.Close() })
+
+	if pending, err := b.HasPendingIntents(); err != nil || pending {
+		t.Fatalf("empty board reported pending: pending=%v err=%v", pending, err)
+	}
+	if _, err := b.AddChallengeIntent("p1", "explore", "run_tool", `{"tool":"file"}`, ""); err != nil {
+		t.Fatal(err)
+	}
+	if pending, err := b.HasPendingIntents(); err != nil || !pending {
+		t.Fatalf("pending intent not detected: pending=%v err=%v", pending, err)
+	}
+}
+
+func TestContinueWithoutIntentsAbandonsInsteadOfStalling(t *testing.T) {
+	o := newTestOrchestrator(t, gateway.NewBudget(100000), &fakeModel{})
+	plan := `{"reasoning":"no action","challenges":[{"pid":"p1","verdict":"continue","new_intents":[]}]}`
+	parsed, err := gateway.ParsePlan([]byte(plan))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Board.UpsertChallenge(blackboard.Challenge{PID: "p1", Title: "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.applyPlan(parsed); err != nil {
+		t.Fatal(err)
+	}
+	abandoned, err := o.Board.ListChallengesByStatus("abandoned")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(abandoned) != 1 || abandoned[0].PID != "p1" {
+		t.Fatalf("empty continue did not abandon: %+v", abandoned)
 	}
 }

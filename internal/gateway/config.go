@@ -19,6 +19,7 @@ type Config struct {
 	Backoff        time.Duration // base for exponential backoff + jitter
 	MaxBodyBytes   int64         // response size cap
 	InitialReserve int           // minimum tokens to reserve before a call
+	AuditPath      string        // JSONL model transcript path; empty disables
 }
 
 // Defaults tuned for the contest box and the 90-minute round.
