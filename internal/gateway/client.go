@@ -1,0 +1,156 @@
+package gateway
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net/http"
+	"time"
+)
+
+// Message is one chat-completions message.
+type Message struct {
+	Role    string `json:"role"`
+	Content string `json:"content"`
+}
+
+// ChatRequest is the wire shape we send. Only fields we control are present;
+// no SDK, no extra headers.
+type chatRequest struct {
+	Model          string          `json:"model"`
+	Messages       []Message       `json:"messages"`
+	Temperature    float64         `json:"temperature,omitempty"`
+	MaxTokens      int             `json:"max_tokens,omitempty"`
+	ResponseFormat *responseFormat `json:"response_format,omitempty"`
+}
+
+type responseFormat struct {
+	Type string `json:"type"`
+}
+
+// Usage is the token accounting returned by the API.
+type Usage struct {
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+}
+
+// chatResponse is the subset of the wire response we consume.
+type chatResponse struct {
+	Choices []struct {
+		Message      Message `json:"message"`
+		FinishReason string  `json:"finish_reason"`
+	} `json:"choices"`
+	Usage Usage `json:"usage"`
+}
+
+// Client talks to one OpenAI-compatible chat-completions endpoint.
+type Client struct {
+	cfg Config
+	hc  *http.Client
+}
+
+// New builds a gateway client.
+func New(cfg Config) (*Client, error) {
+	cfg, err := cfg.Validate()
+	if err != nil {
+		return nil, err
+	}
+	return &Client{cfg: cfg, hc: &http.Client{Timeout: cfg.Timeout}}, nil
+}
+
+// Chat performs one chat completion. system and user are the prompt halves;
+// JSON mode is requested because every Cobble prompt demands a strict schema.
+func (c *Client) Chat(ctx context.Context, system, user string, maxTokens int) (string, Usage, error) {
+	req := chatRequest{
+		Model:          c.cfg.Model,
+		Messages:       []Message{{Role: "system", Content: system}, {Role: "user", Content: user}},
+		ResponseFormat: &responseFormat{Type: "json_object"},
+	}
+	if maxTokens > 0 {
+		req.MaxTokens = maxTokens
+	}
+	body, err := json.Marshal(req)
+	if err != nil {
+		return "", Usage{}, err
+	}
+
+	target := c.cfg.BaseURL + "/chat/completions"
+	for attempt := 0; ; attempt++ {
+		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
+		if err != nil {
+			return "", Usage{}, err
+		}
+		httpReq.Header.Set("Content-Type", "application/json")
+		httpReq.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
+		httpReq.Header.Set("Accept", "application/json")
+
+		resp, err := c.hc.Do(httpReq)
+		if err != nil {
+			if attempt < c.cfg.MaxRetries && ctx.Err() == nil {
+				if werr := sleepJitter(ctx, c.cfg.Backoff<<uint(attempt)); werr != nil {
+					return "", Usage{}, werr
+				}
+				continue
+			}
+			return "", Usage{}, fmt.Errorf("gateway: network error: %w", err)
+		}
+		data, readErr := io.ReadAll(io.LimitReader(resp.Body, c.cfg.MaxBodyBytes+1))
+		resp.Body.Close()
+		if readErr != nil {
+			return "", Usage{}, fmt.Errorf("gateway: read response: %w", readErr)
+		}
+		if int64(len(data)) > c.cfg.MaxBodyBytes {
+			return "", Usage{}, fmt.Errorf("gateway: response exceeds %d bytes", c.cfg.MaxBodyBytes)
+		}
+
+		switch {
+		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
+			if attempt < c.cfg.MaxRetries {
+				if werr := sleepJitter(ctx, c.cfg.Backoff<<uint(attempt)); werr != nil {
+					return "", Usage{}, werr
+				}
+				continue
+			}
+			return "", Usage{}, fmt.Errorf("gateway: http %d after %d attempts: %s", resp.StatusCode, attempt+1, truncate(data, 300))
+		case resp.StatusCode >= 400:
+			// Auth/param errors: never retry, surface immediately.
+			return "", Usage{}, fmt.Errorf("gateway: http %d: %s", resp.StatusCode, truncate(data, 300))
+		}
+
+		var cr chatResponse
+		if err := json.Unmarshal(data, &cr); err != nil {
+			return "", Usage{}, fmt.Errorf("gateway: decode response: %w", err)
+		}
+		if len(cr.Choices) == 0 {
+			return "", Usage{}, fmt.Errorf("gateway: empty choices")
+		}
+		return cr.Choices[0].Message.Content, cr.Usage, nil
+	}
+}
+
+// sleepJitter sleeps for d scaled by a random factor in [0.5, 1.5).
+func sleepJitter(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	scaled := d/2 + time.Duration(rand.Int64N(int64(d)))
+	t := time.NewTimer(scaled)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-t.C:
+		return nil
+	}
+}
+
+func truncate(b []byte, n int) string {
+	if len(b) <= n {
+		return string(b)
+	}
+	return string(b[:n]) + "...(truncated)"
+}

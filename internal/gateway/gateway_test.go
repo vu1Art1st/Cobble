@@ -1,0 +1,152 @@
+package gateway
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"sync/atomic"
+	"testing"
+	"time"
+)
+
+func TestChatSuccessParsesContentAndUsage(t *testing.T) {
+	var gotAuth, gotModel, gotFormat string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAuth = r.Header.Get("Authorization")
+		var req chatRequest
+		json.NewDecoder(r.Body).Decode(&req)
+		gotModel, gotFormat = req.Model, req.ResponseFormat.Type
+		fmt.Fprint(w, `{"choices":[{"message":{"role":"assistant","content":"{\"ok\":true}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":10,"completion_tokens":5,"total_tokens":15}}`)
+	}))
+	defer srv.Close()
+
+	c, err := New(Config{APIKey: "sk-test", BaseURL: srv.URL, Model: "deepseek-v4.1-flash"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, usage, err := c.Chat(context.Background(), "sys", "user", 128)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if content != `{"ok":true}` || usage.TotalTokens != 15 {
+		t.Fatalf("content=%q usage=%+v", content, usage)
+	}
+	if gotAuth != "Bearer sk-test" || gotModel != "deepseek-v4.1-flash" || gotFormat != "json_object" {
+		t.Fatalf("request missing fields: auth=%q model=%q format=%q", gotAuth, gotModel, gotFormat)
+	}
+}
+
+func TestChatRetries429WithBackoff(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if calls.Add(1) <= 2 {
+			w.WriteHeader(429)
+			return
+		}
+		fmt.Fprint(w, `{"choices":[{"message":{"content":"{}"}}],"usage":{"total_tokens":1}}`)
+	}))
+	defer srv.Close()
+
+	c, err := New(Config{APIKey: "k", BaseURL: srv.URL, Backoff: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.Chat(context.Background(), "s", "u", 0); err != nil {
+		t.Fatal(err)
+	}
+	if got := calls.Load(); got != 3 {
+		t.Fatalf("calls=%d want 3", got)
+	}
+}
+
+func TestChatRetries5xxThenFails(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(502)
+	}))
+	defer srv.Close()
+
+	c, err := New(Config{APIKey: "k", BaseURL: srv.URL, Backoff: time.Millisecond, MaxRetries: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, _, err = c.Chat(context.Background(), "s", "u", 0)
+	if err == nil {
+		t.Fatal("want error after exhausted retries")
+	}
+	if got := calls.Load(); got != 3 { // 1 initial + 2 retries
+		t.Fatalf("calls=%d want 3", got)
+	}
+}
+
+func TestChatAuthErrorNotRetried(t *testing.T) {
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		w.WriteHeader(401)
+	}))
+	defer srv.Close()
+
+	c, err := New(Config{APIKey: "bad", BaseURL: srv.URL, Backoff: time.Millisecond})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := c.Chat(context.Background(), "s", "u", 0); err == nil {
+		t.Fatal("want 401 error")
+	}
+	if got := calls.Load(); got != 1 {
+		t.Fatalf("calls=%d want 1 (no retry on auth errors)", got)
+	}
+}
+
+func TestBudgetExhaustion(t *testing.T) {
+	b := NewBudget(100)
+	b.SetChallengeLimit("pid1", 60)
+	b.Commit("pid1", Usage{TotalTokens: 55})
+	err := b.Reserve("pid1", 10)
+	if !IsBudgetExhausted(err) {
+		t.Fatalf("want challenge-scope exhaustion, got %v", err)
+	}
+	var e *ErrBudgetExhausted
+	if !errors.As(err, &e) || e.Scope != "challenge" || e.ChallengeID != "pid1" {
+		t.Fatalf("unexpected error detail: %+v", e)
+	}
+}
+
+func TestBudgetTotalExhaustion(t *testing.T) {
+	b := NewBudget(50)
+	b.Commit("pid1", Usage{TotalTokens: 40})
+	b.Commit("pid2", Usage{TotalTokens: 10})
+	err := b.Reserve("pid1", 1)
+	if !IsBudgetExhausted(err) {
+		t.Fatalf("want total exhaustion, got %v", err)
+	}
+	var e *ErrBudgetExhausted
+	if !errors.As(err, &e) || e.Scope != "total" {
+		t.Fatalf("scope mismatch: %+v", e)
+	}
+}
+
+func TestParsePlanStrict(t *testing.T) {
+	ok := `{"reasoning":"triage","challenges":[{"pid":"65711f4e2b1c3d4e5f607182","verdict":"continue","new_intents":[{"direction":"explore","kind":"run_tool","payload":{"tool":"file"},"rationale":"identify"}]}]}`
+	if _, err := ParsePlan([]byte(ok)); err != nil {
+		t.Fatalf("valid plan rejected: %v", err)
+	}
+
+	bad := []string{
+		`{"reasoning":"","challenges":[]}`,                                                                                      // empty
+		`{"reasoning":"x","challenges":[{"pid":"p","verdict":"maybe"}]}`,                                                        // bad verdict
+		`{"reasoning":"x","challenges":[{"pid":"p","verdict":"abandon"}]}`,                                                      // abandon w/o reason
+		`{"reasoning":"x","challenges":[{"pid":"p","verdict":"continue","new_intents":[{"direction":"sideways","kind":"x"}]}]}`, // bad direction
+		`{"reasoning":"x","challenges":[{"pid":"p","verdict":"continue"}],"unknown":1}`,                                         // unknown field
+	}
+	for _, s := range bad {
+		if _, err := ParsePlan([]byte(s)); err == nil {
+			t.Errorf("invalid plan accepted: %s", s)
+		}
+	}
+}

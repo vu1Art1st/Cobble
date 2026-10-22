@@ -1,10 +1,11 @@
 // Package blackboard is the SQLite-backed state store: intents with
-// claim/requeue/finish semantics, plus later facts and hints (M2+).
+// claim/requeue/finish semantics, plus challenge/fact/tool-run bookkeeping.
 package blackboard
 
 import (
 	"database/sql"
 	"errors"
+	"fmt"
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go driver, no CGO
@@ -12,15 +13,53 @@ import (
 
 // Intent is a unit of work for the control plane.
 type Intent struct {
-	ID        int64  `json:"id"`
-	Kind      string `json:"kind"`
-	Payload   string `json:"payload"`
-	Status    string `json:"status"` // pending | running | done | failed
-	Attempts  int    `json:"attempts"`
-	Result    string `json:"result,omitempty"`
-	Error     string `json:"error,omitempty"`
-	CreatedAt int64  `json:"created_at"`
-	UpdatedAt int64  `json:"updated_at"`
+	ID          int64  `json:"id"`
+	ChallengeID string `json:"challenge_id,omitempty"`
+	Direction   string `json:"direction,omitempty"` // explore | reason | submit
+	Kind        string `json:"kind"`
+	Payload     string `json:"payload"`
+	Status      string `json:"status"` // pending | running | done | failed | abandoned | expired
+	Attempts    int    `json:"attempts"`
+	Result      string `json:"result,omitempty"`
+	Error       string `json:"error,omitempty"`
+	LeaseUntil  int64  `json:"lease_until,omitempty"`
+	CreatedAt   int64  `json:"created_at"`
+	UpdatedAt   int64  `json:"updated_at"`
+}
+
+// Challenge is one round challenge and its lifecycle state.
+type Challenge struct {
+	PID           string `json:"pid"`
+	Title         string `json:"title"`
+	Type          string `json:"type"`
+	Score         int    `json:"score"`
+	Status        string `json:"status"` // active | solved | abandoned | expired
+	AbandonReason string `json:"abandon_reason,omitempty"`
+	CreatedAt     int64  `json:"created_at"`
+	UpdatedAt     int64  `json:"updated_at"`
+}
+
+// Fact is one piece of evidence about a challenge.
+type Fact struct {
+	ID          int64   `json:"id"`
+	ChallengeID string  `json:"challenge_id"`
+	Content     string  `json:"content"`
+	Source      string  `json:"source"`
+	Confidence  float64 `json:"confidence"`
+	CreatedAt   int64   `json:"created_at"`
+}
+
+// ToolRun records one worker/tool execution for audit and scheduling.
+type ToolRun struct {
+	ID          int64  `json:"id"`
+	ChallengeID string `json:"challenge_id"`
+	IntentID    int64  `json:"intent_id"`
+	Tool        string `json:"tool"`
+	ExitCode    int    `json:"exit_code"`
+	StdoutBytes int64  `json:"stdout_bytes"`
+	StderrBytes int64  `json:"stderr_bytes"`
+	RSSKB       int64  `json:"rss_kb"`
+	DurationMS  int64  `json:"duration_ms"`
 }
 
 // Blackboard wraps the SQLite database.
@@ -48,12 +87,8 @@ func Open(path string) (*Blackboard, error) {
 // Close closes the database.
 func (b *Blackboard) Close() error { return b.db.Close() }
 
-func (b *Blackboard) migrate() error {
-	const schema = `
-CREATE TABLE IF NOT EXISTS meta (
-	key   TEXT PRIMARY KEY,
-	value TEXT NOT NULL
-);
+// v1Schema is the original M0 layout, kept verbatim for in-place upgrades.
+const v1Schema = `
 CREATE TABLE IF NOT EXISTS intents (
 	id         INTEGER PRIMARY KEY AUTOINCREMENT,
 	kind       TEXT    NOT NULL,
@@ -66,22 +101,109 @@ CREATE TABLE IF NOT EXISTS intents (
 	updated_at INTEGER NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_intents_status ON intents(status);
-INSERT OR IGNORE INTO meta(key, value) VALUES ('schema_version', '1');
 `
-	_, err := b.db.Exec(schema)
-	return err
+
+// migrate brings any database (fresh or v1) to schema v2.
+func (b *Blackboard) migrate() error {
+	if _, err := b.db.Exec(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
+		return err
+	}
+	var version string
+	err := b.db.QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&version)
+	if errors.Is(err, sql.ErrNoRows) {
+		if _, err := b.db.Exec(`INSERT INTO meta(key, value) VALUES('schema_version', '1')`); err != nil {
+			return err
+		}
+		version = "1"
+	} else if err != nil {
+		return err
+	}
+	if version == "2" {
+		return nil
+	}
+
+	// Bring the DB to v1 shape (no-op for existing v1 databases).
+	if _, err := b.db.Exec(v1Schema); err != nil {
+		return err
+	}
+
+	// v2: challenge-scoped intents, challenges, facts, tool_runs.
+	stmts := []string{
+		`ALTER TABLE intents ADD COLUMN challenge_id TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE intents ADD COLUMN direction TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE intents ADD COLUMN lease_until INTEGER NOT NULL DEFAULT 0`,
+		`CREATE TABLE IF NOT EXISTS challenges (
+			pid            TEXT PRIMARY KEY,
+			title          TEXT NOT NULL DEFAULT '',
+			type           TEXT NOT NULL DEFAULT '',
+			score          INTEGER NOT NULL DEFAULT 0,
+			status         TEXT NOT NULL DEFAULT 'active',
+			abandon_reason TEXT NOT NULL DEFAULT '',
+			created_at     INTEGER NOT NULL,
+			updated_at     INTEGER NOT NULL
+		)`,
+		`CREATE TABLE IF NOT EXISTS facts (
+			id           INTEGER PRIMARY KEY AUTOINCREMENT,
+			challenge_id TEXT NOT NULL,
+			content      TEXT NOT NULL,
+			source       TEXT NOT NULL DEFAULT '',
+			confidence   REAL NOT NULL DEFAULT 0.5,
+			created_at   INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_facts_challenge ON facts(challenge_id, id)`,
+		`CREATE TABLE IF NOT EXISTS tool_runs (
+			id           INTEGER PRIMARY KEY AUTOINCREMENT,
+			challenge_id TEXT NOT NULL,
+			intent_id    INTEGER NOT NULL,
+			tool         TEXT NOT NULL,
+			exit_code    INTEGER NOT NULL DEFAULT 0,
+			stdout_bytes INTEGER NOT NULL DEFAULT 0,
+			stderr_bytes INTEGER NOT NULL DEFAULT 0,
+			rss_kb       INTEGER NOT NULL DEFAULT 0,
+			duration_ms INTEGER NOT NULL DEFAULT 0,
+			created_at   INTEGER NOT NULL
+		)`,
+		`UPDATE meta SET value='2' WHERE key='schema_version'`,
+	}
+	for _, s := range stmts {
+		if _, err := b.db.Exec(s); err != nil {
+			return fmt.Errorf("migrate to v2: %w", err)
+		}
+	}
+	return nil
 }
 
-// AddIntent appends a new pending intent.
+// ---- intents ----
+
+// AddIntent appends a new pending intent (M0 smoke-test entry point).
 func (b *Blackboard) AddIntent(kind, payload string) (int64, error) {
+	return b.AddChallengeIntent("", "", kind, payload, "")
+}
+
+// AddChallengeIntent appends a model-planned intent bound to a challenge.
+func (b *Blackboard) AddChallengeIntent(challengeID, direction, kind, payload, rationale string) (int64, error) {
+	if payload == "" {
+		payload = "{}"
+	}
 	now := time.Now().Unix()
 	res, err := b.db.Exec(
-		`INSERT INTO intents(kind, payload, status, attempts, created_at, updated_at) VALUES(?, ?, 'pending', 0, ?, ?)`,
-		kind, payload, now, now)
+		`INSERT INTO intents(challenge_id, direction, kind, payload, status, attempts, created_at, updated_at)
+		 VALUES(?, ?, ?, ?, 'pending', 0, ?, ?)`,
+		challengeID, direction, kind, payload, now, now)
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	if rationale != "" && challengeID != "" {
+		if _, err := b.db.Exec(`INSERT INTO facts(challenge_id, content, source, confidence, created_at) VALUES(?, ?, ?, 0.9, ?)`,
+			challengeID, "intent#"+fmt.Sprint(id)+" rationale: "+rationale, "model", now); err != nil {
+			return id, err
+		}
+	}
+	return id, nil
 }
 
 // ClaimPending atomically moves the oldest pending intent to running and
@@ -95,8 +217,8 @@ func (b *Blackboard) ClaimPending() (Intent, bool, error) {
 
 	var it Intent
 	now := time.Now().Unix()
-	row := tx.QueryRow(`SELECT id, kind, payload, status, attempts FROM intents WHERE status='pending' ORDER BY id LIMIT 1`)
-	err = row.Scan(&it.ID, &it.Kind, &it.Payload, &it.Status, &it.Attempts)
+	row := tx.QueryRow(`SELECT id, challenge_id, direction, kind, payload, status, attempts FROM intents WHERE status='pending' ORDER BY id LIMIT 1`)
+	err = row.Scan(&it.ID, &it.ChallengeID, &it.Direction, &it.Kind, &it.Payload, &it.Status, &it.Attempts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return Intent{}, false, nil
 	}
@@ -143,10 +265,23 @@ func (b *Blackboard) FinishIntent(id int64, result string) error {
 	return err
 }
 
+// AbandonChallengeIntents marks all pending intents of a challenge abandoned.
+func (b *Blackboard) AbandonChallengeIntents(challengeID, reason string) error {
+	_, err := b.db.Exec(`UPDATE intents SET status='abandoned', error=?, updated_at=? WHERE challenge_id=? AND status='pending'`,
+		reason, time.Now().Unix(), challengeID)
+	return err
+}
+
+// ExpireRound marks every pending intent expired (round boundary hard stop).
+func (b *Blackboard) ExpireRound() error {
+	_, err := b.db.Exec(`UPDATE intents SET status='expired', updated_at=? WHERE status='pending'`, time.Now().Unix())
+	return err
+}
+
 // ListIntents returns all intents, oldest first.
 func (b *Blackboard) ListIntents() ([]Intent, error) {
 	rows, err := b.db.Query(`
-		SELECT id, kind, payload, status, attempts, result, error, created_at, updated_at
+		SELECT id, challenge_id, direction, kind, payload, status, attempts, result, error, lease_until, created_at, updated_at
 		FROM intents ORDER BY id`)
 	if err != nil {
 		return nil, err
@@ -155,10 +290,92 @@ func (b *Blackboard) ListIntents() ([]Intent, error) {
 	var out []Intent
 	for rows.Next() {
 		var it Intent
-		if err := rows.Scan(&it.ID, &it.Kind, &it.Payload, &it.Status, &it.Attempts, &it.Result, &it.Error, &it.CreatedAt, &it.UpdatedAt); err != nil {
+		if err := rows.Scan(&it.ID, &it.ChallengeID, &it.Direction, &it.Kind, &it.Payload, &it.Status, &it.Attempts, &it.Result, &it.Error, &it.LeaseUntil, &it.CreatedAt, &it.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, it)
 	}
 	return out, rows.Err()
+}
+
+// ---- challenges ----
+
+// UpsertChallenge registers or refreshes a challenge from the platform.
+func (b *Blackboard) UpsertChallenge(c Challenge) error {
+	now := time.Now().Unix()
+	_, err := b.db.Exec(`
+		INSERT INTO challenges(pid, title, type, score, status, created_at, updated_at)
+		VALUES(?, ?, ?, ?, 'active', ?, ?)
+		ON CONFLICT(pid) DO UPDATE SET title=excluded.title, type=excluded.type, score=excluded.score, updated_at=excluded.updated_at`,
+		c.PID, c.Title, c.Type, c.Score, now, now)
+	return err
+}
+
+// ListChallengesByStatus returns challenges in the given lifecycle state.
+func (b *Blackboard) ListChallengesByStatus(status string) ([]Challenge, error) {
+	rows, err := b.db.Query(`SELECT pid, title, type, score, status, abandon_reason, created_at, updated_at FROM challenges WHERE status=? ORDER BY pid`, status)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Challenge
+	for rows.Next() {
+		var c Challenge
+		if err := rows.Scan(&c.PID, &c.Title, &c.Type, &c.Score, &c.Status, &c.AbandonReason, &c.CreatedAt, &c.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// MarkChallenge updates a challenge status (solved/abandoned/expired).
+func (b *Blackboard) MarkChallenge(pid, status, reason string) error {
+	_, err := b.db.Exec(`UPDATE challenges SET status=?, abandon_reason=?, updated_at=? WHERE pid=?`, status, reason, time.Now().Unix(), pid)
+	return err
+}
+
+// ---- facts ----
+
+// AddFact records one piece of evidence.
+func (b *Blackboard) AddFact(challengeID, content, source string, confidence float64) error {
+	_, err := b.db.Exec(`INSERT INTO facts(challenge_id, content, source, confidence, created_at) VALUES(?, ?, ?, ?, ?)`,
+		challengeID, content, source, confidence, time.Now().Unix())
+	return err
+}
+
+// ListFacts returns the newest facts for one challenge (id ascending).
+func (b *Blackboard) ListFacts(challengeID string, limit int) ([]Fact, error) {
+	if limit <= 0 {
+		limit = 100
+	}
+	rows, err := b.db.Query(`SELECT id, challenge_id, content, source, confidence, created_at FROM facts WHERE challenge_id=? ORDER BY id DESC LIMIT ?`, challengeID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Fact
+	for rows.Next() {
+		var f Fact
+		if err := rows.Scan(&f.ID, &f.ChallengeID, &f.Content, &f.Source, &f.Confidence, &f.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	// Newest first is better for context trimming; reverse to chronological.
+	for i, j := 0, len(out)-1; i < j; i, j = i+1, j-1 {
+		out[i], out[j] = out[j], out[i]
+	}
+	return out, rows.Err()
+}
+
+// ---- tool runs ----
+
+// RecordToolRun persists one execution audit row.
+func (b *Blackboard) RecordToolRun(r ToolRun) error {
+	_, err := b.db.Exec(`
+		INSERT INTO tool_runs(challenge_id, intent_id, tool, exit_code, stdout_bytes, stderr_bytes, rss_kb, duration_ms, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ChallengeID, r.IntentID, r.Tool, r.ExitCode, r.StdoutBytes, r.StderrBytes, r.RSSKB, r.DurationMS, time.Now().Unix())
+	return err
 }
