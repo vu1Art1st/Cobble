@@ -16,6 +16,8 @@ import (
 
 	"cobble/internal/blackboard"
 	"cobble/internal/gateway"
+	"cobble/internal/harness"
+	"cobble/internal/mcp"
 	"cobble/internal/platform"
 	"cobble/internal/skills"
 	"cobble/internal/state"
@@ -104,6 +106,61 @@ func main() {
 				logger.Error("encode tool run", "err", err)
 				os.Exit(1)
 			}
+		}
+
+	case "mcp-list", "mcp-call":
+		command := strings.Fields(os.Getenv("COBBLE_MCP_COMMAND"))
+		if len(command) == 0 {
+			fmt.Fprintln(os.Stderr, "COBBLE_MCP_COMMAND is required")
+			os.Exit(2)
+		}
+		client, err := mcp.Start(context.Background(), command, 15*time.Second)
+		if err != nil {
+			logger.Error("mcp start", "err", err)
+			os.Exit(1)
+		}
+		defer client.Close()
+		ctx := context.Background()
+		if err := client.Initialize(ctx); err != nil {
+			logger.Error("mcp initialize", "err", err)
+			os.Exit(1)
+		}
+		if fs.Arg(0) == "mcp-list" {
+			tools, err := client.ListTools(ctx)
+			if err != nil {
+				logger.Error("mcp list", "err", err)
+				os.Exit(1)
+			}
+			_ = json.NewEncoder(os.Stdout).Encode(tools)
+			break
+		}
+		if fs.NArg() < 2 {
+			fmt.Fprintln(os.Stderr, "usage: cobble mcp-call <tool> [json-args]")
+			os.Exit(2)
+		}
+		args := map[string]any{}
+		if fs.NArg() >= 3 {
+			if err := json.Unmarshal([]byte(fs.Arg(2)), &args); err != nil {
+				fmt.Fprintln(os.Stderr, "invalid json args")
+				os.Exit(2)
+			}
+		}
+		result, err := client.CallTool(ctx, fs.Arg(1), args)
+		if err != nil {
+			logger.Error("mcp call", "err", err)
+			os.Exit(1)
+		}
+		fmt.Println(string(result))
+
+	case "metrics":
+		summary, err := bb.MetricsSummary()
+		if err != nil {
+			logger.Error("metrics", "err", err)
+			os.Exit(1)
+		}
+		if err := json.NewEncoder(os.Stdout).Encode(summary); err != nil {
+			logger.Error("encode metrics", "err", err)
+			os.Exit(1)
 		}
 
 	case "ls":
@@ -195,11 +252,17 @@ func main() {
 			logger.Error("skills manifest", "err", err)
 			os.Exit(1)
 		}
-		totalBudget := 100000
+		softBudget := 0
 		if v := os.Getenv("COBBLE_TOKEN_BUDGET"); v != "" {
-			fmt.Sscanf(v, "%d", &totalBudget)
+			fmt.Sscanf(v, "%d", &softBudget)
 		}
-		budget := gateway.NewBudget(totalBudget)
+		budget := gateway.NewBudget(softBudget)
+		if v := os.Getenv("COBBLE_TOTAL_TOKEN_HARD_LIMIT"); v != "" {
+			var hardBudget int
+			fmt.Sscanf(v, "%d", &hardBudget)
+			budget.SetTotalHardLimit(hardBudget)
+			logger.Warn("hard total token limit enabled", "tokens", hardBudget)
+		}
 		self, _ := os.Executable()
 		// Prefer the bundled portable Python (has scapy/gmpy2) when present.
 		workerInterpreter := envOr("COBBLE_PYTHON", *interpreter)
@@ -215,16 +278,26 @@ func main() {
 				roundDuration = time.Duration(secs) * time.Second
 			}
 		}
+		sessionID := fmt.Sprintf("round-%d", time.Now().UnixNano())
+		sessionLog, err := harness.OpenSessionLog(filepath.Join(workdir, "data", "sessions", sessionID, "events.jsonl"))
+		if err != nil {
+			logger.Error("open session log", "err", err)
+			os.Exit(1)
+		}
+		defer sessionLog.Close()
+		progress := harness.NewProgress()
 		mach := &state.Machine{
 			Platform: pc,
 			Board:    bb,
 			Orch: &state.Orchestrator{
-				Board:  bb,
-				Model:  gw,
-				Budget: budget,
-				Skills: skillManifest,
-				Tools:  toolManifest,
-				Logger: logger,
+				Board:    bb,
+				Model:    gw,
+				Budget:   budget,
+				Skills:   skillManifest,
+				Tools:    toolManifest,
+				Logger:   logger,
+				Session:  sessionLog,
+				Progress: progress,
 
 				MaxOutputTokens: 4096,
 			},
@@ -234,8 +307,9 @@ func main() {
 					DefaultTimeout: 30 * time.Second, DefaultMemMB: 300, DefaultCPUSec: 60,
 					MaxAttempts: *maxAttempts, Tools: toolManifest,
 				},
-				Board:  bb,
-				Logger: logger,
+				Board:   bb,
+				Session: sessionLog,
+				Logger:  logger,
 			},
 			Cfg: state.MachineConfig{
 				Workdir:           workdir,
@@ -244,7 +318,9 @@ func main() {
 				PollInterval:      2 * time.Second,
 				MaxReasonPerRound: 64,
 			},
-			Logger: logger,
+			Logger:   logger,
+			Session:  sessionLog,
+			Progress: progress,
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
@@ -272,7 +348,7 @@ func platformConfigFromEnv() platform.Config {
 		BaseURL:     os.Getenv("COBBLE_PLATFORM_URL"),
 		UID:         os.Getenv("COBBLE_UID"),
 		Password:    os.Getenv("COBBLE_PASSWORD"),
-		CookiePath:  envOr("COBBLE_COOKIE_PATH", "cookies.json"),
+		CookiePath:  envOr("COBBLE_COOKIE_PATH", filepath.Join(envOr("COBBLE_WORKDIR", "."), "cookies.json")),
 		AllowHosts:  splitCSV(os.Getenv("COBBLE_ALLOW_HOSTS")),
 		ProblemType: os.Getenv("COBBLE_PLATFORM_PROBLEM_TYPE"),
 		Endpoints: platform.Endpoints{

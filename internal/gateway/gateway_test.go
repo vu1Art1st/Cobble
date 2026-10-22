@@ -128,7 +128,7 @@ func TestChatAuthErrorNotRetried(t *testing.T) {
 
 func TestBudgetExhaustion(t *testing.T) {
 	b := NewBudget(100)
-	b.SetChallengeLimit("pid1", 60)
+	b.SetChallengeHardLimit("pid1", 60)
 	b.Commit("pid1", Usage{TotalTokens: 55})
 	err := b.Reserve("pid1", 10)
 	if !IsBudgetExhausted(err) {
@@ -140,8 +140,18 @@ func TestBudgetExhaustion(t *testing.T) {
 	}
 }
 
+func TestBudgetChallengeSoftByDefault(t *testing.T) {
+	b := NewBudget(1000)
+	b.SetChallengeLimit("pid1", 60)
+	b.Commit("pid1", Usage{TotalTokens: 55})
+	if err := b.Reserve("pid1", 10); err != nil {
+		t.Fatalf("soft challenge budget must not block model calls: %v", err)
+	}
+}
+
 func TestBudgetTotalExhaustion(t *testing.T) {
 	b := NewBudget(50)
+	b.SetTotalHardLimit(50)
 	b.Commit("pid1", Usage{TotalTokens: 40})
 	b.Commit("pid2", Usage{TotalTokens: 10})
 	err := b.Reserve("pid1", 1)
@@ -154,8 +164,16 @@ func TestBudgetTotalExhaustion(t *testing.T) {
 	}
 }
 
+func TestBudgetTotalSoftByDefault(t *testing.T) {
+	b := NewBudget(5)
+	b.Commit("pid1", Usage{TotalTokens: 10})
+	if err := b.Reserve("pid1", 1); err != nil {
+		t.Fatalf("soft total budget must not block model calls: %v", err)
+	}
+}
+
 func TestParsePlanStrict(t *testing.T) {
-	ok := `{"reasoning":"triage","challenges":[{"pid":"65711f4e2b1c3d4e5f607182","verdict":"continue","new_intents":[{"direction":"explore","kind":"run_tool","payload":{"tool":"file"},"rationale":"identify"}]}]}`
+	ok := `{"reasoning":"triage","challenges":[{"pid":"65711f4e2b1c3d4e5f607182","verdict":"continue","new_intents":[{"direction":"explore","kind":"run_tool","payload":{"tool":"file","params":{}},"rationale":"identify"}]}]}`
 	if _, err := ParsePlan([]byte(ok)); err != nil {
 		t.Fatalf("valid plan rejected: %v", err)
 	}

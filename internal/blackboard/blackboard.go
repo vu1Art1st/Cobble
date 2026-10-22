@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go driver, no CGO
@@ -62,6 +63,60 @@ type ToolRun struct {
 	DurationMS  int64  `json:"duration_ms"`
 }
 
+// Artifact is immutable raw evidence produced by a tool or control action.
+type Artifact struct {
+	ID          int64  `json:"id"`
+	ArtifactID  string `json:"artifact_id"`
+	ChallengeID string `json:"challenge_id"`
+	IntentID    int64  `json:"intent_id"`
+	Kind        string `json:"kind"`
+	Path        string `json:"path"`
+	SHA256      string `json:"sha256"`
+	Bytes       int64  `json:"bytes"`
+	Metadata    string `json:"metadata_json"`
+	CreatedAt   int64  `json:"created_at"`
+}
+
+// ArtifactChunk is a searchable slice of an artifact.
+type ArtifactChunk struct {
+	ID          int64  `json:"id"`
+	ArtifactID  string `json:"artifact_id"`
+	ChallengeID string `json:"challenge_id"`
+	Ordinal     int    `json:"ordinal"`
+	StartOffset int    `json:"start_offset"`
+	EndOffset   int    `json:"end_offset"`
+	Text        string `json:"text"`
+	Tags        string `json:"tags"`
+}
+
+// ModelCall records one model request for audit and token metrics.
+type ModelCall struct {
+	CallID           string `json:"call_id"`
+	SessionID        string `json:"session_id"`
+	ChallengeID      string `json:"challenge_id"`
+	Phase            string `json:"phase"`
+	PromptSHA256     string `json:"prompt_sha256"`
+	PromptTokens     int    `json:"prompt_tokens"`
+	CompletionTokens int    `json:"completion_tokens"`
+	TotalTokens      int    `json:"total_tokens"`
+	DurationMS       int64  `json:"duration_ms"`
+	Attempts         int    `json:"attempts"`
+	Status           string `json:"status"`
+	CreatedAt        int64  `json:"created_at"`
+}
+
+// ToolMetric records action yield for progress/dedup analysis.
+type ToolMetric struct {
+	ID               int64  `json:"id"`
+	ChallengeID      string `json:"challenge_id"`
+	IntentID         int64  `json:"intent_id"`
+	ActionSignature  string `json:"action_signature"`
+	Yielded          int    `json:"yielded"`
+	NewFactCount     int    `json:"new_fact_count"`
+	NewArtifactCount int    `json:"new_artifact_count"`
+	CreatedAt        int64  `json:"created_at"`
+}
+
 // Blackboard wraps the SQLite database.
 type Blackboard struct {
 	db *sql.DB
@@ -103,7 +158,7 @@ CREATE TABLE IF NOT EXISTS intents (
 CREATE INDEX IF NOT EXISTS idx_intents_status ON intents(status);
 `
 
-// migrate brings any database (fresh or v1) to schema v2.
+// migrate brings any database (fresh or legacy) to the current schema version.
 func (b *Blackboard) migrate() error {
 	if _, err := b.db.Exec(`CREATE TABLE IF NOT EXISTS meta (key TEXT PRIMARY KEY, value TEXT NOT NULL)`); err != nil {
 		return err
@@ -119,7 +174,7 @@ func (b *Blackboard) migrate() error {
 		return err
 	}
 	if version >= "3" {
-		return nil
+		return b.migrateV5()
 	}
 
 	// Bring the DB to v1 shape (no-op for existing v1 databases).
@@ -189,6 +244,109 @@ func (b *Blackboard) migrate() error {
 	for _, s := range stmts3 {
 		if _, err := b.db.Exec(s); err != nil {
 			return fmt.Errorf("migrate to v3: %w", err)
+		}
+	}
+	return b.migrateV5()
+}
+
+func (b *Blackboard) migrateV5() error {
+	if err := b.migrateV4(); err != nil {
+		return err
+	}
+	stmts := []string{
+		`CREATE VIRTUAL TABLE IF NOT EXISTS artifact_chunks_fts USING fts5(text, artifact_id UNINDEXED, challenge_id UNINDEXED, tokenize='unicode61')`,
+		`INSERT INTO artifact_chunks_fts(rowid, text, artifact_id, challenge_id)
+		 SELECT id, text, artifact_id, challenge_id FROM artifact_chunks c
+		 WHERE NOT EXISTS (SELECT 1 FROM artifact_chunks_fts f WHERE f.rowid = c.id)`,
+		`CREATE TABLE IF NOT EXISTS context_summaries (
+			id           INTEGER PRIMARY KEY AUTOINCREMENT,
+			challenge_id TEXT NOT NULL DEFAULT '',
+			session_id   TEXT NOT NULL DEFAULT '',
+			source_refs  TEXT NOT NULL DEFAULT '[]',
+			summary      TEXT NOT NULL,
+			sha256       TEXT NOT NULL DEFAULT '',
+			created_at   INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_context_summaries_pid ON context_summaries(challenge_id, created_at)`,
+		`CREATE TABLE IF NOT EXISTS memories (
+			id           INTEGER PRIMARY KEY AUTOINCREMENT,
+			kind         TEXT NOT NULL DEFAULT '',
+			scope        TEXT NOT NULL DEFAULT '',
+			content      TEXT NOT NULL,
+			source       TEXT NOT NULL DEFAULT '',
+			sha256       TEXT NOT NULL DEFAULT '',
+			created_at   INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_memories_scope ON memories(scope, created_at)`,
+		`CREATE VIRTUAL TABLE IF NOT EXISTS memories_fts USING fts5(content, kind UNINDEXED, scope UNINDEXED, tokenize='unicode61')`,
+		`UPDATE meta SET value='5' WHERE key='schema_version'`,
+	}
+	for _, stmt := range stmts {
+		if _, err := b.db.Exec(stmt); err != nil {
+			return fmt.Errorf("migrate to v5: %w", err)
+		}
+	}
+	return nil
+}
+
+func (b *Blackboard) migrateV4() error {
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS artifacts (
+			id            INTEGER PRIMARY KEY AUTOINCREMENT,
+			artifact_id   TEXT NOT NULL UNIQUE,
+			challenge_id  TEXT NOT NULL DEFAULT '',
+			intent_id     INTEGER NOT NULL DEFAULT 0,
+			kind          TEXT NOT NULL DEFAULT '',
+			path          TEXT NOT NULL,
+			sha256        TEXT NOT NULL DEFAULT '',
+			bytes         INTEGER NOT NULL DEFAULT 0,
+			metadata_json TEXT NOT NULL DEFAULT '{}',
+			created_at    INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_artifacts_challenge ON artifacts(challenge_id, id)`,
+		`CREATE TABLE IF NOT EXISTS artifact_chunks (
+			id            INTEGER PRIMARY KEY AUTOINCREMENT,
+			artifact_id   TEXT NOT NULL,
+			challenge_id  TEXT NOT NULL DEFAULT '',
+			ordinal       INTEGER NOT NULL DEFAULT 0,
+			start_offset  INTEGER NOT NULL DEFAULT 0,
+			end_offset    INTEGER NOT NULL DEFAULT 0,
+			text          TEXT NOT NULL,
+			tags          TEXT NOT NULL DEFAULT ''
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_artifact_chunks_artifact ON artifact_chunks(artifact_id, ordinal)`,
+		`CREATE INDEX IF NOT EXISTS idx_artifact_chunks_challenge ON artifact_chunks(challenge_id, id)`,
+		`CREATE TABLE IF NOT EXISTS model_calls (
+			call_id            TEXT PRIMARY KEY,
+			session_id         TEXT NOT NULL DEFAULT '',
+			challenge_id       TEXT NOT NULL DEFAULT '',
+			phase              TEXT NOT NULL DEFAULT '',
+			prompt_sha256      TEXT NOT NULL DEFAULT '',
+			prompt_tokens      INTEGER NOT NULL DEFAULT 0,
+			completion_tokens  INTEGER NOT NULL DEFAULT 0,
+			total_tokens       INTEGER NOT NULL DEFAULT 0,
+			duration_ms        INTEGER NOT NULL DEFAULT 0,
+			attempts           INTEGER NOT NULL DEFAULT 0,
+			status             TEXT NOT NULL DEFAULT '',
+			created_at         INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_model_calls_challenge ON model_calls(challenge_id, created_at)`,
+		`CREATE TABLE IF NOT EXISTS tool_metrics (
+			id                 INTEGER PRIMARY KEY AUTOINCREMENT,
+			challenge_id       TEXT NOT NULL DEFAULT '',
+			intent_id          INTEGER NOT NULL DEFAULT 0,
+			action_signature   TEXT NOT NULL DEFAULT '',
+			yielded            INTEGER NOT NULL DEFAULT 0,
+			new_fact_count     INTEGER NOT NULL DEFAULT 0,
+			new_artifact_count INTEGER NOT NULL DEFAULT 0,
+			created_at         INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_tool_metrics_challenge ON tool_metrics(challenge_id, created_at)`,
+		`UPDATE meta SET value='4' WHERE key='schema_version'`,
+	}
+	for _, s := range stmts {
+		if _, err := b.db.Exec(s); err != nil {
+			return fmt.Errorf("migrate to v4: %w", err)
 		}
 	}
 	return nil
@@ -431,6 +589,152 @@ func (b *Blackboard) RecordToolRun(r ToolRun) error {
 	return err
 }
 
+// CountFacts returns the number of facts for a challenge.
+func (b *Blackboard) CountFacts(challengeID string) (int, error) {
+	var n int
+	err := b.db.QueryRow(`SELECT COUNT(*) FROM facts WHERE challenge_id=?`, challengeID).Scan(&n)
+	return n, err
+}
+
+// AddArtifact inserts raw evidence metadata and returns its numeric id.
+func (b *Blackboard) AddArtifact(a Artifact) (int64, error) {
+	if a.CreatedAt == 0 {
+		a.CreatedAt = time.Now().Unix()
+	}
+	if a.Metadata == "" {
+		a.Metadata = "{}"
+	}
+	res, err := b.db.Exec(`INSERT OR IGNORE INTO artifacts(artifact_id, challenge_id, intent_id, kind, path, sha256, bytes, metadata_json, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`, a.ArtifactID, a.ChallengeID, a.IntentID, a.Kind, a.Path, a.SHA256, a.Bytes, a.Metadata, a.CreatedAt)
+	if err != nil {
+		return 0, err
+	}
+	if id, err := res.LastInsertId(); err == nil && id > 0 {
+		return id, nil
+	}
+	var id int64
+	err = b.db.QueryRow(`SELECT id FROM artifacts WHERE artifact_id=?`, a.ArtifactID).Scan(&id)
+	return id, err
+}
+
+// AddArtifactChunk inserts one searchable chunk.
+func (b *Blackboard) AddArtifactChunk(c ArtifactChunk) error {
+	res, err := b.db.Exec(`INSERT INTO artifact_chunks(artifact_id, challenge_id, ordinal, start_offset, end_offset, text, tags) VALUES(?, ?, ?, ?, ?, ?, ?)`,
+		c.ArtifactID, c.ChallengeID, c.Ordinal, c.StartOffset, c.EndOffset, c.Text, c.Tags)
+	if err != nil {
+		return err
+	}
+	if id, err := res.LastInsertId(); err == nil && id > 0 {
+		_, _ = b.db.Exec(`INSERT INTO artifact_chunks_fts(rowid, text, artifact_id, challenge_id) VALUES(?, ?, ?, ?)`, id, c.Text, c.ArtifactID, c.ChallengeID)
+	}
+	return nil
+}
+
+// ListArtifacts returns recent artifacts for one challenge, newest first.
+func (b *Blackboard) ListArtifacts(challengeID string, limit int) ([]Artifact, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := b.db.Query(`SELECT id, artifact_id, challenge_id, intent_id, kind, path, sha256, bytes, metadata_json, created_at FROM artifacts WHERE challenge_id=? ORDER BY id DESC LIMIT ?`, challengeID, limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Artifact
+	for rows.Next() {
+		var a Artifact
+		if err := rows.Scan(&a.ID, &a.ArtifactID, &a.ChallengeID, &a.IntentID, &a.Kind, &a.Path, &a.SHA256, &a.Bytes, &a.Metadata, &a.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, a)
+	}
+	return out, rows.Err()
+}
+
+// GetArtifact looks up one artifact by artifact_id.
+func (b *Blackboard) GetArtifact(artifactID string) (Artifact, error) {
+	var a Artifact
+	err := b.db.QueryRow(`SELECT id, artifact_id, challenge_id, intent_id, kind, path, sha256, bytes, metadata_json, created_at FROM artifacts WHERE artifact_id=?`, artifactID).
+		Scan(&a.ID, &a.ArtifactID, &a.ChallengeID, &a.IntentID, &a.Kind, &a.Path, &a.SHA256, &a.Bytes, &a.Metadata, &a.CreatedAt)
+	return a, err
+}
+
+// CountArtifacts returns artifact count for a challenge.
+func (b *Blackboard) CountArtifacts(challengeID string) (int, error) {
+	var n int
+	err := b.db.QueryRow(`SELECT COUNT(*) FROM artifacts WHERE challenge_id=?`, challengeID).Scan(&n)
+	return n, err
+}
+
+// SearchArtifactChunks returns chunks matching a simple case-insensitive query. Empty query returns latest chunks.
+func (b *Blackboard) SearchArtifactChunks(challengeID, query string, limit int) ([]ArtifactChunk, error) {
+	return b.SearchArtifactChunksAdvanced(challengeID, query, "", "", 0, limit)
+}
+
+// SearchArtifactChunksAdvanced searches chunks with optional tag/artifact filters.
+func (b *Blackboard) SearchArtifactChunksAdvanced(challengeID, query, tag, artifactID string, offset, limit int) ([]ArtifactChunk, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	if offset < 0 {
+		offset = 0
+	}
+	const cols = `id, artifact_id, challenge_id, ordinal, start_offset, end_offset, text, tags`
+	var rows *sql.Rows
+	var err error
+	if query != "" {
+		rows, err = b.db.Query(`SELECT c.`+"`id, c.artifact_id, c.challenge_id, c.ordinal, c.start_offset, c.end_offset, c.text, c.tags`"+` FROM artifact_chunks c JOIN artifact_chunks_fts f ON f.rowid=c.id WHERE c.challenge_id=? AND artifact_chunks_fts MATCH ? ORDER BY c.id DESC LIMIT ? OFFSET ?`, challengeID, query, limit*4, offset)
+		if err != nil {
+			like := "%" + strings.ToLower(query) + "%"
+			rows, err = b.db.Query(`SELECT `+cols+` FROM artifact_chunks WHERE challenge_id=? AND lower(text) LIKE ? ORDER BY id DESC LIMIT ? OFFSET ?`, challengeID, like, limit*4, offset)
+		}
+	} else {
+		rows, err = b.db.Query(`SELECT `+cols+` FROM artifact_chunks WHERE challenge_id=? ORDER BY id DESC LIMIT ? OFFSET ?`, challengeID, limit*4, offset)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ArtifactChunk
+	for rows.Next() {
+		var c ArtifactChunk
+		if err := rows.Scan(&c.ID, &c.ArtifactID, &c.ChallengeID, &c.Ordinal, &c.StartOffset, &c.EndOffset, &c.Text, &c.Tags); err != nil {
+			return nil, err
+		}
+		if artifactID != "" && c.ArtifactID != artifactID {
+			continue
+		}
+		if tag != "" && !strings.Contains(","+c.Tags+",", ","+tag+",") {
+			continue
+		}
+		out = append(out, c)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, rows.Err()
+}
+
+// AddModelCall records one model call metric row.
+func (b *Blackboard) AddModelCall(m ModelCall) error {
+	if m.CreatedAt == 0 {
+		m.CreatedAt = time.Now().Unix()
+	}
+	_, err := b.db.Exec(`INSERT OR REPLACE INTO model_calls(call_id, session_id, challenge_id, phase, prompt_sha256, prompt_tokens, completion_tokens, total_tokens, duration_ms, attempts, status, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.CallID, m.SessionID, m.ChallengeID, m.Phase, m.PromptSHA256, m.PromptTokens, m.CompletionTokens, m.TotalTokens, m.DurationMS, m.Attempts, m.Status, m.CreatedAt)
+	return err
+}
+
+// AddToolMetric records action yield and stagnation signals.
+func (b *Blackboard) AddToolMetric(m ToolMetric) error {
+	if m.CreatedAt == 0 {
+		m.CreatedAt = time.Now().Unix()
+	}
+	_, err := b.db.Exec(`INSERT INTO tool_metrics(challenge_id, intent_id, action_signature, yielded, new_fact_count, new_artifact_count, created_at) VALUES(?, ?, ?, ?, ?, ?, ?)`,
+		m.ChallengeID, m.IntentID, m.ActionSignature, m.Yielded, m.NewFactCount, m.NewArtifactCount, m.CreatedAt)
+	return err
+}
+
 // ---- submissions ----
 
 // AddSubmission records a flag submission attempt (before sending it).
@@ -472,4 +776,111 @@ func (b *Blackboard) WasFlagSubmitted(challengeID, flag string) (bool, error) {
 	var n int
 	err := b.db.QueryRow(`SELECT COUNT(*) FROM submissions WHERE challenge_id=? AND flag=?`, challengeID, flag).Scan(&n)
 	return n > 0, err
+}
+
+// ContextSummary is a persisted, source-linked compression result.
+type ContextSummary struct {
+	ID          int64  `json:"id"`
+	ChallengeID string `json:"challenge_id"`
+	SessionID   string `json:"session_id"`
+	SourceRefs  string `json:"source_refs"`
+	Summary     string `json:"summary"`
+	SHA256      string `json:"sha256"`
+	CreatedAt   int64  `json:"created_at"`
+}
+
+// AddContextSummary stores one context compression result.
+func (b *Blackboard) AddContextSummary(s ContextSummary) error {
+	if s.CreatedAt == 0 {
+		s.CreatedAt = time.Now().Unix()
+	}
+	if s.SourceRefs == "" {
+		s.SourceRefs = "[]"
+	}
+	_, err := b.db.Exec(`INSERT INTO context_summaries(challenge_id, session_id, source_refs, summary, sha256, created_at) VALUES(?, ?, ?, ?, ?, ?)`,
+		s.ChallengeID, s.SessionID, s.SourceRefs, s.Summary, s.SHA256, s.CreatedAt)
+	return err
+}
+
+// Memory is a long-term, source-linked learning item.
+type Memory struct {
+	ID        int64  `json:"id"`
+	Kind      string `json:"kind"`
+	Scope     string `json:"scope"`
+	Content   string `json:"content"`
+	Source    string `json:"source"`
+	SHA256    string `json:"sha256"`
+	CreatedAt int64  `json:"created_at"`
+}
+
+// AddMemory stores a long-term memory item.
+func (b *Blackboard) AddMemory(m Memory) error {
+	if m.CreatedAt == 0 {
+		m.CreatedAt = time.Now().Unix()
+	}
+	res, err := b.db.Exec(`INSERT INTO memories(kind, scope, content, source, sha256, created_at) VALUES(?, ?, ?, ?, ?, ?)`,
+		m.Kind, m.Scope, m.Content, m.Source, m.SHA256, m.CreatedAt)
+	if err != nil {
+		return err
+	}
+	if id, err := res.LastInsertId(); err == nil && id > 0 {
+		_, _ = b.db.Exec(`INSERT INTO memories_fts(rowid, content, kind, scope) VALUES(?, ?, ?, ?)`, id, m.Content, m.Kind, m.Scope)
+	}
+	return nil
+}
+
+// SearchMemories searches long-term memories.
+func (b *Blackboard) SearchMemories(query, scope string, limit int) ([]Memory, error) {
+	if limit <= 0 {
+		limit = 10
+	}
+	var rows *sql.Rows
+	var err error
+	if query != "" {
+		rows, err = b.db.Query(`SELECT m.id, m.kind, m.scope, m.content, m.source, m.sha256, m.created_at FROM memories m JOIN memories_fts f ON f.rowid=m.id WHERE memories_fts MATCH ? AND (? = '' OR m.scope = ?) ORDER BY m.id DESC LIMIT ?`, query, scope, scope, limit)
+		if err != nil {
+			like := "%" + strings.ToLower(query) + "%"
+			rows, err = b.db.Query(`SELECT id, kind, scope, content, source, sha256, created_at FROM memories WHERE lower(content) LIKE ? AND (? = '' OR scope = ?) ORDER BY id DESC LIMIT ?`, like, scope, scope, limit)
+		}
+	} else {
+		rows, err = b.db.Query(`SELECT id, kind, scope, content, source, sha256, created_at FROM memories WHERE (? = '' OR scope = ?) ORDER BY id DESC LIMIT ?`, scope, scope, limit)
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []Memory
+	for rows.Next() {
+		var m Memory
+		if err := rows.Scan(&m.ID, &m.Kind, &m.Scope, &m.Content, &m.Source, &m.SHA256, &m.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// MetricsSummary is a compact runtime-quality summary.
+type MetricsSummary struct {
+	ModelCalls       int `json:"model_calls"`
+	PromptTokens     int `json:"prompt_tokens"`
+	CompletionTokens int `json:"completion_tokens"`
+	TotalTokens      int `json:"total_tokens"`
+	ToolMetrics      int `json:"tool_metrics"`
+	YieldedActions   int `json:"yielded_actions"`
+	TotalActions     int `json:"total_actions"`
+}
+
+// MetricsSummary aggregates model and tool metrics.
+func (b *Blackboard) MetricsSummary() (MetricsSummary, error) {
+	var m MetricsSummary
+	if err := b.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0), COALESCE(SUM(total_tokens),0) FROM model_calls`).
+		Scan(&m.ModelCalls, &m.PromptTokens, &m.CompletionTokens, &m.TotalTokens); err != nil {
+		return m, err
+	}
+	if err := b.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(yielded),0) FROM tool_metrics`).Scan(&m.ToolMetrics, &m.YieldedActions); err != nil {
+		return m, err
+	}
+	m.TotalActions = m.ToolMetrics
+	return m, nil
 }

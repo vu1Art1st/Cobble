@@ -17,6 +17,7 @@ import (
 	"cobble/internal/blackboard"
 	"cobble/internal/gateway"
 	"cobble/internal/grounding"
+	"cobble/internal/harness"
 	"cobble/internal/platform"
 	"cobble/internal/worker"
 )
@@ -42,16 +43,27 @@ type MachineConfig struct {
 // means starting a new Machine with the same database: challenges, intents,
 // facts, tool runs, and the submission ledger survive.
 type Machine struct {
-	Platform PlatformClient
-	Board    *blackboard.Blackboard
-	Orch     *Orchestrator
-	Exec     *worker.Executor
-	Cfg      MachineConfig
-	Logger   *slog.Logger
+	Platform       PlatformClient
+	Board          *blackboard.Blackboard
+	Orch           *Orchestrator
+	Exec           *worker.Executor
+	Cfg            MachineConfig
+	Logger         *slog.Logger
+	Session        *harness.SessionLog
+	Progress       *harness.Progress
+	progressCounts map[string]progressCounts
+}
+
+type progressCounts struct {
+	facts     int
+	artifacts int
 }
 
 // RunRound drives the state machine until the round clock ends.
 func (m *Machine) RunRound(ctx context.Context) error {
+	if m.Session != nil {
+		_ = m.Session.Append("session/start", "", map[string]any{"duration_s": int(m.Cfg.RoundDuration.Seconds())})
+	}
 	// The wrap-up lead must never swallow short (test) rounds.
 	lead := m.Cfg.WrapUpLead
 	if max := m.Cfg.RoundDuration / 6; lead > max {
@@ -68,12 +80,17 @@ func (m *Machine) RunRound(ctx context.Context) error {
 	// TYPE SCHEDULER: per-type token budgets (reverse 30k, others lower).
 	m.assignBudgets(inputs)
 
-	// TRIAGE: one bootstrap model call generates initial intents.
+	// TRIAGE: one isolated bootstrap model call per challenge generates
+	// initial intents without mixing challenge contexts.
 	inputList := make([]ChallengeInput, 0, len(inputs))
 	for _, in := range inputs {
 		inputList = append(inputList, in)
 	}
 	if err := m.Orch.Bootstrap(ctx, inputList); err != nil {
+		if gateway.IsTotalBudgetExhausted(err) {
+			m.Logger.Warn("hard total token limit exhausted; stopping round without abandoning challenges", "err", err)
+			return m.endRound()
+		}
 		m.Logger.Warn("bootstrap failed", "err", err)
 	}
 	if done, err := m.allSubmittableAccepted(details); err != nil {
@@ -111,6 +128,7 @@ func (m *Machine) RunRound(ctx context.Context) error {
 			continue
 		}
 		if ok {
+			m.observeIntent(it)
 			// EXECUTE → REASON: drain an already-planned intent batch
 			// before asking the model for another plan. This avoids one
 			// model round-trip (and one possible timeout/retry) after
@@ -124,6 +142,10 @@ func (m *Machine) RunRound(ctx context.Context) error {
 				if input, found := inputs[it.ChallengeID]; found {
 					if err := m.reasonWithRecovery(ctx, input, recoveryAttempts); err != nil {
 						m.Logger.Warn("reason", "pid", it.ChallengeID, "err", err)
+						if gateway.IsTotalBudgetExhausted(err) {
+							m.Logger.Warn("hard total token limit exhausted; stopping round without abandoning challenges", "err", err)
+							return m.endRound()
+						}
 					}
 				}
 				// The current challenge may have queued another batch. If
@@ -149,6 +171,10 @@ func (m *Machine) RunRound(ctx context.Context) error {
 						reasons++
 						if err := m.reasonWithRecovery(ctx, input, recoveryAttempts); err != nil {
 							m.Logger.Warn("reason", "pid", pid, "err", err)
+							if gateway.IsTotalBudgetExhausted(err) {
+								m.Logger.Warn("hard total token limit exhausted; stopping round without abandoning challenges", "err", err)
+								return m.endRound()
+							}
 							continue
 						}
 						if pending, err := m.Board.HasPendingIntents(); err != nil {
@@ -236,7 +262,7 @@ func (m *Machine) fetchRound(ctx context.Context) (map[string]ChallengeInput, ma
 	return inputs, details, nil
 }
 
-// assignBudgets sets per-type token budgets (TYPE SCHEDULER).
+// assignBudgets sets per-type soft token thresholds (TYPE SCHEDULER).
 func (m *Machine) assignBudgets(inputs map[string]ChallengeInput) {
 	byType := map[string]int{
 		"reverse": 60000, "traffic": 120000, "log": 50000, "crypto": 40000, "misc": 40000,
@@ -247,7 +273,6 @@ func (m *Machine) assignBudgets(inputs map[string]ChallengeInput) {
 			limit = 40000
 		}
 		m.Orch.Budget.SetChallengeLimit(pid, limit)
-		m.Orch.Budget.SetRecoveryLimit(pid, 30000)
 	}
 }
 
@@ -269,6 +294,9 @@ func (m *Machine) reasonWithRecovery(ctx context.Context, input ChallengeInput, 
 	if err == nil || !gateway.IsBudgetExhausted(err) {
 		return err
 	}
+	if gateway.IsTotalBudgetExhausted(err) {
+		return err
+	}
 	if attempts[input.PID] >= 2 {
 		m.Orch.abandon(input.PID, "recovery attempts exhausted after normal budget failure")
 		return err
@@ -276,6 +304,9 @@ func (m *Machine) reasonWithRecovery(ctx context.Context, input ChallengeInput, 
 	attempts[input.PID]++
 	m.Logger.Warn("normal challenge budget exhausted; entering recovery", "pid", input.PID, "err", err)
 	if recErr := m.Orch.RecoveryReason(ctx, input, err.Error()); recErr != nil {
+		if gateway.IsTotalBudgetExhausted(recErr) {
+			return recErr
+		}
 		m.Orch.abandon(input.PID, "recovery failed after normal budget failure: "+recErr.Error())
 		return recErr
 	}
@@ -427,6 +458,43 @@ func (m *Machine) toolEvidence(pid string) []string {
 		out = append(out, string(data))
 	}
 	return out
+}
+
+func (m *Machine) observeIntent(it blackboard.Intent) {
+	if it.ChallengeID == "" || m.Board == nil {
+		return
+	}
+	if m.Progress == nil {
+		m.Progress = harness.NewProgress()
+	}
+	if m.progressCounts == nil {
+		m.progressCounts = make(map[string]progressCounts)
+	}
+	facts, _ := m.Board.CountFacts(it.ChallengeID)
+	arts, _ := m.Board.CountArtifacts(it.ChallengeID)
+	before := m.progressCounts[it.ChallengeID]
+	yielded := facts > before.facts || arts > before.artifacts
+	m.progressCounts[it.ChallengeID] = progressCounts{facts: facts, artifacts: arts}
+	sig, _ := harness.ActionSignature(it.Kind, it.Payload)
+	m.Progress.Observe(it.ChallengeID, sig, yielded)
+	_ = m.Board.AddToolMetric(blackboard.ToolMetric{
+		ChallengeID: it.ChallengeID, IntentID: it.ID, ActionSignature: sig,
+		Yielded: boolInt(yielded), NewFactCount: facts - before.facts,
+		NewArtifactCount: arts - before.artifacts,
+	})
+	if m.Session != nil {
+		_ = m.Session.Append("tool/result", it.ChallengeID, map[string]any{
+			"intent_id": it.ID, "kind": it.Kind, "status": it.Status,
+			"yielded": yielded, "new_facts": facts - before.facts, "new_artifacts": arts - before.artifacts,
+		})
+	}
+}
+
+func boolInt(v bool) int {
+	if v {
+		return 1
+	}
+	return 0
 }
 
 // endRound is the ROUND END state: expire everything unfinished.

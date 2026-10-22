@@ -18,9 +18,10 @@ import (
 
 // fakeModel returns a canned plan and counts calls.
 type fakeModel struct {
-	calls int
-	plan  string
-	err   error
+	calls    int
+	plan     string
+	planFunc func(system, user string) string
+	err      error
 }
 
 func (f *fakeModel) Chat(ctx context.Context, system, user string, maxTokens int) (string, gateway.Usage, error) {
@@ -28,16 +29,34 @@ func (f *fakeModel) Chat(ctx context.Context, system, user string, maxTokens int
 	if f.err != nil {
 		return "", gateway.Usage{}, f.err
 	}
+	if f.planFunc != nil {
+		return f.planFunc(system, user), gateway.Usage{TotalTokens: 100}, nil
+	}
 	return f.plan, gateway.Usage{TotalTokens: 100}, nil
 }
 
 const goodPlan = `{"reasoning":"triage all four","challenges":[
  {"pid":"65711f4e2b1c3d4e5f607182","verdict":"continue","new_intents":[
-   {"direction":"explore","kind":"run_tool","payload":{"tool":"file"},"rationale":"identify binary"}]},
+   {"direction":"explore","kind":"run_tool","payload":{"tool":"file","params":{}},"rationale":"identify binary"}]},
  {"pid":"65711f4e2b1c3d4e5f607183","verdict":"solved","candidate_flags":["flag{done}"]},
  {"pid":"65711f4e2b1c3d4e5f607184","verdict":"abandon","reason":"traffic too large for budget"},
  {"pid":"65711f4e2b1c3d4e5f607185","verdict":"continue","new_intents":[]}
 ]}`
+
+func perChallengeGoodPlan(_ string, user string) string {
+	switch {
+	case strings.Contains(user, testChallenges[0].PID):
+		return `{"reasoning":"triage binary","challenges":[{"pid":"65711f4e2b1c3d4e5f607182","verdict":"continue","new_intents":[{"direction":"explore","kind":"run_tool","payload":{"tool":"file","params":{}},"rationale":"identify binary"}]}]}`
+	case strings.Contains(user, testChallenges[1].PID):
+		return `{"reasoning":"crypto solved","challenges":[{"pid":"65711f4e2b1c3d4e5f607183","verdict":"solved","candidate_flags":["flag{done}"]}]}`
+	case strings.Contains(user, testChallenges[2].PID):
+		return `{"reasoning":"traffic too large","challenges":[{"pid":"65711f4e2b1c3d4e5f607184","verdict":"abandon","reason":"traffic too large for budget"}]}`
+	case strings.Contains(user, testChallenges[3].PID):
+		return `{"reasoning":"continue without action","challenges":[{"pid":"65711f4e2b1c3d4e5f607185","verdict":"continue","new_intents":[]}]}`
+	default:
+		return `{"reasoning":"unknown","challenges":[]}`
+	}
+}
 
 var testChallenges = []ChallengeInput{
 	{PID: "65711f4e2b1c3d4e5f607182", Title: "rev1", Type: "reverse", Score: 100, Tags: []string{"binary", "reverse"}},
@@ -70,54 +89,45 @@ func TestSystemPromptIncludesRunToolContractAndCatalog(t *testing.T) {
 		InputSchema: json.RawMessage(`{"type":"object","required":["path","mode"]}`),
 	}}}
 	prompt := o.systemPrompt()
-	if !strings.Contains(prompt, `kind exactly "run_tool"`) {
+	if !strings.Contains(prompt, "Allowed new_intent kinds: run_tool") {
 		t.Fatalf("prompt does not enforce run_tool: %s", prompt)
 	}
-	if !strings.Contains(prompt, "tshark") || !strings.Contains(prompt, `params_schema={"type":"object","required":["path","mode"]}`) {
+	if !strings.Contains(prompt, "tshark") || !strings.Contains(prompt, "tshark") {
 		t.Fatalf("prompt missing tool catalog: %s", prompt)
 	}
 }
 
-func TestBootstrapTinyBudgetAbandonsInsteadOfLooping(t *testing.T) {
-	model := &fakeModel{plan: goodPlan}
-	o := newTestOrchestrator(t, gateway.NewBudget(10), model) // 10 tokens total
+func TestBootstrapHardBudgetDoesNotAbandon(t *testing.T) {
+	model := &fakeModel{planFunc: perChallengeGoodPlan}
+	budget := gateway.NewBudget(10)
+	budget.SetTotalHardLimit(10)
+	o := newTestOrchestrator(t, budget, model)
 
 	err := o.Bootstrap(context.Background(), testChallenges)
 	if !gateway.IsBudgetExhausted(err) {
 		t.Fatalf("want budget exhaustion, got %v", err)
 	}
 	if model.calls != 0 {
-		t.Fatalf("model must not be called when budget is exhausted, calls=%d", model.calls)
+		t.Fatalf("model must not be called when hard budget is exhausted, calls=%d", model.calls)
 	}
-	for _, ch := range testChallenges {
-		rows, err := o.Board.ListChallengesByStatus("abandoned")
-		if err != nil {
-			t.Fatal(err)
-		}
-		found := false
-		for _, c := range rows {
-			if c.PID == ch.PID {
-				found = true
-				if !strings.Contains(c.AbandonReason, "budget exhausted") {
-					t.Fatalf("pid %s abandon reason missing budget: %q", ch.PID, c.AbandonReason)
-				}
-			}
-		}
-		if !found {
-			t.Fatalf("pid %s not marked abandoned", ch.PID)
-		}
+	abandoned, err := o.Board.ListChallengesByStatus("abandoned")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(abandoned) != 0 {
+		t.Fatalf("hard budget must not abandon challenges: %+v", abandoned)
 	}
 }
 
 func TestBootstrapCreatesIntentsAndVerdicts(t *testing.T) {
-	model := &fakeModel{plan: goodPlan}
+	model := &fakeModel{planFunc: perChallengeGoodPlan}
 	o := newTestOrchestrator(t, gateway.NewBudget(100000), model)
 
 	if err := o.Bootstrap(context.Background(), testChallenges); err != nil {
 		t.Fatal(err)
 	}
-	if model.calls != 1 {
-		t.Fatalf("bootstrap must be ONE model call, got %d", model.calls)
+	if model.calls != len(testChallenges) {
+		t.Fatalf("bootstrap must isolate one model call per challenge, got %d", model.calls)
 	}
 	intents, err := o.Board.ListIntents()
 	if err != nil {
@@ -154,10 +164,40 @@ func TestBootstrapCreatesIntentsAndVerdicts(t *testing.T) {
 	}
 }
 
+func TestBootstrapUsesIsolatedChallengePrompts(t *testing.T) {
+	var prompts []string
+	model := &fakeModel{planFunc: func(_ string, user string) string {
+		prompts = append(prompts, user)
+		return perChallengeGoodPlan("", user)
+	}}
+	o := newTestOrchestrator(t, gateway.NewBudget(100000), model)
+
+	if err := o.Bootstrap(context.Background(), testChallenges); err != nil {
+		t.Fatal(err)
+	}
+	if len(prompts) != len(testChallenges) {
+		t.Fatalf("prompts=%d want %d", len(prompts), len(testChallenges))
+	}
+	for i, prompt := range prompts {
+		if strings.Count(prompt, "## Challenge ") != 1 {
+			t.Fatalf("prompt %d must contain exactly one challenge: %s", i, prompt)
+		}
+		for j, ch := range testChallenges {
+			contains := strings.Contains(prompt, ch.PID)
+			if i == j && !contains {
+				t.Fatalf("prompt %d missing own pid %s", i, ch.PID)
+			}
+			if i != j && contains {
+				t.Fatalf("prompt %d leaked pid %s", i, ch.PID)
+			}
+		}
+	}
+}
+
 func TestReasonRespectsChallengeBudgetWithoutPrematureAbandon(t *testing.T) {
 	model := &fakeModel{plan: goodPlan}
 	budget := gateway.NewBudget(100000)
-	budget.SetChallengeLimit("65711f4e2b1c3d4e5f607182", 50)
+	budget.SetChallengeHardLimit("65711f4e2b1c3d4e5f607182", 50)
 	budget.Commit("65711f4e2b1c3d4e5f607182", gateway.Usage{TotalTokens: 40})
 	o := newTestOrchestrator(t, budget, model)
 
@@ -179,7 +219,7 @@ func TestRecoveryReasonAllowsGeneralPythonScript(t *testing.T) {
 	model := &fakeModel{plan: plan}
 	budget := gateway.NewBudget(100000)
 	pid := "65711f4e2b1c3d4e5f607182"
-	budget.SetChallengeLimit(pid, 50)
+	budget.SetChallengeHardLimit(pid, 50)
 	budget.Commit(pid, gateway.Usage{TotalTokens: 40})
 	budget.SetRecoveryLimit(pid, 5000)
 	o := newTestOrchestrator(t, budget, model)

@@ -25,6 +25,8 @@ type ChallengeVerdict struct {
 
 // PlannedIntent is one model-proposed intent.
 type PlannedIntent struct {
+	ID        string          `json:"id,omitempty"`
+	DependsOn []string        `json:"depends_on,omitempty"`
 	Direction string          `json:"direction"` // explore | reason | submit
 	Kind      string          `json:"kind"`
 	Payload   json.RawMessage `json:"payload"`
@@ -33,6 +35,7 @@ type PlannedIntent struct {
 
 var validVerdicts = map[string]bool{"continue": true, "solved": true, "abandon": true}
 var validDirections = map[string]bool{"explore": true, "reason": true, "submit": true}
+var validActionKinds = map[string]bool{"run_tool": true, "read_evidence": true, "tool_schema": true, "remember": true, "recall": true}
 
 // ParsePlan decodes a model response under the strict schema: unknown fields
 // and invalid enum values are rejected so bad outputs never silently poison
@@ -67,11 +70,53 @@ func ParsePlan(data []byte) (*ModelPlan, error) {
 			if pi.Kind == "" {
 				return nil, fmt.Errorf("gateway: challenge[%d].intent[%d] missing kind", i, j)
 			}
+			if !validActionKinds[pi.Kind] {
+				return nil, fmt.Errorf("gateway: challenge[%d].intent[%d] bad kind %q", i, j, pi.Kind)
+			}
 			if len(pi.Payload) == 0 {
 				pi.Payload = json.RawMessage("{}")
 				cv.NewIntents[j] = pi
 			}
+			if err := validateActionPayload(pi.Kind, pi.Payload); err != nil {
+				return nil, fmt.Errorf("gateway: challenge[%d].intent[%d]: %w", i, j, err)
+			}
 		}
 	}
 	return &plan, nil
+}
+
+func validateActionPayload(kind string, raw json.RawMessage) error {
+	var p map[string]any
+	if err := json.Unmarshal(raw, &p); err != nil {
+		return fmt.Errorf("payload json: %w", err)
+	}
+	switch kind {
+	case "run_tool":
+		tool, _ := p["tool"].(string)
+		if tool == "" {
+			return fmt.Errorf("run_tool requires tool")
+		}
+		if _, ok := p["params"].(map[string]any); !ok {
+			return fmt.Errorf("run_tool requires params object")
+		}
+	case "read_evidence":
+		if _, ok := p["artifact_id"]; !ok {
+			if q, _ := p["query"].(string); q == "" {
+				return fmt.Errorf("read_evidence requires artifact_id or query")
+			}
+		}
+	case "tool_schema":
+		tool, _ := p["tool"].(string)
+		if tool == "" {
+			return fmt.Errorf("tool_schema requires tool")
+		}
+	case "remember":
+		content, _ := p["content"].(string)
+		if content == "" {
+			return fmt.Errorf("remember requires content")
+		}
+	case "recall":
+		// query or scope may be empty; recall then returns recent memories.
+	}
+	return nil
 }

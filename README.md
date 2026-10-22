@@ -108,7 +108,8 @@ export COBBLE_MODEL_BASE_URL="https://model.example.com/v1"
 export COBBLE_MODEL_API_KEY="your-api-key"
 export COBBLE_MODEL="deepseek-v4.1-flash"
 
-export COBBLE_TOKEN_BUDGET=100000
+# Optional soft cost monitoring threshold; never abandons work.
+export COBBLE_TOKEN_BUDGET=500000
 export COBBLE_ROUND_MINUTES=90
 ```
 
@@ -252,7 +253,8 @@ deploy/cobble.service
 | `COBBLE_MODEL_BASE_URL` | `https://api.deepseek.com` | OpenAI-compatible API base URL |
 | `COBBLE_MODEL_API_KEY` | 必填 | 模型 API key |
 | `COBBLE_MODEL` | `deepseek-v4.1-flash` | 模型名 |
-| `COBBLE_TOKEN_BUDGET` | `100000` | 一轮总 token 预算 |
+| `COBBLE_TOKEN_BUDGET` | `0` | 可选软成本监控阈值，达到后只提示，不触发 abandon |
+| `COBBLE_TOTAL_TOKEN_HARD_LIMIT` | 空 | 可选全局硬上限，仅成本/速率保护需要时设置 |
 | `COBBLE_MODEL_AUDIT_PATH` | `$COBBLE_WORKDIR/data/model-calls/model-calls.jsonl` | 模型完整会话审计日志 |
 
 ### 轮次配置
@@ -755,3 +757,24 @@ python3 -m compileall worker
 ```
 
 涉及 flag、grounding、模型调用、平台提交时，必须增加或更新对应测试，并至少跑一次四题 mock 端到端测试。
+
+
+## P0 Harness Enhancements
+
+Cobble now includes DSH-inspired P0 harness patterns without adding a Node/DSH
+runtime:
+
+- append-only session events under `data/sessions/<session_id>/events.jsonl`;
+- immutable artifact/chunk indexing for raw tool stdout/stderr;
+- `read_evidence` action for exact raw evidence slices;
+- `tool_schema` action for exact on-demand tool schema lookup;
+- token-estimated context folding and evidence handles in prompts;
+- duplicate action suppression, no-yield tracking, and stagnation warnings;
+- model-call and tool-yield metrics in SQLite schema v4.
+
+See `docs/P0_DSH_PATTERN_ENHANCEMENTS.md` for details.
+
+
+## P1/P2 Advanced Harness
+
+P1/P2 harness extensions are documented in `docs/P1_P2_ADVANCED_HARNESS.md`.
