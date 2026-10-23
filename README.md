@@ -19,7 +19,7 @@ Cobble 是一个面向 1 vCPU / 1 GB 内存比赛环境的自主 CTF Agent。它
 - [环境变量](#环境变量)
 - [状态机与数据流](#状态机与数据流)
 - [工具沙箱与白名单](#工具沙箱与白名单)
-- [Flag 判断与提交策略](flag-判断与提交策略)
+- [Flag 判断与提交策略](#flag-判断与提交策略)
 - [模型会话记录](#模型会话记录)
 - [运行数据与排查](#运行数据与排查)
 - [模拟环境测试](#模拟环境测试)
@@ -69,32 +69,29 @@ Cobble 由五层组成：
 
 ## 快速开始
 
-以下命令默认在 Linux 项目根目录执行。
+> 构建、运行、测试和排查都应在远程 Linux 服务器执行；Windows 本地目录只用于同步和查看代码。以下命令默认在 Linux 项目根目录运行。
 
 ### 1. 准备依赖
 
 需要：
 
-- Go 1.26+
-- Python 3.12（离线包内置 `tools/python`）
-- SQLite
-- 比赛环境可用的分析工具（见 `tools/manifest.json`）
+- Go 1.26+；
+- Python 3.12；
+- SQLite；
+- 比赛环境可用的分析工具（见 `tools/manifest.json`）。
 
-项目内置的远端开发环境工具链位于：
+项目远端开发环境通常已内置以下工具链，`start.sh` 会优先使用它们：
 
-```bash
+```text
 tools/bin/go
 tools/bin/python
 ```
 
-Python 3.12 的完整离线包清单见
-[`tools/python-requirements.txt`](tools/python-requirements.txt)，精确锁定结果见
-[`tools/python-freeze.txt`](tools/python-freeze.txt)。安装后的运行时位于
-`tools/python`，包含 PWN/REV、Crypto、Web、Forensics/Stego 和 Python 字节码分析库。
+Python 3.12 的完整离线包清单见 [`tools/python-requirements.txt`](tools/python-requirements.txt)，精确锁定结果见 [`tools/python-freeze.txt`](tools/python-freeze.txt)。安装后的运行时位于 `tools/python`，包含 PWN/REV、Crypto、Web、Forensics/Stego 和 Python 字节码分析库。
 
 ### 2. 配置环境变量
 
-建议将私密配置保存为 `cobble.env`。该文件已被 `.gitignore` 忽略。
+私密配置保存为项目根目录下的 `cobble.env`，该文件已被 `.gitignore` 忽略：
 
 ```bash
 cp deploy/cobble.env.example cobble.env
@@ -102,73 +99,112 @@ chmod 600 cobble.env
 vi cobble.env
 ```
 
-最小配置示例：
+必须配置：
 
 ```bash
-export COBBLE_PLATFORM_URL="https://contest.example.com"
-export COBBLE_UID="your-uid"
-export COBBLE_PASSWORD="your-password"
+COBBLE_PLATFORM_URL=https://contest.example.com
+COBBLE_UID=your-uid
+COBBLE_PASSWORD=your-password
 
-export COBBLE_MODEL_BASE_URL="https://model.example.com/v1"
-export COBBLE_MODEL_API_KEY="your-api-key"
-export COBBLE_MODEL="deepseek-v4.1-flash"
-
-# Optional soft cost monitoring threshold; never abandons work.
-export COBBLE_TOKEN_BUDGET=500000
-export COBBLE_ROUND_MINUTES=90
+COBBLE_MODEL_BASE_URL=https://api.deepseek.com
+COBBLE_MODEL_API_KEY=your-api-key
+COBBLE_MODEL=deepseek-v4.1-flash
 ```
 
-### 3. 构建
+`start.sh` 会自动补齐工作目录、数据库、状态文件、日志、cookie、审计文件和 Python/Go 解释器路径；只有部署目录或运行参数与默认值不同时才需要覆盖。
+
+### 3. 检查配置和平台连通性
 
 ```bash
-tools/bin/go build -trimpath -ldflags="-s -w" -o bin/cobble ./cmd/cobble
+./start.sh check
 ```
 
-产物：
+该命令会校验必填变量、worker/工具/技能文件、Python 和 Go 工具链，按需构建 `bin/cobble`，然后调用 `platform-check` 验证平台登录和题目列表。
+
+### 4. 一键启动
+
+```bash
+./start.sh
+```
+
+默认行为：
+
+- 按需构建 `bin/cobble`；
+- 以前台方式启动 `selfheal run`；
+- 正式运行数据写入 `data/`；
+- Ctrl+C 可停止前台进程。
+
+需要后台运行：
+
+```bash
+./start.sh --daemon
+./start.sh status
+./start.sh logs
+./start.sh stop
+```
+
+调试时直接运行一轮普通 agent，不启用 self-heal：
+
+```bash
+./start.sh run
+```
+
+常用命令：
+
+| 命令 | 作用 |
+|---|---|
+| `./start.sh` / `./start.sh start` | 前台启动 self-heal 自治运行 |
+| `./start.sh --daemon` | 后台启动 self-heal |
+| `./start.sh run` / `./start.sh debug` | 前台直接运行一轮 `run` |
+| `./start.sh check` | 配置检查 + 构建 + 平台连通性检查 |
+| `./start.sh build` | 仅构建 `bin/cobble` |
+| `./start.sh status` | 查看进程、心跳、数据库、日志状态 |
+| `./start.sh logs` | 查看最近日志，默认 100 行 |
+| `./start.sh stop` | 停止 `--daemon` 启动的进程 |
+| `./start.sh restart` | 重启后台 self-heal 进程 |
+
+默认运行文件：
 
 ```text
-bin/cobble
+data/cobble.db
+data/state.json
+data/logs/cobble.log
+data/model-calls/model-calls.jsonl
+data/selfheal/
+data/tool-logs/
 ```
 
-### 4. 平台连通性检查
+### 5. 手动执行（排查时）
+
+`start.sh` 最终执行的 Go 命令等价于：
 
 ```bash
-set -a
-. ./cobble.env
-set +a
-
 bin/cobble \
-  -db cobble.db \
-  -state state.json \
+  -db data/cobble.db \
+  -state data/state.json \
   -worker worker/main.py \
   -tools tools/manifest.json \
   -skills skills/manifest.json \
-  platform-check
+  -python tools/bin/python \
+  selfheal run
 ```
 
-成功时会输出题目 ID、分数和标题。
-
-### 5. 启动一轮自主解题
+普通调试单轮：
 
 ```bash
-set -a
-. ./cobble.env
-set +a
-
-export COBBLE_WORKDIR="$PWD"
-
 bin/cobble \
-  -db cobble.db \
-  -state state.json \
+  -db data/cobble.db \
+  -state data/state.json \
   -worker worker/main.py \
   -tools tools/manifest.json \
   -skills skills/manifest.json \
+  -python tools/bin/python \
   run
 ```
 
-一轮结束时，SQLite 中会保留完整状态，便于复盘和崩溃恢复。
-
 ## 构建与测试
+
+以下命令只在远程 Linux 开发环境执行。
 
 ### Go 测试
 
@@ -210,23 +246,15 @@ tools/bin/cobble-toolcheck
 
 ## 运行方式
 
-### 手动运行一轮
+推荐统一通过 `start.sh` 管理运行。脚本会加载 `cobble.env`、补齐默认路径、按需构建，并保留完整运行数据。
 
-适用于调试：
-
-```bash
-bin/cobble ... run
-```
-
-### Supervisor 运行
-
-调试阶段结束后，为当前比赛轮次启动全托管自修复模式：
+### 前台 Supervisor 运行
 
 ```bash
-./deploy/run-native.sh
+./start.sh
 ```
 
-特点：
+默认进入 `selfheal run`。特点：
 
 - 进程异常退出、心跳停滞、连续工具失败、error/warning 洪水和模型调用异常会创建 incident；
 - 收集 agent/session/model audit、SQLite 错误记录和相关源码，发送给现有模型通道诊断；
@@ -236,24 +264,85 @@ bin/cobble ... run
 - 重启复用同一个 SQLite 状态和 `COBBLE_ROUND_DEADLINE`，不会重置 90 分钟；
 - 已 accepted 的 flag 不会重复提交。
 
-正常修复记录位于 `data/selfheal/`，incident 和 patch 验证结果同时写入 SQLite 的
-`selfheal_incidents` 与 `selfheal_repairs` 表。
+正常修复记录位于 `data/selfheal/`，incident 和 patch 验证结果同时写入 SQLite 的 `selfheal_incidents` 与 `selfheal_repairs` 表。
 
-监控只读取 bounded 日志尾部，不把全量日志常驻内存。m5 压测中 self-heal
-supervisor RSS 约 13MB；代码修复前会先停止 agent/worker，candidate build
-额外限制为 512MB，可用内存低于 200MB 时只执行保守重启。
+监控只读取 bounded 日志尾部，不把全量日志常驻内存。m5 压测中 self-heal supervisor RSS 约 13MB；代码修复前会先停止 agent/worker，candidate build 额外限制为 512MB，可用内存低于 200MB 时只执行保守重启。
+
+### 后台运行
+
+```bash
+./start.sh --daemon
+./start.sh status
+./start.sh logs
+./start.sh restart
+./start.sh stop
+```
+
+后台 PID 默认写入 `data/cobble-supervisor.pid`，标准输出和错误日志默认写入 `data/logs/cobble.log`。`stop` 和 `restart` 只管理由 `--daemon` 启动并带有 PID 文件的进程。
+
+### 调试单轮
+
+调试普通 agent 或定位自愈行为时，不启用 supervisor：
+
+```bash
+./start.sh run
+```
+
+该模式仍是完整的一轮自治解题流程，只是进程退出后不会自动诊断和修复。
+
+### 手动运行与兼容入口
+
+原来的一键入口：
+
+```bash
+./deploy/run-native.sh
+```
+
+现在只是 `./start.sh` 的兼容包装，参数会原样转发。
+
+完全手动运行：
+
+```bash
+bin/cobble \
+  -db data/cobble.db \
+  -state data/state.json \
+  -worker worker/main.py \
+  -tools tools/manifest.json \
+  -skills skills/manifest.json \
+  -python tools/bin/python \
+  selfheal run
+```
 
 ### systemd 运行
 
-参考：
+参考 [`deploy/cobble.service`](deploy/cobble.service)。生产部署建议设置：
 
-```text
-deploy/cobble.service
+```ini
+Environment=COBBLE_ENV_FILE=/etc/cobble/env
+ExecStart=/opt/cobble/start.sh --no-build
 ```
 
-可以根据部署路径修改 `WorkingDirectory`、`EnvironmentFile` 和 `ExecStart`。
+`WorkingDirectory`、`EnvironmentFile` 和数据目录可按部署路径调整。
 
 ## 环境变量
+
+### 启动脚本配置
+
+| 变量 | 默认值 | 说明 |
+|---|---:|---|
+| `COBBLE_ENV_FILE` | `./cobble.env` | 环境文件路径；也可用 `./start.sh --env FILE` |
+| `COBBLE_BIN` | `bin/cobble` | Go 二进制路径 |
+| `COBBLE_WORKDIR` | 项目根目录 | 可写工作目录 |
+| `COBBLE_DB` | `$COBBLE_WORKDIR/data/cobble.db` | SQLite 数据库 |
+| `COBBLE_STATE` | `$COBBLE_WORKDIR/data/state.json` | 心跳状态文件 |
+| `COBBLE_WORKER` | `worker/main.py` | Python worker 入口 |
+| `COBBLE_TOOLS` | `tools/manifest.json` | 工具白名单 |
+| `COBBLE_SKILLS` | `skills/manifest.json` | 技能卡片 |
+| `COBBLE_PYTHON` | 自动探测 | 优先 `tools/bin/python` |
+| `COBBLE_GO` | 自动探测 | 优先 `tools/bin/go` |
+| `COBBLE_PID_FILE` | `$COBBLE_WORKDIR/data/cobble-supervisor.pid` | 后台进程 PID |
+| `COBBLE_LOG_FILE` | `$COBBLE_WORKDIR/data/logs/cobble.log` | 后台标准输出日志 |
+| `COBBLE_TAIL_LINES` | `100` | `./start.sh logs` 显示行数 |
 
 ### 平台配置
 
@@ -262,12 +351,12 @@ deploy/cobble.service
 | `COBBLE_PLATFORM_URL` | 必填 | 比赛平台 base URL |
 | `COBBLE_UID` | 必填 | 平台用户名 |
 | `COBBLE_PASSWORD` | 必填 | 平台密码 |
-| `COBBLE_PLATFORM_PROBLEM_TYPE` | 空 | 平台题目类型 |
+| `COBBLE_PLATFORM_PROBLEM_TYPE` | `CTF` | 平台题目类型 |
 | `COBBLE_PLATFORM_LOGIN_PATH` | `/api/login` | 登录接口路径 |
 | `COBBLE_PLATFORM_LIST_PATH` | `/api/challenge/list` | 题目列表接口 |
 | `COBBLE_PLATFORM_QUERY_PATH` | `/api/challenge/query` | 题目详情接口 |
 | `COBBLE_PLATFORM_SUBMIT_PATH` | `/api/challenge/submit_flag` | flag 提交接口 |
-| `COBBLE_COOKIE_PATH` | `cookies.json` | 登录 cookie 持久化路径 |
+| `COBBLE_COOKIE_PATH` | `$COBBLE_WORKDIR/data/cookies.json` | 登录 cookie 持久化路径 |
 | `COBBLE_ALLOW_HOSTS` | 空 | 附件下载额外允许的 host 白名单 |
 
 ### 模型配置
@@ -277,10 +366,12 @@ deploy/cobble.service
 | `COBBLE_MODEL_BASE_URL` | `https://api.deepseek.com` | OpenAI-compatible API base URL |
 | `COBBLE_MODEL_API_KEY` | 必填 | 模型 API key |
 | `COBBLE_MODEL` | `deepseek-v4.1-flash` | 模型名 |
-| `COBBLE_TOKEN_BUDGET` | `0` | 可选软成本监控阈值，达到后只提示，不触发 abandon |
-| `COBBLE_TOTAL_TOKEN_HARD_LIMIT` | 空 | 可选全局硬上限，仅成本/速率保护需要时设置 |
-| `COBBLE_MODEL_AUDIT_PATH` | `$COBBLE_WORKDIR/data/model-calls/model-calls.jsonl` | 模型完整会话审计日志 |
 | `COBBLE_MAX_OUTPUT_TOKENS` | `131072` | 解题规划模型的单次最大输出 token |
+| `COBBLE_BOOTSTRAP_CONCURRENCY` | `6` | bootstrap 阶段并发题目数 |
+| `COBBLE_PARALLEL_REASONS` | `4` | 题目级并行 reason 数 |
+| `COBBLE_TOKEN_BUDGET` | `0` | 可选软成本监控阈值，达到后只提示，不触发 abandon |
+| `COBBLE_TOTAL_TOKEN_HARD_LIMIT` | 空 | 可选全局硬上限，仅在成本保护需要时设置 |
+| `COBBLE_MODEL_AUDIT_PATH` | `$COBBLE_WORKDIR/data/model-calls/model-calls.jsonl` | 模型完整会话审计日志 |
 
 ### 轮次配置
 
@@ -288,16 +379,18 @@ deploy/cobble.service
 |---|---:|---|
 | `COBBLE_ROUND_MINUTES` | `90` | 一轮时长 |
 | `COBBLE_ROUND_SECONDS` | 空 | 如果设置，则覆盖分钟配置，便于测试 |
-| `COBBLE_WORKDIR` | 当前目录 | 附件、工具输出、审计日志的根目录 |
-| `COBBLE_PYTHON` | `python3` | Worker Python 解释器 |
+| `COBBLE_ROUND_DEADLINE` | 空 | RFC3339 时间；重启时复用原 deadline |
 
 ### Self-Heal 配置
 
 | 变量 | 默认值 | 说明 |
 |---|---:|---|
+| `COBBLE_SELFHEAL_LOG_DIR` | `$COBBLE_WORKDIR/data/selfheal` | 自愈记录目录 |
 | `COBBLE_HEARTBEAT_TIMEOUT` | `120s` | 心跳过期时间 |
 | `COBBLE_SELFHEAL_STALL_TIMEOUT` | `180s` | 有工作量但无进展的停滞阈值 |
+| `COBBLE_SELFHEAL_POLL_INTERVAL` | `2s` | supervisor 轮询间隔 |
 | `COBBLE_SELFHEAL_ERROR_WINDOW` | `10m` | 错误统计窗口 |
+| `COBBLE_SELFHEAL_DEDUPE_WINDOW` | `10m` | incident 去重窗口 |
 | `COBBLE_SELFHEAL_ERROR_THRESHOLD` | `20` | 去重后的 error/warning 洪水阈值 |
 | `COBBLE_SELFHEAL_CONSECUTIVE_FAILURES` | `5` | 连续失败 intent 阈值 |
 | `COBBLE_SELFHEAL_MAX_INCIDENTS` | `6` | 单轮最多 incident 数 |
@@ -305,6 +398,7 @@ deploy/cobble.service
 | `COBBLE_SELFHEAL_TOKEN_BUDGET` | `120000` | 自修复软 token 预算 |
 | `COBBLE_SELFHEAL_TOKEN_HARD_LIMIT` | `150000` | 自修复硬 token 上限 |
 | `COBBLE_SELFHEAL_INCIDENT_TOKEN_LIMIT` | `32000` | 单 incident token 上限 |
+| `COBBLE_SELFHEAL_MAX_OUTPUT_TOKENS` | `8192` | 单次诊断最大输出 token |
 | `COBBLE_SELFHEAL_CONTEXT_BYTES` | `16384` | 诊断上下文上限 |
 | `COBBLE_SELFHEAL_BUILD_MEMORY_KB` | `524288` | candidate build 内存上限 |
 | `COBBLE_SELFHEAL_DIAGNOSE` | `1` | 是否启用模型诊断和代码修复 |
@@ -657,7 +751,7 @@ export COBBLE_UID=cobble
 export COBBLE_PASSWORD=pw
 ```
 
-然后运行 `bin/cobble ... run`。
+然后运行 `./start.sh run`，或按需手工调用 `bin/cobble ... run`。
 
 ### 自动化端到端
 
@@ -668,9 +762,9 @@ export COBBLE_PASSWORD=pw
 
 ### 建议每次代码优化后验证
 
-- `go test ./...`
-- `go vet ./...`
-- `python3 -m compileall worker`
+- `tools/bin/go test ./...`
+- `tools/bin/go vet ./...`
+- `tools/bin/python -m compileall -q worker`
 - 四题 mock 全部 accepted
 - 全部 accepted 后触发早停
 - `model-calls.jsonl` 中能看到完整 prompt/response/耗时/attempts
@@ -802,6 +896,7 @@ worker/                   Python one-shot worker
 worker/handlers/          具体工具 handler
 tools/manifest.json       工具白名单和 schema
 skills/manifest.json      技能卡片
+start.sh                  一键启动、检查、后台管理和日志入口
 scripts/                  mock、测试和运维脚本
 deploy/                   native/systemd/Docker 部署
 data/                     运行期附件、工具日志、模型审计日志
@@ -810,34 +905,30 @@ runs/                     本地测试运行目录，已忽略
 
 ## 开发约定
 
-修改代码后建议执行：
+所有修改、格式化、编译、测试和排查都必须在远程 Linux 服务器执行，Windows 本地只同步和检索代码。修改代码后建议执行：
 
 ```bash
 tools/bin/gofmt -w <changed .go files>
 tools/bin/go test ./...
 tools/bin/go vet ./...
-python3 -m compileall worker
+tools/bin/python -m compileall -q worker
 ```
 
 涉及 flag、grounding、模型调用、平台提交时，必须增加或更新对应测试，并至少跑一次四题 mock 端到端测试。
 
+## Harness 增强
 
-## P0 Harness Enhancements
+Cobble 已内置 DSH-inspired harness 模式，不引入 Node/DSH 运行时：
 
-Cobble now includes DSH-inspired P0 harness patterns without adding a Node/DSH
-runtime:
+- `data/sessions/<session_id>/events.jsonl` 追加式会话事件；
+- 对原始 stdout/stderr 建立不可变 artifact/chunk 索引；
+- `read_evidence` 精确读取原始证据切片；
+- `tool_schema` 按需查询工具 schema；
+- prompt 中使用 token 估算、context folding 和 evidence handle；
+- 重复 action 抑制、no-yield tracking、stagnation warning；
+- SQLite schema v4 记录 model-call 和 tool-yield 指标。
 
-- append-only session events under `data/sessions/<session_id>/events.jsonl`;
-- immutable artifact/chunk indexing for raw tool stdout/stderr;
-- `read_evidence` action for exact raw evidence slices;
-- `tool_schema` action for exact on-demand tool schema lookup;
-- token-estimated context folding and evidence handles in prompts;
-- duplicate action suppression, no-yield tracking, and stagnation warnings;
-- model-call and tool-yield metrics in SQLite schema v4.
+详见：
 
-See `docs/P0_DSH_PATTERN_ENHANCEMENTS.md` for details.
-
-
-## P1/P2 Advanced Harness
-
-P1/P2 harness extensions are documented in `docs/P1_P2_ADVANCED_HARNESS.md`.
+- [`docs/P0_DSH_PATTERN_ENHANCEMENTS.md`](docs/P0_DSH_PATTERN_ENHANCEMENTS.md)
+- [`docs/P1_P2_ADVANCED_HARNESS.md`](docs/P1_P2_ADVANCED_HARNESS.md)

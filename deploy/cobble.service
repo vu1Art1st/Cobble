@@ -10,7 +10,13 @@ Type=simple
 User=cobble
 WorkingDirectory=/opt/cobble
 EnvironmentFile=/etc/cobble/env
-ExecStart=/opt/cobble/bin/cobble -db /var/lib/cobble/cobble.db -state /var/lib/cobble/state.json selfheal run
+Environment=COBBLE_ENV_FILE=/etc/cobble/env
+Environment=COBBLE_WORKDIR=/var/lib/cobble
+Environment=COBBLE_DB=/var/lib/cobble/cobble.db
+Environment=COBBLE_STATE=/var/lib/cobble/state.json
+Environment=COBBLE_PID_FILE=/var/lib/cobble/cobble-supervisor.pid
+Environment=COBBLE_LOG_FILE=/var/lib/cobble/cobble.log
+ExecStart=/opt/cobble/start.sh --no-build
 ExecStartPost=/bin/sh -c 'for i in $(seq 1 30); do test -f /var/lib/cobble/state.json && exit 0; sleep 1; done; exit 1'
 # Self-heal owns heartbeat and restart inside the round. systemd only retries
 # supervisor-level failures; a clean round exit must not start a new round.
