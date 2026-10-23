@@ -319,6 +319,18 @@ func main() {
 				maxOutputTokens = n
 			}
 		}
+		parallelReasons := 4
+		if v := os.Getenv("COBBLE_PARALLEL_REASONS"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				parallelReasons = n
+			}
+		}
+		bootstrapConcurrency := 6
+		if v := os.Getenv("COBBLE_BOOTSTRAP_CONCURRENCY"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				bootstrapConcurrency = n
+			}
+		}
 		mach := &state.Machine{
 			Platform: pc,
 			Board:    bb,
@@ -333,7 +345,8 @@ func main() {
 				Progress:  progress,
 				Heartbeat: hb,
 
-				MaxOutputTokens: maxOutputTokens,
+				BootstrapConcurrency: bootstrapConcurrency,
+				MaxOutputTokens:      maxOutputTokens,
 			},
 			Exec: &worker.Executor{
 				Opts: worker.ExecutorOptions{
@@ -346,12 +359,14 @@ func main() {
 				Logger:  logger,
 			},
 			Cfg: state.MachineConfig{
-				Workdir:           workdir,
-				RoundDuration:     roundDuration,
-				RoundDeadline:     roundDeadline,
-				WrapUpLead:        5 * time.Minute,
-				PollInterval:      2 * time.Second,
-				MaxReasonPerRound: 64,
+				Workdir:              workdir,
+				RoundDuration:        roundDuration,
+				RoundDeadline:        roundDeadline,
+				WrapUpLead:           5 * time.Minute,
+				PollInterval:         2 * time.Second,
+				MaxReasonPerRound:    64,
+				MaxIdleReasonRetries: 64,
+				ParallelReasons:      parallelReasons,
 			},
 			Logger:    logger,
 			Session:   sessionLog,

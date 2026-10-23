@@ -47,6 +47,17 @@ func (e *Executor) ExecuteOne(ctx context.Context) (blackboard.Intent, bool, err
 	if e.RejectNonWhitelisted(it) {
 		return it, true, nil
 	}
+	if it.Kind == "run_tool" {
+		normalized, err := e.normalizeRunToolIntent(it)
+		if err != nil {
+			_ = e.Board.FailIntent(it.ID, "tool schema preflight: "+err.Error())
+			if e.Session != nil {
+				_ = e.Session.Append("tool/failed", it.ChallengeID, map[string]any{"intent_id": it.ID, "stage": "preflight", "error": err.Error()})
+			}
+			return it, true, nil
+		}
+		it = normalized
+	}
 	switch it.Kind {
 	case "read_evidence":
 		e.executeReadEvidence(it)
@@ -151,6 +162,104 @@ func (e *Executor) optsFor(it blackboard.Intent) execOpts {
 	o.cpuSec = int64(tool.TimeoutS)
 	o.timeout = time.Duration(tool.TimeoutS) * time.Second
 	return o
+}
+
+func (e *Executor) normalizeRunToolIntent(it blackboard.Intent) (blackboard.Intent, error) {
+	var outer struct {
+		Tool   string         `json:"tool"`
+		Params map[string]any `json:"params"`
+	}
+	if err := json.Unmarshal([]byte(it.Payload), &outer); err != nil || outer.Tool == "" {
+		return it, fmt.Errorf("requires {tool, params}")
+	}
+	tool, ok := e.Opts.Tools.Lookup(outer.Tool)
+	if !ok {
+		return it, fmt.Errorf("unknown tool %q", outer.Tool)
+	}
+	if outer.Params == nil {
+		outer.Params = map[string]any{}
+	}
+	aliases := map[string]string{
+		"file": "path", "ffile": "path", "filename": "path", "archive_path": "archive",
+		"output_dir": "dest", "output": "dest", "destination": "dest",
+	}
+	for from, to := range aliases {
+		if _, exists := outer.Params[to]; !exists {
+			if v, ok := outer.Params[from]; ok {
+				outer.Params[to] = v
+			}
+		}
+	}
+	if outer.Tool == "unzip" || outer.Tool == "seven_zip" {
+		if _, ok := outer.Params["archive"]; !ok {
+			if v, ok := outer.Params["path"]; ok {
+				outer.Params["archive"] = v
+			}
+		}
+		if _, ok := outer.Params["action"]; !ok {
+			if list, ok := outer.Params["list"].(bool); ok && list {
+				outer.Params["action"] = "list"
+			} else if _, ok := outer.Params["dest"]; ok {
+				outer.Params["action"] = "extract"
+			} else {
+				outer.Params["action"] = "list"
+			}
+		}
+	}
+	if outer.Tool == "python_script" {
+		if _, ok := outer.Params["code"]; !ok {
+			if v, ok := outer.Params["script"]; ok {
+				outer.Params["code"] = v
+			}
+		}
+	}
+	if rawArgs, ok := outer.Params["args"]; ok {
+		var args []string
+		switch v := rawArgs.(type) {
+		case []any:
+			for _, item := range v {
+				args = append(args, fmt.Sprint(item))
+			}
+		case string:
+			args = strings.Fields(v)
+		}
+		for i := 0; i+1 < len(args); i++ {
+			switch args[i] {
+			case "-r":
+				outer.Params["path"] = args[i+1]
+			case "-Y":
+				outer.Params["display_filter"] = args[i+1]
+			case "-z":
+				if strings.Contains(args[i+1], "io,phs") {
+					outer.Params["mode"] = "protocol-hierarchy"
+				}
+			}
+		}
+	}
+	if outer.Tool == "tshark" {
+		if v, ok := outer.Params["mode"]; !ok || fmt.Sprint(v) == "" {
+			if _, hasFields := outer.Params["fields"]; hasFields {
+				outer.Params["mode"] = "fields"
+			} else {
+				outer.Params["mode"] = "display"
+			}
+		}
+	}
+	var schema struct {
+		Required []string `json:"required"`
+	}
+	if len(tool.InputSchema) > 0 {
+		if err := json.Unmarshal(tool.InputSchema, &schema); err == nil {
+			for _, key := range schema.Required {
+				if v, ok := outer.Params[key]; !ok || v == nil || fmt.Sprint(v) == "" {
+					return it, fmt.Errorf("tool %s missing required param %q", outer.Tool, key)
+				}
+			}
+		}
+	}
+	payload, _ := json.Marshal(map[string]any{"tool": outer.Tool, "params": outer.Params})
+	it.Payload = string(payload)
+	return it, nil
 }
 
 // RejectNonWhitelisted fails intents whose tool is not in the manifest. It is
