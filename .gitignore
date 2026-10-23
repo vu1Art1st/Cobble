@@ -38,3 +38,7 @@ tools/rootfs/
 # Runtime root and release output.
 var/
 dist/
+
+# Local fixture and static CLI caches.
+scripts/fixtures/
+tools/opt/static-cli/
