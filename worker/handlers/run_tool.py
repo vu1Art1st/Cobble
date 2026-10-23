@@ -516,6 +516,18 @@ def _archive_action(params: dict) -> str:
     return "list" if params.get("list_only", True) else "extract"
 
 
+def _default_extract_dir(archive_path: str) -> Path:
+    stem = Path(archive_path).stem or "archive"
+    safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._-") or "archive"
+    return _safe_path(f"data/extracted/{safe_stem}")
+
+
+def _extract_dest(params: dict, archive_path: str) -> Path:
+    dest = _safe_path(params.get("dest") or str(_default_extract_dir(archive_path).relative_to(_workdir())))
+    dest.mkdir(parents=True, exist_ok=True)
+    return dest
+
+
 def _argv_unzip(params: dict) -> list[str]:
     path = _archive_path(params)
     action = _archive_action(params)
@@ -526,8 +538,7 @@ def _argv_unzip(params: dict) -> list[str]:
         return ["-l", *password, path]
     if action == "test":
         return ["-t", *password, path]
-    dest = _safe_path(params.get("dest") or ".")
-    dest.mkdir(parents=True, exist_ok=True)
+    dest = _extract_dest(params, path)
     return ["-o", *password, path, "-d", str(dest)]
 
 
@@ -538,14 +549,18 @@ def _argv_seven_zip(params: dict) -> list[str]:
     if params.get("password"):
         argv.append("-p" + _safe_text(str(params["password"]), "password"))
     if action == "extract":
-        dest = _safe_path(params.get("dest") or ".")
-        dest.mkdir(parents=True, exist_ok=True)
+        dest = _extract_dest(params, path)
         argv.append("-o" + str(dest))
     return argv
 
 
 def _argv_tar(params: dict) -> list[str]:
-    return ["-tf" if params.get("list_only", True) else "-xf", str(_safe_path(params["path"]))]
+    path = _archive_path(params)
+    action = _archive_action(params)
+    if action == "list":
+        return ["-tf", path]
+    dest = _extract_dest(params, path)
+    return ["-xf", path, "-C", str(dest)]
 
 
 def _argv_binwalk(params: dict) -> list[str]:
@@ -839,7 +854,7 @@ def run(tool_name: str, params: dict, manifest_path: str | None = None) -> dict:
             "sample_rows": rows[:5],
         })
     if tool_name == "tshark" and params.get("mode") == "objects":
-        dest = _safe_path(params.get("dest") or "tshark-objects")
+        dest = _safe_path(params.get("dest") or "data/tshark-objects")
         exported = sorted((p for p in dest.rglob("*") if p.is_file()), key=lambda p: str(p))
         names = [p.name for p in exported]
         rels = [str(p.relative_to(_workdir())) for p in exported if str(p).startswith(str(_workdir()))]
@@ -847,8 +862,10 @@ def run(tool_name: str, params: dict, manifest_path: str | None = None) -> dict:
         if rels:
             obj_facts.append("exported object paths: " + ", ".join(rels[:40]))
         summary = summary[:1] + obj_facts + summary[1:]
-    if tool_name in {"unzip", "seven_zip"} and params.get("action") == "extract":
-        arch_facts = _archive_result_summary(_safe_path(params.get("dest") or "."))
+    if tool_name in {"unzip", "seven_zip", "tar"} and params.get("action") == "extract":
+        archive = params.get("archive") or params.get("path") or ""
+        dest = _safe_path(params.get("dest") or str(_default_extract_dir(str(_safe_path(archive))).relative_to(_workdir())))
+        arch_facts = _archive_result_summary(dest)
         summary = summary[:1] + arch_facts + summary[1:]
     result: dict[str, Any] = {
         "tool": tool_name,
