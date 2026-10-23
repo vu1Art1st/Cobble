@@ -294,17 +294,27 @@ def _argv_strings(params: dict) -> list[str]:
 
 
 def _argv_xxd(params: dict) -> list[str]:
-    return ["-l", str(int(params.get("max_bytes", 4096))), str(_safe_path(params["path"]))]
+    offset = max(0, int(params.get("offset", 0)))
+    length = int(params.get("length", params.get("max_bytes", 4096)))
+    if length < 1 or length > 8 * 1024 * 1024:
+        raise ValueError("xxd length must be between 1 and 8388608")
+    return ["-s", str(offset), "-l", str(length), str(_safe_path(params["path"]))]
 
 
-READELF_MODES = {"-h", "-l", "-S", "-s", "-d", "-r", "-n", "-x"}
+READELF_MODES = {
+    "headers": "-h",
+    "sections": "-S",
+    "symbols": "-s",
+    "notes": "-n",
+}
 
 
 def _argv_readelf(params: dict) -> list[str]:
-    mode = params.get("mode", "-h")
-    if mode not in READELF_MODES:
+    mode = params.get("mode", "headers")
+    flag = mode if mode in {"-h", "-l", "-S", "-s", "-d", "-r", "-n", "-x"} else READELF_MODES.get(mode)
+    if not flag:
         raise ValueError(f"readelf mode not allowed: {mode!r}")
-    return [mode, str(_safe_path(params["path"]))]
+    return [flag, str(_safe_path(params["path"]))]
 
 
 def _argv_objdump(params: dict) -> list[str]:
@@ -334,14 +344,21 @@ def _argv_objdump(params: dict) -> list[str]:
     raise ValueError(f"objdump mode not allowed: {mode!r}")
 
 
-RABIN2_MODES = {"-I", "-i", "-l", "-s", "-z", "-e", "-E", "-S", "-H"}
+RABIN2_MODES = {
+    "info": "-I",
+    "imports": "-i",
+    "exports": "-E",
+    "sections": "-S",
+    "symbols": "-s",
+}
 
 
 def _argv_rabin2(params: dict) -> list[str]:
-    mode = params.get("mode", "-I")
-    if mode not in RABIN2_MODES:
+    mode = params.get("mode", "info")
+    flag = mode if mode in {"-I", "-i", "-l", "-s", "-z", "-e", "-E", "-S", "-H"} else RABIN2_MODES.get(mode)
+    if not flag:
         raise ValueError(f"rabin2 mode not allowed: {mode!r}")
-    return [mode, str(_safe_path(params["path"]))]
+    return [flag, str(_safe_path(params["path"]))]
 
 
 def _argv_radare2(params: dict) -> list[str]:
@@ -369,12 +386,41 @@ def _argv_radare2(params: dict) -> list[str]:
     return ["-c", ";".join(parts), str(_safe_path(params["path"]))]
 
 
+def _tshark_frame_filter(raw: str) -> str:
+    parts = []
+    for token in str(raw).split(","):
+        token = token.strip()
+        m = re.fullmatch(r"(\d+)(?:-(\d+))?", token)
+        if not m:
+            raise ValueError(f"invalid tshark frame_range token: {token!r}")
+        first = int(m.group(1))
+        last = int(m.group(2) or first)
+        if last < first:
+            raise ValueError(f"invalid tshark frame_range: {token!r}")
+        parts.append(f"frame.number == {first}" if first == last else f"(frame.number >= {first} && frame.number <= {last})")
+    if not parts:
+        raise ValueError("tshark frame_range must not be empty")
+    return "(" + " || ".join(parts) + ")"
+
+
 def _argv_tshark(params: dict) -> list[str]:
     path = str(_safe_path(params["path"]))
     mode = params.get("mode")
     if _canonical_contracts() and not mode:
         raise ValueError("tshark requires canonical mode")
     mode = mode or "display"
+
+    def combined_filter() -> str:
+        parts = []
+        flt = params.get("display_filter")
+        if not flt and not _canonical_contracts():
+            flt = params.get("filter")
+        if flt:
+            parts.append(_safe_filter(str(flt)))
+        if params.get("frame_range"):
+            parts.append(_tshark_frame_filter(str(params["frame_range"])))
+        return " && ".join(f"({p})" for p in parts)
+
     if mode == "fields":
         fields = params.get("fields")
         if not fields and not _canonical_contracts():
@@ -385,30 +431,44 @@ def _argv_tshark(params: dict) -> list[str]:
         for field in fields:
             field = _safe_filter(str(field))
             argv += ["-e", field]
-        flt = params.get("display_filter")
-        if not flt and not _canonical_contracts():
-            flt = params.get("filter")
+        flt = combined_filter()
         if flt:
-            argv += ["-Y", _safe_filter(str(flt))]
+            argv += ["-Y", flt]
         if params.get("limit"):
             argv += ["-c", str(max(1, min(int(params["limit"]), 5000)))]
         return argv
     if mode == "objects":
         dest = _safe_path(params.get("dest") or "tshark-objects")
         dest.mkdir(parents=True, exist_ok=True)
-        return ["-r", path, "--export-objects", f"http,{dest}"]
+        argv = ["-r", path]
+        flt = combined_filter()
+        if flt:
+            argv += ["-Y", flt]
+        argv += ["--export-objects", f"http,{dest}"]
+        return argv
     if mode == "protocol-hierarchy":
-        return ["-r", path, "-z", "io,phs"]
+        argv = ["-r", path]
+        flt = combined_filter()
+        if flt:
+            argv += ["-Y", flt]
+        argv += ["-z", "io,phs"]
+        return argv
     if mode == "conversations":
-        return ["-r", path, "-z", "conv,tcp"]
+        argv = ["-r", path]
+        flt = combined_filter()
+        if flt:
+            argv += ["-Y", flt]
+        argv += ["-z", "conv,tcp"]
+        return argv
     argv = [
         "-r", path,
         "-T", "fields", "-E", "separator=|",
         "-e", "frame.number", "-e", "_ws.col.Protocol", "-e", "_ws.col.Info",
         "-e", "http.authorization", "-e", "http.request.uri", "-e", "dns.qry.name",
     ]
-    if params.get("display_filter"):
-        argv += ["-Y", _safe_filter(params["display_filter"])]
+    flt = combined_filter()
+    if flt:
+        argv += ["-Y", flt]
     if params.get("limit"):
         argv += ["-c", str(max(1, min(int(params["limit"]), 5000)))]
     return argv
@@ -492,10 +552,17 @@ def _argv_capinfos(params: dict) -> list[str]:
 
 
 def _argv_upx(params: dict) -> list[str]:
-    mode = params.get("mode", "-t")
-    if mode not in ("-t", "-l", "-d"):
-        raise ValueError(f"upx mode must be -t/-l/-d, got {mode!r}")
-    return [mode, str(_safe_path(params["path"]))]
+    action = params.get("action")
+    if action is None and params.get("mode") in ("-t", "-l", "-d"):
+        return [str(params["mode"]), str(_safe_path(params["path"]))]
+    flag = {"test": "-t", "list": "-l", "unpack": "-d"}.get(action)
+    if not flag:
+        raise ValueError(f"upx action must be test/list/unpack, got {action!r}")
+    argv = [flag]
+    if action == "unpack" and params.get("dest"):
+        argv += ["-o", str(_safe_path(str(params["dest"])))]
+    argv.append(str(_safe_path(params["path"])))
+    return argv
 
 
 def _archive_path(params: dict) -> str:
@@ -564,7 +631,16 @@ def _argv_tar(params: dict) -> list[str]:
 
 
 def _argv_binwalk(params: dict) -> list[str]:
-    return [str(_safe_path(params["path"]))]
+    path = str(_safe_path(params["path"]))
+    mode = params.get("mode", "scan")
+    if mode == "scan":
+        return [path]
+    if mode == "extract":
+        dest_raw = params.get("dest") or f"data/extracted/binwalk-{Path(path).stem}"
+        dest = _safe_path(str(dest_raw))
+        dest.mkdir(parents=True, exist_ok=True)
+        return ["-e", "-C", str(dest), path]
+    raise ValueError(f"binwalk mode not allowed: {mode!r}")
 
 
 def _argv_exiftool(params: dict) -> list[str]:
@@ -579,7 +655,26 @@ def _argv_curl(params: dict) -> list[str]:
     url = _safe_text(params.get("url", ""), "url")
     if not url.startswith(("http://", "https://")):
         raise ValueError("curl only supports http/https")
-    return ["-sS", "--max-time", "20", "-o", "/dev/null", "-w", "%{http_code} %{size_download}", url]
+    method = str(params.get("method", "GET")).upper()
+    if method not in {"GET", "POST", "HEAD"}:
+        raise ValueError(f"curl method not allowed: {method!r}")
+    argv = ["-sS", "--max-time", "20", "-o", "/dev/null", "-w", "%{http_code} %{size_download}"]
+    if method == "HEAD":
+        argv.append("-I")
+    else:
+        argv += ["-X", method]
+    headers = params.get("headers") or []
+    if not isinstance(headers, list) or len(headers) > 32:
+        raise ValueError("curl headers must be a list of at most 32 strings")
+    for header in headers:
+        argv += ["-H", _safe_filter(str(header))]
+    data = params.get("data")
+    if data is not None:
+        if method != "POST":
+            raise ValueError("curl data is only allowed with POST")
+        argv += ["--data-binary", _safe_filter(str(data))]
+    argv.append(url)
+    return argv
 
 
 def _argv_log_analysis(params: dict) -> list[str]:
@@ -809,6 +904,11 @@ def run(tool_name: str, params: dict, manifest_path: str | None = None) -> dict:
     validate_params(tool, params)
     if params.get("path"):
         params["path"] = str(_safe_path(str(params["path"])))
+    if tool_name == "strings" and params.get("max_bytes") is not None:
+        requested = int(params["max_bytes"])
+        if requested < 1 or requested > 8 * 1024 * 1024:
+            raise ValueError("strings max_bytes must be between 1 and 8388608")
+        output_limit = min(output_limit, requested)
     if tool_name == "python_script":
         return _run_python_script(params, tool, run_id)
     if tool_name == "python_crypto":
