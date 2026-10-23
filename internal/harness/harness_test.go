@@ -69,3 +69,48 @@ func TestProgressSuppressesDuplicateAndTracksStagnation(t *testing.T) {
 		t.Fatal("expected stagnation summary")
 	}
 }
+
+type memoryProgressStore struct {
+	states map[string]ProgressState
+}
+
+func (m *memoryProgressStore) LoadProgress(pid string) (ProgressState, bool, error) {
+	state, ok := m.states[pid]
+	return state, ok, nil
+}
+
+func (m *memoryProgressStore) SaveProgress(pid string, state ProgressState) error {
+	if m.states == nil {
+		m.states = make(map[string]ProgressState)
+	}
+	m.states[pid] = state
+	return nil
+}
+
+func TestProgressSurvivesRestartAndRecordsEvidenceTimestamps(t *testing.T) {
+	store := &memoryProgressStore{}
+	first := NewProgress()
+	first.SetStore(store)
+	first.Allow("p1", "run_tool", `{"tool":"file","params":{}}`)
+	first.Allow("p1", "run_tool", `{"tool":"file","params":{}}`)
+	first.Observe("p1", "sig", false)
+	first.Observe("p1", "sig", true)
+
+	second := NewProgress()
+	second.SetStore(store)
+	state := second.Snapshot("p1")
+	if state.DuplicateHits != 1 || state.NoYieldStreak != 0 {
+		t.Fatalf("progress not restored: %+v", state)
+	}
+	if state.FirstEvidenceAt == 0 || state.LastEvidenceAt == 0 {
+		t.Fatalf("evidence timestamps missing: %+v", state)
+	}
+	if !state.Seen[stableActionSignatureForTest("run_tool", `{"tool":"file","params":{}}`)] {
+		t.Fatalf("seen action not restored: %+v", state.Seen)
+	}
+}
+
+func stableActionSignatureForTest(kind, payload string) string {
+	sig, _ := ActionSignature(kind, payload)
+	return sig
+}

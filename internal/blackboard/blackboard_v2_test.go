@@ -1,6 +1,7 @@
 package blackboard
 
 import (
+	"errors"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -146,5 +147,208 @@ func TestSelfHealIncidentDedup(t *testing.T) {
 	second, duplicate, err := b.UpsertSelfHealIncident(inc, 10*time.Minute)
 	if err != nil || !duplicate || second != first {
 		t.Fatalf("dedup id=%d duplicate=%v err=%v", second, duplicate, err)
+	}
+}
+
+func TestClaimSkipsStaleChallengeGeneration(t *testing.T) {
+	b, err := Open(filepath.Join(t.TempDir(), "generation.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	pid := "65711f4e2b1c3d4e5f607182"
+	if err := b.UpsertChallenge(Challenge{PID: pid, Title: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.AddChallengeIntent(pid, "explore", "run_tool", `{"tool":"file"}`, ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.db.Exec(`UPDATE challenges SET generation=2 WHERE pid=?`, pid); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := b.ClaimPending(); err != nil || ok {
+		t.Fatalf("stale generation claimed: ok=%v err=%v", ok, err)
+	}
+	if _, err := b.AddChallengeIntentGeneration(pid, 2, "explore", "run_tool", `{"tool":"file"}`, ""); err != nil {
+		t.Fatal(err)
+	}
+	it, ok, err := b.ClaimPending()
+	if err != nil || !ok || it.Generation != 2 {
+		t.Fatalf("current generation not claimable: ok=%v it=%+v err=%v", ok, it, err)
+	}
+}
+
+func TestAbandonRunningIntentPreventsResultWriteback(t *testing.T) {
+	b, err := Open(filepath.Join(t.TempDir(), "abandon.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	pid := "65711f4e2b1c3d4e5f607182"
+	if err := b.UpsertChallenge(Challenge{PID: pid, Title: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.AddChallengeIntent(pid, "explore", "run_tool", `{"tool":"file"}`, ""); err != nil {
+		t.Fatal(err)
+	}
+	it, ok, err := b.ClaimPending()
+	if err != nil || !ok {
+		t.Fatalf("claim: ok=%v err=%v", ok, err)
+	}
+	if err := b.MarkChallenge(pid, "abandoned", "test"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.AbandonChallengeIntents(pid, "challenge abandoned"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.FinishIntent(it.ID, `{"ok":true}`); !errors.Is(err, ErrIntentNotRunning) {
+		t.Fatalf("want ErrIntentNotRunning, got %v", err)
+	}
+	intents, _ := b.ListIntents()
+	if intents[0].Status != "abandoned" || intents[0].Result != "" {
+		t.Fatalf("abandoned intent was overwritten: %+v", intents[0])
+	}
+}
+
+func TestSubmissionLedgerClassifiesOutcomes(t *testing.T) {
+	b, err := Open(filepath.Join(t.TempDir(), "submissions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	id, err := b.AddSubmission("p1", "flag{x}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows, _ := b.ListSubmissions("p1", 10)
+	if len(rows) != 1 || rows[0].Status != "unknown" {
+		t.Fatalf("initial ledger status: %+v", rows)
+	}
+	if err := b.UpdateSubmission(id, "accepted", 0); err != nil {
+		t.Fatal(err)
+	}
+	accepted, err := b.HasAcceptedSubmission("p1")
+	if err != nil || !accepted {
+		t.Fatalf("zero-score accepted not recognized: accepted=%v err=%v", accepted, err)
+	}
+	if err := b.UpdateSubmission(id, "submitted", 0); err == nil {
+		t.Fatal("invalid submission status accepted")
+	}
+}
+
+func TestIntentDAGWaitsForDependencyAndSurvivesRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "dag.db")
+	b, err := Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := "65711f4e2b1c3d4e5f607182"
+	if err := b.UpsertChallenge(Challenge{PID: pid, Title: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := b.AddChallengeIntent(pid, "explore", "run_tool", `{"tool":"file"}`, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := b.AddChallengeIntentDAG(pid, 1, "reason", "read_evidence", `{"query":"flag"}`, "", []int64{first})
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err := b.ClaimPendingWithLease("worker-a", time.Minute)
+	if err != nil || !ok || claimed.ID != first || claimed.LeaseOwner != "worker-a" || claimed.LeaseUntil == 0 {
+		t.Fatalf("first claim: ok=%v it=%+v err=%v", ok, claimed, err)
+	}
+	if _, ok, err := b.ClaimPending(); err != nil || ok {
+		t.Fatalf("dependent claimed before dependency completed: ok=%v err=%v", ok, err)
+	}
+	if err := b.FinishIntent(first, `{"ok":true}`); err != nil {
+		t.Fatal(err)
+	}
+	b.Close()
+
+	b, err = Open(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	claimed, ok, err = b.ClaimPending()
+	if err != nil || !ok || claimed.ID != second || len(claimed.DependsOn) != 1 || claimed.DependsOn[0] != first {
+		t.Fatalf("dependent claim after restart: ok=%v it=%+v err=%v", ok, claimed, err)
+	}
+}
+
+func TestFailedDependencyBlocksDownstreamIntents(t *testing.T) {
+	b, err := Open(filepath.Join(t.TempDir(), "blocked.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	pid := "65711f4e2b1c3d4e5f607182"
+	if err := b.UpsertChallenge(Challenge{PID: pid, Title: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	first, err := b.AddChallengeIntent(pid, "explore", "run_tool", `{"tool":"file"}`, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := b.AddChallengeIntentDAG(pid, 1, "reason", "read_evidence", `{"query":"x"}`, "", []int64{first})
+	if err != nil {
+		t.Fatal(err)
+	}
+	third, err := b.AddChallengeIntentDAG(pid, 1, "reason", "read_evidence", `{"query":"y"}`, "", []int64{second})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := b.ClaimPending(); err != nil || !ok {
+		t.Fatalf("claim first: ok=%v err=%v", ok, err)
+	}
+	if err := b.FailIntent(first, "boom"); err != nil {
+		t.Fatal(err)
+	}
+	intents, err := b.ListIntents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if intents[1].Status != "blocked" || intents[2].Status != "blocked" {
+		t.Fatalf("dependents not blocked: %+v", intents)
+	}
+	if intents[1].ID != second || intents[2].ID != third {
+		t.Fatalf("unexpected intent ids: %+v", intents)
+	}
+}
+
+func TestEvidenceGraphLinksFactToRawChunk(t *testing.T) {
+	b, err := Open(filepath.Join(t.TempDir(), "evidence.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	pid := "65711f4e2b1c3d4e5f607182"
+	if _, err := b.AddArtifact(Artifact{
+		ArtifactID: "artifact-1", ChallengeID: pid, IntentID: 7, Kind: "tool_stdout",
+		Path: "data/tool-logs/1.stdout", SHA256: "abc", Bytes: 64,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.AddArtifactChunk(ArtifactChunk{
+		ArtifactID: "artifact-1", ChallengeID: pid, Ordinal: 0,
+		StartOffset: 0, EndOffset: 32, Text: "found flag{demo} in output",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	factID, err := b.AddFactReturningID(pid, "candidate flag: flag{demo}", "model", 0.9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.LinkFactToMatchingArtifacts(pid, factID, "flag{demo}"); err != nil {
+		t.Fatal(err)
+	}
+	linked, err := b.FactHasEvidence(factID)
+	if err != nil || !linked {
+		t.Fatalf("fact not linked: linked=%v err=%v", linked, err)
+	}
+	edges, err := b.ListEvidenceEdges(pid, factID, 10)
+	if err != nil || len(edges) != 1 || edges[0].ArtifactID != "artifact-1" || edges[0].ChunkID == 0 {
+		t.Fatalf("unexpected edges: %+v err=%v", edges, err)
 	}
 }

@@ -42,14 +42,16 @@ const (
 
 // ChallengeInput is what the platform layer hands to bootstrap.
 type ChallengeInput struct {
-	PID        string
-	Title      string
-	Type       string // reverse | traffic | log | crypto | misc
-	Score      int
-	Tags       []string
-	Summary    string // trimmed challenge description
-	DetailJSON string
-	FlagRules  string // explicit flag format extracted from the description
+	PID            string
+	Title          string
+	Type           string // reverse | traffic | log | crypto | misc
+	Score          int
+	Tags           []string
+	SecondaryTypes []string
+	TypeConfidence float64
+	Summary        string // trimmed challenge description
+	DetailJSON     string
+	FlagRules      string // explicit flag format extracted from the description
 }
 
 // Orchestrator wires model + blackboard + skills + budget together.
@@ -86,9 +88,7 @@ func (o *Orchestrator) Bootstrap(ctx context.Context, challenges []ChallengeInpu
 		concurrency = len(challenges)
 	}
 	for _, ch := range challenges {
-		if err := o.Board.UpsertChallenge(blackboard.Challenge{
-			PID: ch.PID, Title: ch.Title, Type: ch.Type, Score: ch.Score,
-		}); err != nil {
+		if err := o.Board.UpsertChallenge(challengeRecord(ch)); err != nil {
 			return fmt.Errorf("bootstrap: upsert %s: %w", ch.PID, err)
 		}
 	}
@@ -128,9 +128,7 @@ func (o *Orchestrator) Bootstrap(ctx context.Context, challenges []ChallengeInpu
 }
 
 func (o *Orchestrator) bootstrapOne(ctx context.Context, ch ChallengeInput) error {
-	if err := o.Board.UpsertChallenge(blackboard.Challenge{
-		PID: ch.PID, Title: ch.Title, Type: ch.Type, Score: ch.Score,
-	}); err != nil {
+	if err := o.Board.UpsertChallenge(challengeRecord(ch)); err != nil {
 		return fmt.Errorf("bootstrap: upsert %s: %w", ch.PID, err)
 	}
 	maxTokens := o.bootstrapMaxTokens()
@@ -151,26 +149,29 @@ func (o *Orchestrator) bootstrapOne(ctx context.Context, ch ChallengeInput) erro
 	if len(plan.Challenges) != 1 || plan.Challenges[0].PID != ch.PID {
 		return fmt.Errorf("bootstrap: plan pid mismatch for %s", ch.PID)
 	}
-	return o.applyPlan(plan)
+	return o.applyPlanFor(ch.PID, plan)
 }
 
 // Reason re-evaluates one challenge after its facts changed: context is
 // folded to the newest facts, one model call, new intents or a verdict.
 func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
-	if err := o.Board.UpsertChallenge(blackboard.Challenge{
-		PID: ch.PID, Title: ch.Title, Type: ch.Type, Score: ch.Score,
-	}); err != nil {
+	if err := o.Board.UpsertChallenge(challengeRecord(ch)); err != nil {
 		return fmt.Errorf("reason: upsert %s: %w", ch.PID, err)
 	}
-	maxTokens := o.reasonMaxTokens()
-	if err := o.Budget.Reserve(ch.PID, maxTokens); err != nil {
+	if active, err := o.challengeActive(ch.PID); err != nil {
 		return err
+	} else if !active {
+		return fmt.Errorf("reason: challenge %s is not active", ch.PID)
 	}
 	facts, err := o.Board.ListFacts(ch.PID, 200)
 	if err != nil {
 		return fmt.Errorf("reason: list facts: %w", err)
 	}
 	facts, compactBlock := o.compactFacts(ch.PID, facts)
+	maxTokens := o.reasonMaxTokensFor(ch.PID, facts)
+	if err := o.Budget.Reserve(ch.PID, maxTokens); err != nil {
+		return err
+	}
 	block := o.challengeBlock(ch)
 	block += compactBlock
 	block += o.evidenceAndProgressBlock(ch.PID)
@@ -188,7 +189,7 @@ func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
 		o.recordModelError(err)
 		return fmt.Errorf("reason: %w", err)
 	}
-	return o.applyPlan(plan)
+	return o.applyPlanFor(ch.PID, plan)
 }
 
 // RecoveryReason is the bounded second chance after a challenge's normal
@@ -196,10 +197,13 @@ func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
 // produce one materially different action, preferably a general Python script
 // when the remaining work is deterministic.
 func (o *Orchestrator) RecoveryReason(ctx context.Context, ch ChallengeInput, failure string) error {
-	if err := o.Board.UpsertChallenge(blackboard.Challenge{
-		PID: ch.PID, Title: ch.Title, Type: ch.Type, Score: ch.Score,
-	}); err != nil {
+	if err := o.Board.UpsertChallenge(challengeRecord(ch)); err != nil {
 		return fmt.Errorf("recovery: upsert %s: %w", ch.PID, err)
+	}
+	if active, err := o.challengeActive(ch.PID); err != nil {
+		return err
+	} else if !active {
+		return fmt.Errorf("recovery: challenge %s is not active", ch.PID)
 	}
 	maxTokens := o.recoveryMaxTokens()
 	if remaining, ok := o.Budget.RecoveryRemaining(ch.PID); ok && maxTokens > remaining {
@@ -238,12 +242,29 @@ func (o *Orchestrator) RecoveryReason(ctx context.Context, ch ChallengeInput, fa
 	if err := o.Board.AddFact(ch.PID, "recovery analysis: "+failure, "model", 0.9); err != nil {
 		return err
 	}
-	return o.applyPlan(plan)
+	return o.applyPlanFor(ch.PID, plan)
 }
 
 // applyPlan writes verdicts, facts, and intents to the blackboard.
 func (o *Orchestrator) applyPlan(plan *gateway.ModelPlan) error {
+	return o.applyPlanFor("", plan)
+}
+
+func (o *Orchestrator) applyPlanFor(allowedPID string, plan *gateway.ModelPlan) error {
 	for _, cv := range plan.Challenges {
+		if allowedPID != "" && cv.PID != allowedPID {
+			return fmt.Errorf("apply plan: pid %q is not the active planning target %q", cv.PID, allowedPID)
+		}
+		challenge, ok, err := o.Board.GetChallenge(cv.PID)
+		if err != nil {
+			return fmt.Errorf("apply plan: lookup %s: %w", cv.PID, err)
+		}
+		if !ok {
+			return fmt.Errorf("apply plan: unknown challenge %q", cv.PID)
+		}
+		if challenge.Status != "active" {
+			return fmt.Errorf("apply plan: challenge %s is %s, not active", cv.PID, challenge.Status)
+		}
 		switch cv.Verdict {
 		case "abandon":
 			o.abandon(cv.PID, cv.Reason)
@@ -251,7 +272,11 @@ func (o *Orchestrator) applyPlan(plan *gateway.ModelPlan) error {
 			// A model verdict is only a candidate. The challenge becomes solved
 			// after the platform accepts a grounded flag submission.
 			for _, flag := range cv.CandidateFlags {
-				if err := o.Board.AddFact(cv.PID, "candidate flag: "+flag, "model", 0.9); err != nil {
+				factID, err := o.Board.AddFactReturningID(cv.PID, "candidate flag: "+flag, "model", 0.9)
+				if err != nil {
+					return err
+				}
+				if err := o.Board.LinkFactToMatchingArtifacts(cv.PID, factID, flag); err != nil {
 					return err
 				}
 			}
@@ -266,13 +291,27 @@ func (o *Orchestrator) applyPlan(plan *gateway.ModelPlan) error {
 			}
 			queued := make(map[string]int64)
 			for _, pi := range ordered {
+				var dependencies []int64
+				skipReason := ""
+				for _, label := range pi.DependsOn {
+					id, ok := queued[label]
+					if !ok {
+						skipReason = "dependency " + label + " was not queued"
+						break
+					}
+					dependencies = append(dependencies, id)
+				}
+				if skipReason != "" {
+					_ = o.Board.AddFact(cv.PID, "intent blocked: "+skipReason, "dag", 0.9)
+					continue
+				}
 				if o.Progress != nil {
 					if _, ok := o.Progress.Allow(cv.PID, pi.Kind, string(pi.Payload)); !ok {
 						_ = o.Board.AddFact(cv.PID, fmt.Sprintf("duplicate action suppressed: kind=%s payload=%s", pi.Kind, trimForFact(string(pi.Payload), 240)), "progress", 0.8)
 						continue
 					}
 				}
-				id, err := o.Board.AddChallengeIntent(cv.PID, pi.Direction, pi.Kind, string(pi.Payload), pi.Rationale)
+				id, err := o.Board.AddChallengeIntentDAG(cv.PID, challenge.Generation, pi.Direction, pi.Kind, string(pi.Payload), pi.Rationale, dependencies)
 				if err != nil {
 					return err
 				}
@@ -280,7 +319,7 @@ func (o *Orchestrator) applyPlan(plan *gateway.ModelPlan) error {
 					queued[pi.ID] = id
 				}
 				if o.Session != nil {
-					_ = o.Session.Append("intent/queued", cv.PID, map[string]any{"intent_id": id, "intent_label": pi.ID, "depends_on": pi.DependsOn, "kind": pi.Kind, "direction": pi.Direction, "payload": json.RawMessage(pi.Payload)})
+					_ = o.Session.Append("intent/queued", cv.PID, map[string]any{"intent_id": id, "intent_label": pi.ID, "depends_on": dependencies, "kind": pi.Kind, "direction": pi.Direction, "payload": json.RawMessage(pi.Payload)})
 				}
 			}
 		}
@@ -289,6 +328,11 @@ func (o *Orchestrator) applyPlan(plan *gateway.ModelPlan) error {
 				return err
 			}
 		}
+	}
+	if o.Session != nil {
+		_ = o.Session.Append("plan/accepted", allowedPID, map[string]any{
+			"challenges": len(plan.Challenges),
+		})
 	}
 	return nil
 }
@@ -349,6 +393,14 @@ func (o *Orchestrator) abandon(pid, reason string) {
 		o.Logger.Error("abandon intents", "pid", pid, "err", err)
 	}
 	o.Logger.Warn("challenge abandoned", "pid", pid, "reason", reason)
+}
+
+func (o *Orchestrator) challengeActive(pid string) (bool, error) {
+	challenge, ok, err := o.Board.GetChallenge(pid)
+	if err != nil {
+		return false, err
+	}
+	return ok && challenge.Status == "active", nil
 }
 
 func (o *Orchestrator) reserveTokens() int {
@@ -423,6 +475,10 @@ func (o *Orchestrator) challengeBlock(ch ChallengeInput) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## Challenge %s\n- title: %s\n- type: %s\n- score: %d\n",
 		ch.PID, ch.Title, ch.Type, ch.Score)
+	if len(ch.SecondaryTypes) > 0 || ch.TypeConfidence > 0 {
+		fmt.Fprintf(&b, "- secondary_types: %s\n- type_confidence: %.2f\n",
+			strings.Join(ch.SecondaryTypes, ", "), ch.TypeConfidence)
+	}
 	if len(ch.Tags) > 0 {
 		fmt.Fprintf(&b, "- tags: %s\n", strings.Join(ch.Tags, ", "))
 	}
@@ -437,6 +493,14 @@ func (o *Orchestrator) challengeBlock(ch ChallengeInput) string {
 		b.WriteString("### Authoritative flag format\n" + ch.FlagRules + "\n")
 	}
 	return b.String()
+}
+
+func challengeRecord(ch ChallengeInput) blackboard.Challenge {
+	secondary, _ := json.Marshal(ch.SecondaryTypes)
+	return blackboard.Challenge{
+		PID: ch.PID, Title: ch.Title, Type: ch.Type, Score: ch.Score,
+		SecondaryTypes: string(secondary), TypeConfidence: ch.TypeConfidence,
+	}
 }
 
 func (o *Orchestrator) chat(ctx context.Context, pid, phase, system, user string, maxTokens int) (string, gateway.Usage, error) {
@@ -530,7 +594,7 @@ func (o *Orchestrator) clipMaxTokensForPrompt(system, user string, maxTokens int
 }
 
 func (o *Orchestrator) bootstrapMaxTokens() int {
-	return o.phaseMaxTokens(o.BootstrapMaxOutputTokens, 32768)
+	return o.phaseMaxTokens(o.BootstrapMaxOutputTokens, 16384)
 }
 
 func (o *Orchestrator) reasonMaxTokens() int {
@@ -539,6 +603,36 @@ func (o *Orchestrator) reasonMaxTokens() int {
 
 func (o *Orchestrator) recoveryMaxTokens() int {
 	return o.phaseMaxTokens(o.RecoveryMaxOutputTokens, 16384)
+}
+
+func (o *Orchestrator) reasonMaxTokensFor(pid string, facts []blackboard.Fact) int {
+	base := o.reasonMaxTokens()
+	limit := base
+	if len(facts) == 0 {
+		limit = 8192
+	} else {
+		candidates := 0
+		for _, fact := range facts {
+			if strings.HasPrefix(fact.Content, "candidate flag: ") {
+				candidates++
+			}
+		}
+		switch {
+		case candidates > 1:
+			limit = 24576
+		case candidates == 1:
+			limit = 16384
+		case o.Progress != nil && strings.Contains(o.Progress.Summary(pid), "no-yield streak="):
+			limit = 12288
+		}
+	}
+	if o.MaxOutputTokens > 0 && limit > o.MaxOutputTokens {
+		limit = o.MaxOutputTokens
+	}
+	if limit > base {
+		return base
+	}
+	return limit
 }
 
 func (o *Orchestrator) phaseMaxTokens(configured, fallback int) int {

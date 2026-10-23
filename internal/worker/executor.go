@@ -5,7 +5,9 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"sort"
@@ -22,11 +24,24 @@ type ExecutorOptions struct {
 	Self           string // cobble binary path (shim entry)
 	Script         string // Python worker script
 	Interpreter    string // python3
+	Owner          string // lease owner for claimed intents
 	DefaultTimeout time.Duration
 	DefaultMemMB   int64
 	DefaultCPUSec  int64
 	MaxAttempts    int
 	Tools          *tools.Manifest
+	Process        ProcessProvider
+}
+
+// ProcessProvider runs one sealed worker invocation.
+type ProcessProvider interface {
+	Run(ctx context.Context, opts Options, intent blackboard.Intent) RunResult
+}
+
+type sealedProcessProvider struct{}
+
+func (sealedProcessProvider) Run(ctx context.Context, opts Options, intent blackboard.Intent) RunResult {
+	return Run(ctx, opts, intent)
 }
 
 // Executor claims and runs one intent at a time through the sealed worker.
@@ -44,9 +59,30 @@ func canonicalToolContracts() bool {
 // ExecuteOne claims the oldest pending intent and runs it to a terminal
 // state (done/failed/requeued). Returns ok=false when no work is pending.
 func (e *Executor) ExecuteOne(ctx context.Context) (blackboard.Intent, bool, error) {
-	it, ok, err := e.Board.ClaimPending()
+	owner := e.Opts.Owner
+	if owner == "" {
+		owner = "executor"
+	}
+	it, ok, err := e.Board.ClaimPendingWithLease(owner, 5*time.Minute)
 	if err != nil || !ok {
 		return it, false, err
+	}
+	if e.Session != nil {
+		_ = e.Session.Append("intent/claimed", it.ChallengeID, map[string]any{
+			"intent_id": it.ID, "generation": it.Generation, "lease_owner": it.LeaseOwner,
+			"lease_until": it.LeaseUntil, "kind": it.Kind,
+		})
+	}
+	allowed, err := e.intentAllowed(it)
+	if err != nil {
+		return it, true, err
+	}
+	if !allowed {
+		_ = e.Board.AbandonIntent(it.ID, "challenge is not active or generation changed")
+		if e.Session != nil {
+			_ = e.Session.Append("intent/stale", it.ChallengeID, map[string]any{"intent_id": it.ID, "generation": it.Generation})
+		}
+		return it, true, nil
 	}
 	if e.RejectNonWhitelisted(it) {
 		return it, true, nil
@@ -79,8 +115,14 @@ func (e *Executor) ExecuteOne(ctx context.Context) (blackboard.Intent, bool, err
 
 func (e *Executor) execute(ctx context.Context, it blackboard.Intent) {
 	o := e.optsFor(it)
+	if e.Session != nil {
+		_ = e.Session.Append("tool/pre-execute", it.ChallengeID, map[string]any{
+			"intent_id": it.ID, "kind": it.Kind, "payload": json.RawMessage(it.Payload),
+			"timeout_ms": o.timeout.Milliseconds(), "mem_limit_mb": o.memMB, "cpu_limit_s": o.cpuSec,
+		})
+	}
 
-	res := Run(ctx, Options{
+	res := e.processProvider().Run(ctx, Options{
 		Self:        o.self,
 		Script:      o.script,
 		Interpreter: o.interpreter,
@@ -88,6 +130,21 @@ func (e *Executor) execute(ctx context.Context, it blackboard.Intent) {
 		CPULimitSec: o.cpuSec,
 		Timeout:     o.timeout,
 	}, it)
+
+	allowed, validErr := e.intentAllowed(it)
+	if validErr != nil {
+		e.recordFailedToolRun(it, res, 1)
+		_ = e.Board.FailIntent(it.ID, "validate intent after execution: "+validErr.Error())
+		e.Logger.Error("validate intent after execution", "id", it.ID, "err", validErr)
+		return
+	}
+	if !allowed {
+		_ = e.Board.AbandonIntent(it.ID, "challenge abandoned or generation changed while running")
+		if e.Session != nil {
+			_ = e.Session.Append("intent/stale", it.ChallengeID, map[string]any{"intent_id": it.ID, "generation": it.Generation})
+		}
+		return
+	}
 
 	switch {
 	case res.TimedOut:
@@ -112,13 +169,32 @@ func (e *Executor) execute(ctx context.Context, it blackboard.Intent) {
 		e.Logger.Info("worker ok", "id", it.ID, "kind", it.Kind)
 		if err := e.Board.FinishIntent(it.ID, string(res.Result)); err != nil {
 			e.Logger.Error("finish intent", "id", it.ID, "err", err)
+			return
 		}
 		if it.Kind == "run_tool" {
 			e.recordToolRun(it, res)
-			e.recordFact(it, res)
 			e.indexToolOutputs(it, res)
+			e.recordFact(it, res)
 		}
 	}
+}
+
+func (e *Executor) processProvider() ProcessProvider {
+	if e.Opts.Process != nil {
+		return e.Opts.Process
+	}
+	return sealedProcessProvider{}
+}
+
+func (e *Executor) intentAllowed(it blackboard.Intent) (bool, error) {
+	if it.ChallengeID == "" {
+		return true, nil
+	}
+	challenge, ok, err := e.Board.GetChallenge(it.ChallengeID)
+	if err != nil || !ok {
+		return false, err
+	}
+	return challenge.Status == "active" && challenge.Generation == it.Generation, nil
 }
 
 func (e *Executor) recordFailedToolRun(it blackboard.Intent, res RunResult, exitCode int) {
@@ -371,8 +447,18 @@ func (e *Executor) recordFact(it blackboard.Intent, res RunResult) {
 	if len(content) > 2400 {
 		content = content[:2400] + "...[trimmed]"
 	}
-	if err := e.Board.AddFact(it.ChallengeID, content, fmt.Sprintf("intent#%d", it.ID), 0.7); err != nil {
+	factID, err := e.Board.AddFactReturningID(it.ChallengeID, content, fmt.Sprintf("intent#%d", it.ID), 0.7)
+	if err != nil {
 		e.Logger.Error("record fact", "id", it.ID, "err", err)
+		return
+	}
+	if err := e.Board.LinkFactToArtifacts(it.ChallengeID, factID, it.ID); err != nil {
+		e.Logger.Warn("link fact evidence", "id", it.ID, "fact_id", factID, "err", err)
+	}
+	if e.Session != nil {
+		_ = e.Session.Append("fact/recorded", it.ChallengeID, map[string]any{
+			"intent_id": it.ID, "fact_id": factID, "source": fmt.Sprintf("intent#%d", it.ID),
+		})
 	}
 }
 
@@ -392,7 +478,8 @@ func (e *Executor) executeToolSchema(it blackboard.Intent) {
 	result, _ := json.Marshal(map[string]any{
 		"tool": tool.Name, "category": tool.Category, "tags": tool.Tags,
 		"risk": tool.Risk, "timeout_s": tool.TimeoutS, "max_memory_mb": tool.MaxMemoryMB,
-		"input_schema": json.RawMessage(tool.InputSchema),
+		"max_output_bytes": tool.MaxOutputBytes,
+		"input_schema":     json.RawMessage(tool.InputSchema),
 	})
 	if err := e.Board.FinishIntent(it.ID, string(result)); err != nil {
 		e.Logger.Error("finish tool schema", "id", it.ID, "err", err)
@@ -471,33 +558,60 @@ func (e *Executor) indexToolOutputs(it blackboard.Intent, res RunResult) {
 }
 
 func (e *Executor) indexFile(it blackboard.Intent, stream, toolName, path string) {
-	data, err := os.ReadFile(path)
+	file, err := os.Open(path)
 	if err != nil {
 		e.Logger.Warn("index artifact read failed", "id", it.ID, "path", path, "err", err)
 		return
 	}
-	if len(data) > 1<<20 {
-		data = data[:1<<20]
+	defer file.Close()
+	stat, err := file.Stat()
+	if err != nil {
+		e.Logger.Warn("index artifact stat failed", "id", it.ID, "path", path, "err", err)
+		return
 	}
-	sum := sha256.Sum256(data)
+	preview, err := io.ReadAll(io.LimitReader(file, 1<<20))
+	if err != nil {
+		e.Logger.Warn("index artifact preview failed", "id", it.ID, "path", path, "err", err)
+		return
+	}
+	hasher := sha256.New()
+	if _, err := hasher.Write(preview); err != nil {
+		e.Logger.Warn("index artifact hash failed", "id", it.ID, "path", path, "err", err)
+		return
+	}
+	if _, err := io.Copy(hasher, file); err != nil {
+		e.Logger.Warn("index artifact hash tail failed", "id", it.ID, "path", path, "err", err)
+		return
+	}
+	sum := hasher.Sum(nil)
 	artifactID := fmt.Sprintf("intent-%d-%s-%s", it.ID, toolName, stream)
 	if _, err := e.Board.GetArtifact(artifactID); err == nil {
 		return
 	}
-	meta, _ := json.Marshal(map[string]any{"tool": toolName, "stream": stream})
+	meta, _ := json.Marshal(map[string]any{
+		"tool": toolName, "stream": stream, "preview_bytes": len(preview),
+		"total_bytes": stat.Size(),
+	})
 	if _, err := e.Board.AddArtifact(blackboard.Artifact{
 		ArtifactID: artifactID, ChallengeID: it.ChallengeID, IntentID: it.ID,
-		Kind: "tool_" + stream, Path: path, SHA256: hex.EncodeToString(sum[:]),
-		Bytes: int64(len(data)), Metadata: string(meta),
+		Kind: "tool_" + stream, Path: path, SHA256: hex.EncodeToString(sum),
+		Bytes: stat.Size(), Metadata: string(meta),
 	}); err != nil {
 		e.Logger.Warn("index artifact insert failed", "id", it.ID, "err", err)
 		return
 	}
-	for i, chunk := range chunkText(string(data), 64, 8192) {
+	for i, chunk := range chunkText(string(preview), 64, 8192) {
 		_ = e.Board.AddArtifactChunk(blackboard.ArtifactChunk{
 			ArtifactID: artifactID, ChallengeID: it.ChallengeID, Ordinal: i,
 			StartOffset: chunk.start, EndOffset: chunk.end, Text: chunk.text,
 			Tags: strings.Join(tagsFor(chunk.text), ","),
+		})
+	}
+	if e.Session != nil {
+		_ = e.Session.Append("evidence/indexed", it.ChallengeID, map[string]any{
+			"intent_id": it.ID, "artifact_id": artifactID, "kind": "tool_" + stream,
+			"path": path, "sha256": hex.EncodeToString(sum), "bytes": stat.Size(),
+			"indexed_bytes": len(preview),
 		})
 	}
 }
@@ -607,7 +721,12 @@ func (e *Executor) executeRemember(it blackboard.Intent) {
 		_ = e.Board.FailIntent(it.ID, "remember: "+err.Error())
 		return
 	}
-	_ = e.Board.FinishIntent(it.ID, `{"stored":true}`)
+	if err := e.Board.FinishIntent(it.ID, `{"stored":true}`); err != nil {
+		if !errors.Is(err, blackboard.ErrIntentNotRunning) {
+			e.Logger.Error("finish remember", "id", it.ID, "err", err)
+		}
+		return
+	}
 	if e.Session != nil {
 		_ = e.Session.Append("memory/remember", it.ChallengeID, map[string]any{"intent_id": it.ID, "scope": p.Scope, "kind": p.Kind, "sha256": mem.SHA256})
 	}
@@ -626,7 +745,12 @@ func (e *Executor) executeRecall(it blackboard.Intent) {
 		return
 	}
 	result, _ := json.Marshal(map[string]any{"memories": memories})
-	_ = e.Board.FinishIntent(it.ID, string(result))
+	if err := e.Board.FinishIntent(it.ID, string(result)); err != nil {
+		if !errors.Is(err, blackboard.ErrIntentNotRunning) {
+			e.Logger.Error("finish recall", "id", it.ID, "err", err)
+		}
+		return
+	}
 	if it.ChallengeID != "" && len(memories) > 0 {
 		var lines []string
 		for _, m := range memories {

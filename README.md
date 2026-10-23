@@ -368,11 +368,12 @@ ExecStart=/opt/cobble/start.sh --no-build
 | `COBBLE_MODEL` | `deepseek-v4.1-flash` | 模型名 |
 | `COBBLE_MODEL_STREAM` | `true` | 使用 SSE 流式 chat completions；设为 `false` 可回退非流式 |
 | `COBBLE_MAX_OUTPUT_TOKENS` | `131072` | 全局输出 token 硬上限（不作为每次请求默认值） |
-| `COBBLE_BOOTSTRAP_MAX_OUTPUT_TOKENS` | `32768` | bootstrap 阶段输出预算，需覆盖 reasoning 与最终 JSON |
+| `COBBLE_BOOTSTRAP_MAX_OUTPUT_TOKENS` | `16384` | bootstrap 阶段输出预算 |
 | `COBBLE_REASON_MAX_OUTPUT_TOKENS` | `24576` | reason 阶段输出预算 |
 | `COBBLE_RECOVERY_MAX_OUTPUT_TOKENS` | `16384` | recovery 阶段输出预算 |
 | `COBBLE_BOOTSTRAP_CONCURRENCY` | `6` | bootstrap 阶段并发题目数 |
 | `COBBLE_PARALLEL_REASONS` | `4` | 题目级并行 reason 数 |
+| `COBBLE_PARALLEL_TOOLS` | `1` | 并行 worker 数；1 vCPU 环境建议保持 1 |
 | `COBBLE_TOKEN_BUDGET` | `0` | 可选软成本监控阈值，达到后只提示，不触发 abandon |
 | `COBBLE_TOTAL_TOKEN_HARD_LIMIT` | 空 | 可选全局硬上限，仅在成本保护需要时设置 |
 | `COBBLE_MODEL_AUDIT_PATH` | `$COBBLE_WORKDIR/data/model-calls/model-calls.jsonl` | 模型完整会话审计日志 |

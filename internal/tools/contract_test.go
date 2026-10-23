@@ -15,8 +15,9 @@ func TestActualManifestSchemasAreObjectContracts(t *testing.T) {
 	}
 	var doc struct {
 		Tools []struct {
-			Name        string          `json:"name"`
-			InputSchema json.RawMessage `json:"input_schema"`
+			Name           string          `json:"name"`
+			MaxOutputBytes int64           `json:"max_output_bytes"`
+			InputSchema    json.RawMessage `json:"input_schema"`
 		} `json:"tools"`
 	}
 	if err := json.Unmarshal(data, &doc); err != nil {
@@ -28,6 +29,9 @@ func TestActualManifestSchemasAreObjectContracts(t *testing.T) {
 	for _, tool := range doc.Tools {
 		if tool.Name == "" || len(tool.InputSchema) == 0 {
 			t.Fatalf("tool %q missing schema", tool.Name)
+		}
+		if tool.MaxOutputBytes <= 0 {
+			t.Fatalf("tool %q missing max_output_bytes", tool.Name)
 		}
 		var schema struct {
 			Type       string                     `json:"type"`

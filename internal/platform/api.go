@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -274,6 +275,9 @@ func (c *Client) DownloadAttachment(ctx context.Context, rawURL, destDir string)
 func (c *Client) hostAllowed(u *url.URL) bool {
 	host := u.Hostname()
 	if strings.HasPrefix(host, "169.254.") || host == "metadata.google.internal" {
+		return false
+	}
+	if ip := net.ParseIP(host); ip != nil && (ip.IsLinkLocalUnicast() || ip.IsUnspecified()) {
 		return false
 	}
 	base, err := url.Parse(c.cfg.BaseURL)

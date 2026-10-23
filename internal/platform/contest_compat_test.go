@@ -81,10 +81,11 @@ func TestCustomEndpointPaths(t *testing.T) {
 	defer srv.Close()
 
 	c, err := New(Config{
-		BaseURL:     srv.URL,
-		UID:         testUID,
-		Password:    testPassword,
-		ProblemType: "custom",
+		BaseURL:              srv.URL,
+		UID:                  testUID,
+		Password:             testPassword,
+		ProblemType:          "custom",
+		AllowPrivateNetworks: true,
 		Endpoints: Endpoints{
 			Login:  "/v2/auth",
 			List:   "/v2/problems",

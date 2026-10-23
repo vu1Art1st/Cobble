@@ -3,6 +3,7 @@ package state
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"path/filepath"
@@ -15,6 +16,7 @@ import (
 	"cobble/internal/gateway"
 	"cobble/internal/platform"
 	"cobble/internal/tools"
+	"cobble/internal/worker"
 )
 
 // fakeModel returns a canned plan and counts calls.
@@ -296,11 +298,111 @@ func TestRoundClockUsesFixedDeadlineAcrossRestart(t *testing.T) {
 	}
 }
 
+func TestSleepCtxReturnsOnCancel(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	started := time.Now()
+	if err := sleepCtx(ctx, time.Hour); !errors.Is(err, context.Canceled) {
+		t.Fatalf("want context.Canceled, got %v", err)
+	}
+	if elapsed := time.Since(started); elapsed > time.Second {
+		t.Fatalf("cancel took too long: %s", elapsed)
+	}
+}
+
 func TestChallengeBlockIncludesExplicitFlagFormat(t *testing.T) {
 	o := newTestOrchestrator(t, gateway.NewBudget(1000), &fakeModel{})
 	ch := ChallengeInput{PID: "p1", Title: "poa", Type: "misc", Summary: "solve it", FlagRules: "Use exactly this submission format: poa::xxxx"}
 	if block := o.challengeBlock(ch); !strings.Contains(block, "Authoritative flag format\nUse exactly this submission format: poa::xxxx") {
 		t.Fatalf("challenge block missing flag format: %s", block)
+	}
+}
+
+func TestClassifyLabelsProducesPrimarySecondaryAndConfidence(t *testing.T) {
+	labels := classifyLabels([]string{"web", "crypto"}, "SQL injection portal", "JWT and RSA clues")
+	if labels.Primary != "web" {
+		t.Fatalf("primary=%q want web", labels.Primary)
+	}
+	if len(labels.Secondary) == 0 || labels.Secondary[0] != "crypto" {
+		t.Fatalf("secondary=%v want crypto first", labels.Secondary)
+	}
+	if labels.Confidence <= 0.5 || labels.Confidence > 0.95 {
+		t.Fatalf("confidence=%f", labels.Confidence)
+	}
+	mobile := classifyLabels([]string{"android"}, "APK analysis", "mobile reversing")
+	if mobile.Primary != "mobile" || mobile.Confidence <= 0.5 {
+		t.Fatalf("mobile labels=%+v", mobile)
+	}
+}
+
+func TestReasonMaxTokensAdaptsToEvidenceState(t *testing.T) {
+	o := &Orchestrator{MaxOutputTokens: 131072, ReasonMaxOutputTokens: 24576}
+	if got := o.reasonMaxTokensFor("p1", nil); got != 8192 {
+		t.Fatalf("empty facts effort=%d want 8192", got)
+	}
+	oneCandidate := []blackboard.Fact{{Content: "candidate flag: flag{x}"}}
+	if got := o.reasonMaxTokensFor("p1", oneCandidate); got != 16384 {
+		t.Fatalf("one candidate effort=%d want 16384", got)
+	}
+	twoCandidates := []blackboard.Fact{
+		{Content: "candidate flag: flag{x}"},
+		{Content: "candidate flag: flag{y}"},
+	}
+	if got := o.reasonMaxTokensFor("p1", twoCandidates); got != 24576 {
+		t.Fatalf("conflicting candidates effort=%d want 24576", got)
+	}
+}
+
+type fakeWorkerProcess struct {
+	mu    sync.Mutex
+	calls int
+}
+
+func (f *fakeWorkerProcess) Run(_ context.Context, _ worker.Options, _ blackboard.Intent) worker.RunResult {
+	f.mu.Lock()
+	f.calls++
+	f.mu.Unlock()
+	return worker.RunResult{Result: json.RawMessage(`{"tool":"file","status":"ok","exit_code":0,"stdout_bytes":2,"stderr_bytes":0,"max_rss_kb":1,"duration_ms":1,"summary":["ok"]}`)}
+}
+
+func (f *fakeWorkerProcess) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.calls
+}
+
+func TestExecuteAvailableRunsIndependentIntentsInParallel(t *testing.T) {
+	board, err := blackboard.Open(filepath.Join(t.TempDir(), "parallel.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer board.Close()
+	pid := "65711f4e2b1c3d4e5f607182"
+	if err := board.UpsertChallenge(blackboard.Challenge{PID: pid, Title: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := board.AddChallengeIntent(pid, "explore", "run_tool", `{"tool":"file","params":{"path":"x"}}`, ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	manifest := &tools.Manifest{Tools: []tools.Tool{{
+		Name: "file", Command: []string{"file"}, TimeoutS: 10, MaxMemoryMB: 50, MaxOutputBytes: 1024,
+		InputSchema: json.RawMessage(`{"type":"object","required":["path"],"properties":{"path":{"type":"string"}}}`),
+	}}}
+	process := &fakeWorkerProcess{}
+	executor := &worker.Executor{
+		Opts:   worker.ExecutorOptions{Process: process, Tools: manifest, MaxAttempts: 1},
+		Board:  board,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	machine := &Machine{Exec: executor, Cfg: MachineConfig{ParallelTools: 2}}
+	executed, err := machine.executeAvailable(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(executed) != 2 || process.count() != 2 {
+		t.Fatalf("executed=%d process_calls=%d", len(executed), process.count())
 	}
 }
 
@@ -350,6 +452,29 @@ func TestAllSubmittableAccepted(t *testing.T) {
 	}
 }
 
+func TestSubmissionOutcomeUsesPlatformAuthority(t *testing.T) {
+	status, score, err := submissionOutcome(&platform.SubmitResult{Score: 0}, nil)
+	if err != nil || status != "accepted" || score != 0 {
+		t.Fatalf("zero-score accept: status=%q score=%d err=%v", status, score, err)
+	}
+	status, _, err = submissionOutcome(nil, &platform.APIError{ErrCode: "wrong_flag"})
+	if err != nil || status != "rejected" {
+		t.Fatalf("wrong flag: status=%q err=%v", status, err)
+	}
+	status, _, err = submissionOutcome(nil, &platform.APIError{ErrCode: "already_solved"})
+	if err != nil || status != "accepted" {
+		t.Fatalf("already solved: status=%q err=%v", status, err)
+	}
+	status, _, err = submissionOutcome(nil, &platform.APIError{ErrCode: "disable"})
+	if err == nil || status != "error" {
+		t.Fatalf("api error: status=%q err=%v", status, err)
+	}
+	status, _, err = submissionOutcome(nil, context.DeadlineExceeded)
+	if err == nil || status != "unknown" {
+		t.Fatalf("transport error: status=%q err=%v", status, err)
+	}
+}
+
 func TestHasPendingIntents(t *testing.T) {
 	b, err := blackboard.Open(filepath.Join(t.TempDir(), "bb.db"))
 	if err != nil {
@@ -365,6 +490,60 @@ func TestHasPendingIntents(t *testing.T) {
 	}
 	if pending, err := b.HasPendingIntents(); err != nil || !pending {
 		t.Fatalf("pending intent not detected: pending=%v err=%v", pending, err)
+	}
+}
+
+func TestTryIdleReasonCreatesIntentForActiveChallenge(t *testing.T) {
+	model := &fakeModel{planFunc: perChallengeGoodPlan}
+	o := newTestOrchestrator(t, gateway.NewBudget(100000), model)
+	pid := testChallenges[0].PID
+	if err := o.Board.UpsertChallenge(blackboard.Challenge{PID: pid, Title: "rev1", Type: "reverse"}); err != nil {
+		t.Fatal(err)
+	}
+	reasons := 0
+	m := &Machine{
+		Board: o.Board, Orch: o,
+		Cfg:    MachineConfig{MaxReasonPerRound: 4, MaxIdleReasonRetries: 2, ParallelReasons: 1},
+		Logger: o.Logger,
+	}
+	details := map[string]*platform.ChallengeDetail{
+		pid: {PID: pid, EnableSubmitFlag: true},
+	}
+	pending, err := m.tryIdleReason(context.Background(), map[string]ChallengeInput{pid: testChallenges[0]}, details, &reasons, map[string]int{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !pending {
+		t.Fatal("idle reason did not create pending work")
+	}
+}
+
+func TestTryIdleReasonAbandonsAfterRetryLimit(t *testing.T) {
+	o := newTestOrchestrator(t, gateway.NewBudget(100000), &fakeModel{})
+	pid := testChallenges[0].PID
+	if err := o.Board.UpsertChallenge(blackboard.Challenge{PID: pid, Title: "rev1"}); err != nil {
+		t.Fatal(err)
+	}
+	m := &Machine{
+		Board: o.Board, Orch: o,
+		Cfg:                MachineConfig{MaxReasonPerRound: 4, MaxIdleReasonRetries: 1},
+		Logger:             o.Logger,
+		idleReasonAttempts: map[string]int{pid: 1},
+	}
+	reasons := 0
+	pending, err := m.tryIdleReason(context.Background(), map[string]ChallengeInput{pid: testChallenges[0]}, nil, &reasons, map[string]int{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pending {
+		t.Fatal("exhausted idle reason returned pending work")
+	}
+	abandoned, err := o.Board.ListChallengesByStatus("abandoned")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(abandoned) != 1 || !strings.Contains(abandoned[0].AbandonReason, "idle reasoning") {
+		t.Fatalf("unexpected abandoned state: %+v", abandoned)
 	}
 }
 
@@ -387,6 +566,44 @@ func TestContinueWithoutIntentsAbandonsInsteadOfStalling(t *testing.T) {
 	}
 	if len(abandoned) != 1 || abandoned[0].PID != "p1" {
 		t.Fatalf("empty continue did not abandon: %+v", abandoned)
+	}
+}
+
+func TestApplyPlanRejectsForeignPID(t *testing.T) {
+	o := newTestOrchestrator(t, gateway.NewBudget(100000), &fakeModel{})
+	if err := o.Board.UpsertChallenge(blackboard.Challenge{PID: "p1", Title: "one"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Board.UpsertChallenge(blackboard.Challenge{PID: "p2", Title: "two"}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := gateway.ParsePlan([]byte(`{"reasoning":"foreign","challenges":[{"pid":"p2","verdict":"continue","new_intents":[{"kind":"run_tool","payload":{"tool":"file","params":{}}}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.applyPlanFor("p1", plan); err == nil {
+		t.Fatal("foreign challenge plan accepted")
+	}
+	intents, _ := o.Board.ListIntents()
+	if len(intents) != 0 {
+		t.Fatalf("foreign plan created intents: %+v", intents)
+	}
+}
+
+func TestApplyPlanRejectsInactiveChallenge(t *testing.T) {
+	o := newTestOrchestrator(t, gateway.NewBudget(100000), &fakeModel{})
+	if err := o.Board.UpsertChallenge(blackboard.Challenge{PID: "p1", Title: "one"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Board.MarkChallenge("p1", "abandoned", "test"); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := gateway.ParsePlan([]byte(`{"reasoning":"inactive","challenges":[{"pid":"p1","verdict":"continue","new_intents":[{"kind":"run_tool","payload":{"tool":"file","params":{}}}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.applyPlanFor("p1", plan); err == nil {
+		t.Fatal("inactive challenge plan accepted")
 	}
 }
 

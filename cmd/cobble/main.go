@@ -306,6 +306,7 @@ func main() {
 		}
 		defer sessionLog.Close()
 		progress := harness.NewProgress()
+		progress.SetStore(&state.ProgressStore{Board: bb})
 		hb := state.New(*statePath, version)
 		if roundDeadline.IsZero() {
 			roundDeadline = time.Now().Add(roundDuration)
@@ -325,7 +326,7 @@ func main() {
 				maxOutputTokens = n
 			}
 		}
-		bootstrapMaxOutputTokens := 32768
+		bootstrapMaxOutputTokens := 16384
 		if v := os.Getenv("COBBLE_BOOTSTRAP_MAX_OUTPUT_TOKENS"); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
 				bootstrapMaxOutputTokens = n
@@ -347,6 +348,12 @@ func main() {
 		if v := os.Getenv("COBBLE_PARALLEL_REASONS"); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
 				parallelReasons = n
+			}
+		}
+		parallelTools := 1
+		if v := os.Getenv("COBBLE_PARALLEL_TOOLS"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				parallelTools = n
 			}
 		}
 		bootstrapConcurrency := 6
@@ -377,7 +384,7 @@ func main() {
 			},
 			Exec: &worker.Executor{
 				Opts: worker.ExecutorOptions{
-					Self: self, Script: *workerPath, Interpreter: workerInterpreter,
+					Self: self, Script: *workerPath, Interpreter: workerInterpreter, Owner: leaseOwner(),
 					DefaultTimeout: 30 * time.Second, DefaultMemMB: 300, DefaultCPUSec: 60,
 					MaxAttempts: *maxAttempts, Tools: toolManifest,
 				},
@@ -394,6 +401,7 @@ func main() {
 				MaxReasonPerRound:    64,
 				MaxIdleReasonRetries: 64,
 				ParallelReasons:      parallelReasons,
+				ParallelTools:        parallelTools,
 			},
 			Logger:    logger,
 			Session:   sessionLog,
@@ -460,6 +468,14 @@ func selfExecutable() string {
 		return os.Args[0]
 	}
 	return p
+}
+
+func leaseOwner() string {
+	host, err := os.Hostname()
+	if err != nil || host == "" {
+		host = "cobble"
+	}
+	return fmt.Sprintf("%s-%d", host, os.Getpid())
 }
 
 // skillsPathFlag returns the -skills flag value (defaults to skills/manifest.json).
@@ -630,6 +646,7 @@ func handleIntent(ctx context.Context, logger *slog.Logger, bb *blackboard.Black
 		logger.Info("worker ok", "id", it.ID, "kind", it.Kind, "result", string(res.Result))
 		if err := bb.FinishIntent(it.ID, string(res.Result)); err != nil {
 			logger.Error("finish intent", "id", it.ID, "err", err)
+			return
 		}
 		if it.Kind == "run_tool" {
 			recordToolRun(logger, bb, it, toolName, res)

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"io"
 )
 
 // ModelPlan is the strict JSON schema every model call must return. It is
@@ -46,6 +47,13 @@ func ParsePlan(data []byte) (*ModelPlan, error) {
 	var plan ModelPlan
 	if err := dec.Decode(&plan); err != nil {
 		return nil, fmt.Errorf("gateway: plan json: %w", err)
+	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return nil, fmt.Errorf("gateway: plan json: trailing content after object")
+		}
+		return nil, fmt.Errorf("gateway: plan json: trailing content: %w", err)
 	}
 	if plan.Reasoning == "" {
 		return nil, fmt.Errorf("gateway: plan missing reasoning")

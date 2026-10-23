@@ -19,8 +19,10 @@ import json
 import os
 import re
 import resource
+import signal
 import shutil
 import subprocess
+import threading
 import time
 import urllib.parse
 from pathlib import Path
@@ -28,7 +30,6 @@ from typing import Any, Callable
 
 from .flag_formats import find_flags
 
-MAX_OUTPUT_BYTES = 256 * 1024
 SUMMARY_LINES = 60
 
 DANGEROUS = set("!$`\"';|&<>(){}\n\r")
@@ -70,14 +71,14 @@ def _result_status(exit_code: int, timed_out: bool, stdout: bytes, stderr: bytes
     return "ok"
 
 
-def _diagnostics(stdout: bytes, stderr: bytes) -> dict[str, Any]:
+def _diagnostics(stdout: bytes, stderr: bytes, out_truncated: bool, err_truncated: bool) -> dict[str, Any]:
     text = stderr.decode("utf-8", "replace") if stderr else ""
     lines = [line for line in text.splitlines() if line.strip()]
     return {
         "stderr_lines": len(lines),
         "stderr_tail": lines[-12:],
-        "stdout_truncated": len(stdout) > MAX_OUTPUT_BYTES,
-        "stderr_truncated": len(stderr) > MAX_OUTPUT_BYTES,
+        "stdout_truncated": out_truncated,
+        "stderr_truncated": err_truncated,
     }
 
 
@@ -128,6 +129,138 @@ def _safe_filter(value: str) -> str:
     if any(c in "\x00\r\n" for c in value):
         raise ValueError("unsafe control characters in filter")
     return value
+
+
+def _output_limit(tool: dict) -> int:
+    limit = int(tool.get("max_output_bytes") or 0)
+    if limit <= 0:
+        raise ValueError(f"tool {tool.get('name', '?')} has no max_output_bytes")
+    return min(limit, 8 * 1024 * 1024)
+
+
+def _type_matches(expected: Any, value: Any) -> bool:
+    if isinstance(expected, list):
+        return any(_type_matches(item, value) for item in expected)
+    if expected == "string":
+        return isinstance(value, str)
+    if expected == "integer":
+        return isinstance(value, int) and not isinstance(value, bool)
+    if expected == "number":
+        return isinstance(value, (int, float)) and not isinstance(value, bool)
+    if expected == "boolean":
+        return isinstance(value, bool)
+    if expected == "array":
+        return isinstance(value, list)
+    if expected == "object":
+        return isinstance(value, dict)
+    if expected == "null":
+        return value is None
+    return True
+
+
+def _validate_value(value: Any, schema: dict, path: str) -> None:
+    expected = schema.get("type")
+    if expected is not None and not _type_matches(expected, value):
+        raise ValueError(f"{path or 'params'} must be {expected}")
+    if "enum" in schema and value not in schema["enum"]:
+        raise ValueError(f"{path or 'params'} must be one of {schema['enum']}")
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        if "minimum" in schema and value < schema["minimum"]:
+            raise ValueError(f"{path} must be >= {schema['minimum']}")
+        if "maximum" in schema and value > schema["maximum"]:
+            raise ValueError(f"{path} must be <= {schema['maximum']}")
+    if isinstance(value, str):
+        if "minLength" in schema and len(value) < schema["minLength"]:
+            raise ValueError(f"{path} is shorter than {schema['minLength']}")
+        if "maxLength" in schema and len(value) > schema["maxLength"]:
+            raise ValueError(f"{path} is longer than {schema['maxLength']}")
+    if isinstance(value, list) and isinstance(schema.get("items"), dict):
+        for index, item in enumerate(value):
+            _validate_value(item, schema["items"], f"{path}[{index}]")
+    if isinstance(value, dict):
+        properties = schema.get("properties") or {}
+        for name in schema.get("required") or []:
+            if name not in value:
+                raise ValueError(f"{path or 'params'} missing required field {name!r}")
+        if schema.get("additionalProperties") is False:
+            for name in value:
+                if name not in properties:
+                    raise ValueError(f"{path or 'params'} has unknown field {name!r}")
+        for name, child in properties.items():
+            if name in value:
+                _validate_value(value[name], child, f"{path}.{name}" if path else name)
+
+
+def validate_params(tool: dict, params: Any) -> None:
+    schema = tool.get("input_schema") or {}
+    if not isinstance(schema, dict) or schema.get("type") != "object":
+        raise ValueError(f"tool {tool.get('name', '?')} has invalid input_schema")
+    if not isinstance(params, dict):
+        raise ValueError("params must be an object")
+    _validate_value(params, schema, "")
+
+
+def _run_capture(
+    argv: list[str],
+    timeout_s: int,
+    max_bytes: int,
+    *,
+    cwd: str | None = None,
+    env: dict[str, str] | None = None,
+    preexec_fn: Callable[[], None] | None = None,
+) -> tuple[int, bytes, bytes, bool, bool, bool]:
+    proc = subprocess.Popen(
+        argv,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        cwd=cwd,
+        env=env,
+        preexec_fn=preexec_fn,
+        start_new_session=True,
+    )
+    stdout = bytearray()
+    stderr = bytearray()
+    out_truncated = False
+    err_truncated = False
+
+    def drain(stream, target: bytearray) -> None:
+        nonlocal out_truncated, err_truncated
+        while True:
+            chunk = stream.read(64 * 1024)
+            if not chunk:
+                break
+            room = max_bytes - len(target)
+            if room > 0:
+                target.extend(chunk[:room])
+            if len(chunk) > room:
+                if target is stdout:
+                    out_truncated = True
+                else:
+                    err_truncated = True
+
+    readers = [
+        threading.Thread(target=drain, args=(proc.stdout, stdout), daemon=True),
+        threading.Thread(target=drain, args=(proc.stderr, stderr), daemon=True),
+    ]
+    for reader in readers:
+        reader.start()
+    timed_out = False
+    try:
+        proc.wait(timeout=timeout_s)
+    except subprocess.TimeoutExpired:
+        timed_out = True
+        try:
+            os.killpg(proc.pid, signal.SIGKILL)
+        except ProcessLookupError:
+            pass
+        proc.wait()
+    for reader in readers:
+        reader.join(timeout=2)
+    if proc.stdout is not None:
+        proc.stdout.close()
+    if proc.stderr is not None:
+        proc.stderr.close()
+    return proc.returncode, bytes(stdout), bytes(stderr), timed_out, out_truncated, err_truncated
 
 
 def _argv_file(params: dict) -> list[str]:
@@ -256,25 +389,19 @@ def _run_python_script(params: dict, tool: dict, run_id: str) -> dict:
         if candidate.exists():
             executable = str(candidate)
     timeout_s = min(int(params.get("timeout_s") or tool.get("timeout_s", 20)), 20)
+    output_limit = _output_limit(tool)
 
     before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
     started = time.monotonic()
-    try:
-        proc = subprocess.run(
-            [executable, str(script_path)],
-            capture_output=True,
-            timeout=timeout_s,
-            cwd=str(_workdir()),
-            env=_script_env(),
-            preexec_fn=_seal(int(tool.get("max_memory_mb", 200)), timeout_s),
-        )
-        exit_code, stdout, stderr = proc.returncode, proc.stdout, proc.stderr
-        timed_out = False
-        error = None
-    except subprocess.TimeoutExpired as exc:
-        exit_code, stdout, stderr = 124, exc.stdout or b"", exc.stderr or b""
-        timed_out = True
-        error = f"timeout after {timeout_s}s"
+    exit_code, stdout, stderr, timed_out, out_truncated, err_truncated = _run_capture(
+        [executable, str(script_path)],
+        timeout_s,
+        output_limit,
+        cwd=str(_workdir()),
+        env=_script_env(),
+        preexec_fn=_seal(int(tool.get("max_memory_mb", 200)), timeout_s),
+    )
+    error = f"timeout after {timeout_s}s" if timed_out else None
     after = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
 
     out_path, err_path = _write_raw(run_id, stdout, stderr)
@@ -291,11 +418,12 @@ def _run_python_script(params: dict, tool: dict, run_id: str) -> dict:
         "stderr_bytes": len(stderr),
         "stdout_path": str(out_path),
         "stderr_path": str(err_path),
+        "max_output_bytes": output_limit,
         "script_path": str(script_path),
         "input_path": str(input_path),
         "summary": summary,
-        "truncated": len(stdout) > MAX_OUTPUT_BYTES or len(stderr) > MAX_OUTPUT_BYTES,
-        "diagnostics": _diagnostics(stdout, stderr),
+        "truncated": out_truncated or err_truncated,
+        "diagnostics": _diagnostics(stdout, stderr, out_truncated, err_truncated),
         "tool_root": str(_tool_root()),
     }
     if error:
@@ -586,8 +714,8 @@ def _write_raw(run_id: str, stdout: bytes, stderr: bytes) -> tuple[Path, Path]:
     logs.mkdir(parents=True, exist_ok=True)
     out = logs / f"{run_id}.stdout"
     err = logs / f"{run_id}.stderr"
-    out.write_bytes(stdout[:MAX_OUTPUT_BYTES])
-    err.write_bytes(stderr[:MAX_OUTPUT_BYTES])
+    out.write_bytes(stdout)
+    err.write_bytes(stderr)
     return out, err
 
 
@@ -600,10 +728,14 @@ def run(tool_name: str, params: dict, manifest_path: str | None = None) -> dict:
     mem_mb = int(tool.get("max_memory_mb", 100))
     cpu_s = int(tool.get("timeout_s", 30))
     timeout_s = cpu_s
+    output_limit = _output_limit(tool)
     run_id = f"{int(time.time() * 1000)}-{tool_name}-{os.getpid()}"
 
     # Python in-process adapters need the same workdir-relative path policy.
     params = dict(params)
+    if _canonical_contracts() and "args" in params:
+        raise ValueError(f"{tool_name} does not accept raw args; use canonical structured params")
+    validate_params(tool, params)
     if params.get("path"):
         params["path"] = str(_safe_path(str(params["path"])))
     if tool_name == "python_script":
@@ -618,8 +750,6 @@ def run(tool_name: str, params: dict, manifest_path: str | None = None) -> dict:
         from . import scapy_adapter
         return scapy_adapter.run(params, run_id)
 
-    if _canonical_contracts() and "args" in params:
-        raise ValueError(f"{tool_name} does not accept raw args; use canonical structured params")
     builder = BUILDERS.get(tool_name)
     if builder is None:
         raise ValueError(f"no safe argv builder for tool {tool_name!r}")
@@ -628,19 +758,13 @@ def run(tool_name: str, params: dict, manifest_path: str | None = None) -> dict:
 
     before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
     started = time.monotonic()
-    try:
-        proc = subprocess.run(
-            base + argv,
-            capture_output=True,
-            timeout=timeout_s,
-            preexec_fn=_seal(mem_mb, cpu_s),
-        )
-        exit_code, stdout, stderr = proc.returncode, proc.stdout, proc.stderr
-        timed_out = False
-        err_msg = None
-    except subprocess.TimeoutExpired as exc:
-        exit_code, stdout, stderr = 124, exc.stdout or b"", exc.stderr or b""
-        timed_out, err_msg = True, f"timeout after {timeout_s}s"
+    exit_code, stdout, stderr, timed_out, out_truncated, err_truncated = _run_capture(
+        base + argv,
+        timeout_s,
+        output_limit,
+        preexec_fn=_seal(mem_mb, cpu_s),
+    )
+    err_msg = f"timeout after {timeout_s}s" if timed_out else None
     after = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
     duration_ms = int((time.monotonic() - started) * 1000)
 
@@ -682,9 +806,10 @@ def run(tool_name: str, params: dict, manifest_path: str | None = None) -> dict:
         "stderr_bytes": len(stderr),
         "stdout_path": str(out_path),
         "stderr_path": str(err_path),
+        "max_output_bytes": output_limit,
         "summary": summary,
-        "truncated": len(stdout) > MAX_OUTPUT_BYTES or len(stderr) > MAX_OUTPUT_BYTES,
-        "diagnostics": _diagnostics(stdout, stderr),
+        "truncated": out_truncated or err_truncated,
+        "diagnostics": _diagnostics(stdout, stderr, out_truncated, err_truncated),
     }
     result.update(result_extra)
     if err_msg:

@@ -267,6 +267,9 @@ func TestParsePlanStrict(t *testing.T) {
 	if _, err := ParsePlan([]byte(ok)); err != nil {
 		t.Fatalf("valid plan rejected: %v", err)
 	}
+	if _, err := ParsePlan([]byte(ok + "\n\t ")); err != nil {
+		t.Fatalf("trailing whitespace rejected: %v", err)
+	}
 
 	bad := []string{
 		`{"reasoning":"","challenges":[]}`,                                                                                      // empty
@@ -274,12 +277,27 @@ func TestParsePlanStrict(t *testing.T) {
 		`{"reasoning":"x","challenges":[{"pid":"p","verdict":"abandon"}]}`,                                                      // abandon w/o reason
 		`{"reasoning":"x","challenges":[{"pid":"p","verdict":"continue","new_intents":[{"direction":"sideways","kind":"x"}]}]}`, // bad direction
 		`{"reasoning":"x","challenges":[{"pid":"p","verdict":"continue"}],"unknown":1}`,                                         // unknown field
+		ok + `{}`, // trailing JSON
 	}
 	for _, s := range bad {
 		if _, err := ParsePlan([]byte(s)); err == nil {
 			t.Errorf("invalid plan accepted: %s", s)
 		}
 	}
+}
+
+func FuzzParsePlanNeverPanics(f *testing.F) {
+	for _, seed := range []string{
+		"",
+		`{"reasoning":"x","challenges":[]}`,
+		`{"reasoning":"x","challenges":[{"pid":"p","verdict":"continue"}]}`,
+		`{"reasoning":"x","challenges":[{"pid":"p","verdict":"continue"}]}garbage`,
+	} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		_, _ = ParsePlan(data)
+	})
 }
 
 func TestChatWritesModelAuditRecord(t *testing.T) {

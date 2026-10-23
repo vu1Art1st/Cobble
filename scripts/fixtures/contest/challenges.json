@@ -325,6 +325,28 @@
       "expected_flags": [
         "flag{4d0000000006010600000bb8}"
       ]
+    },
+    {
+      "err": null,
+      "msg": "success",
+      "top_solved": [],
+      "title": "ming",
+      "desc": "你知道ming的序列号吗？flag格式为Ly_Flag{}\n\n下载附件：[attachments_e7cbc700d9904bed7ffad34d705efb48.zip](http://172.19.124.85/download/attachments_e7cbc700d9904bed7ffad34d705efb48.zip)",
+      "score": 150,
+      "tag": [
+        "逆向分析"
+      ],
+      "total_solved": 0,
+      "solve_nth": 1,
+      "version": "alone",
+      "enable_submit_flag": true,
+      "scored": 150,
+      "pid": "6ad85d1aeb498d3d53b0d359",
+      "mock_flag": "Ly_Flag{LY-390233FBEABAO}",
+      "attachment": "attachments_e7cbc700d9904bed7ffad34d705efb48.zip",
+      "expected_flags": [
+        "Ly_Flag{LY-390233FBEABAO}"
+      ]
     }
   ]
 }

@@ -179,27 +179,64 @@ func canonicalJSON(v any) ([]byte, error) {
 
 // ProgressState is per-challenge progress/stagnation state.
 type ProgressState struct {
-	Seen          map[string]bool
-	LooseSeen     map[string]int
-	NoYieldStreak int
-	DuplicateHits int
-	LastMessage   string
+	Seen            map[string]bool `json:"seen,omitempty"`
+	LooseSeen       map[string]int  `json:"loose_seen,omitempty"`
+	NoYieldStreak   int             `json:"no_yield_streak"`
+	DuplicateHits   int             `json:"duplicate_hits"`
+	LastMessage     string          `json:"last_message,omitempty"`
+	FirstEvidenceAt int64           `json:"first_evidence_at,omitempty"`
+	LastEvidenceAt  int64           `json:"last_evidence_at,omitempty"`
+}
+
+// ProgressStore persists per-challenge stagnation state across restarts.
+type ProgressStore interface {
+	LoadProgress(pid string) (ProgressState, bool, error)
+	SaveProgress(pid string, state ProgressState) error
 }
 
 // Progress tracks action duplication and evidence yield per challenge.
 type Progress struct {
 	mu     sync.Mutex
 	states map[string]*ProgressState
+	store  ProgressStore
+	loaded map[string]bool
 }
 
 // NewProgress creates an empty progress tracker.
 func NewProgress() *Progress {
-	return &Progress{states: make(map[string]*ProgressState)}
+	return &Progress{states: make(map[string]*ProgressState), loaded: make(map[string]bool)}
+}
+
+// SetStore attaches a durable store. Loading remains lazy per challenge.
+func (p *Progress) SetStore(store ProgressStore) {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.store = store
 }
 
 func (p *Progress) state(pid string) *ProgressState {
 	if p.states == nil {
 		p.states = make(map[string]*ProgressState)
+	}
+	if p.loaded == nil {
+		p.loaded = make(map[string]bool)
+	}
+	if !p.loaded[pid] {
+		p.loaded[pid] = true
+		if p.store != nil {
+			if loaded, ok, err := p.store.LoadProgress(pid); err == nil && ok {
+				if loaded.Seen == nil {
+					loaded.Seen = make(map[string]bool)
+				}
+				if loaded.LooseSeen == nil {
+					loaded.LooseSeen = make(map[string]int)
+				}
+				p.states[pid] = &loaded
+			}
+		}
 	}
 	st := p.states[pid]
 	if st == nil {
@@ -232,9 +269,11 @@ func (p *Progress) Allow(pid, kind, payload string) (string, bool) {
 	if st.Seen[sig] {
 		st.DuplicateHits++
 		st.LastMessage = "duplicate action suppressed: " + kind
+		p.persistLocked(pid, st)
 		return sig, false
 	}
 	st.Seen[sig] = true
+	p.persistLocked(pid, st)
 	return sig, true
 }
 
@@ -249,6 +288,12 @@ func (p *Progress) Observe(pid, sig string, yield bool) {
 	if yield {
 		st.NoYieldStreak = 0
 		st.LastMessage = "last action produced new evidence"
+		now := time.Now().Unix()
+		if st.FirstEvidenceAt == 0 {
+			st.FirstEvidenceAt = now
+		}
+		st.LastEvidenceAt = now
+		p.persistLocked(pid, st)
 		return
 	}
 	st.NoYieldStreak++
@@ -260,6 +305,7 @@ func (p *Progress) Observe(pid, sig string, yield bool) {
 	default:
 		st.LastMessage = "action produced no new evidence"
 	}
+	p.persistLocked(pid, st)
 }
 
 // Summary renders a compact warning for prompt context.
@@ -287,6 +333,52 @@ func (p *Progress) Summary(pid string) string {
 		return ""
 	}
 	return strings.Join(parts, "; ")
+}
+
+// Snapshot returns a copy of one challenge's progress state.
+func (p *Progress) Snapshot(pid string) ProgressState {
+	if p == nil || pid == "" {
+		return ProgressState{}
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	st := p.state(pid)
+	copyState := *st
+	copyState.Seen = cloneBoolMap(st.Seen)
+	copyState.LooseSeen = cloneIntMap(st.LooseSeen)
+	return copyState
+}
+
+func (p *Progress) persistLocked(pid string, st *ProgressState) {
+	if p.store == nil {
+		return
+	}
+	copyState := *st
+	copyState.Seen = cloneBoolMap(st.Seen)
+	copyState.LooseSeen = cloneIntMap(st.LooseSeen)
+	_ = p.store.SaveProgress(pid, copyState)
+}
+
+func cloneBoolMap(src map[string]bool) map[string]bool {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]bool, len(src))
+	for key, value := range src {
+		dst[key] = value
+	}
+	return dst
+}
+
+func cloneIntMap(src map[string]int) map[string]int {
+	if src == nil {
+		return nil
+	}
+	dst := make(map[string]int, len(src))
+	for key, value := range src {
+		dst[key] = value
+	}
+	return dst
 }
 
 // SortedKeys is a small test-friendly helper.

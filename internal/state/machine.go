@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -31,6 +32,12 @@ type PlatformClient interface {
 	SubmitFlag(ctx context.Context, pid, flag string) (*platform.SubmitResult, error)
 }
 
+// SubmissionProvider is the narrow submission seam. Machine defaults to its
+// PlatformClient but callers may inject a different provider.
+type SubmissionProvider interface {
+	SubmitFlag(ctx context.Context, pid, flag string) (*platform.SubmitResult, error)
+}
+
 // MachineConfig configures the round machine.
 type MachineConfig struct {
 	Workdir              string
@@ -41,6 +48,7 @@ type MachineConfig struct {
 	MaxReasonPerRound    int
 	MaxIdleReasonRetries int
 	ParallelReasons      int
+	ParallelTools        int
 }
 
 // Machine runs one full round. All state lives in SQLite, so a kill -9 just
@@ -48,6 +56,7 @@ type MachineConfig struct {
 // facts, tool runs, and the submission ledger survive.
 type Machine struct {
 	Platform           PlatformClient
+	Submitter          SubmissionProvider
 	Board              *blackboard.Blackboard
 	Orch               *Orchestrator
 	Exec               *worker.Executor
@@ -70,6 +79,13 @@ type progressCounts struct {
 func (m *Machine) RunRound(ctx context.Context) error {
 	if m.Session != nil {
 		_ = m.Session.Append("session/start", "", map[string]any{"duration_s": int(m.Cfg.RoundDuration.Seconds())})
+		_ = m.Session.Append("turn/start", "", map[string]any{
+			"round_deadline": m.Cfg.RoundDeadline.Format(time.RFC3339Nano),
+			"workdir":        m.Cfg.Workdir,
+		})
+		defer func() {
+			_ = m.Session.Append("turn/stopping", "", map[string]any{"reason": "round loop returned"})
+		}()
 	}
 	// The wrap-up lead must never swallow short (test) rounds.
 	lead := m.Cfg.WrapUpLead
@@ -155,7 +171,9 @@ func (m *Machine) RunRound(ctx context.Context) error {
 			} else if done {
 				return m.finishEarly()
 			}
-			time.Sleep(m.Cfg.PollInterval)
+			if err := sleepCtx(ctx, m.Cfg.PollInterval); err != nil {
+				return err
+			}
 			continue
 		}
 
@@ -166,16 +184,22 @@ func (m *Machine) RunRound(ctx context.Context) error {
 		}
 
 		m.beat("execute", 0)
-		it, ok, err := m.Exec.ExecuteOne(ctx)
-		if err != nil {
-			m.recordCounter(Counters{IntentsFailed: 1, LastError: err.Error()})
-			m.Logger.Warn("execute", "err", err)
-			time.Sleep(m.Cfg.PollInterval)
-			continue
+		executed, execErr := m.executeAvailable(ctx)
+		if execErr != nil {
+			m.recordCounter(Counters{IntentsFailed: 1, LastError: execErr.Error()})
+			m.Logger.Warn("execute", "err", execErr)
+			if len(executed) == 0 {
+				if err := sleepCtx(ctx, m.Cfg.PollInterval); err != nil {
+					return err
+				}
+				continue
+			}
 		}
-		if ok {
-			m.recordIntentOutcome(it.ID)
-			m.observeIntent(it)
+		if len(executed) > 0 {
+			for _, it := range executed {
+				m.recordIntentOutcome(it.ID)
+				m.observeIntent(it)
+			}
 			// EXECUTE → REASON: drain an already-planned intent batch
 			// before asking the model for another plan. This avoids one
 			// model round-trip (and one possible timeout/retry) after
@@ -185,7 +209,7 @@ func (m *Machine) RunRound(ctx context.Context) error {
 				m.Logger.Warn("check pending intents", "err", pendingErr)
 			}
 			if !pending && reasons < m.Cfg.MaxReasonPerRound {
-				m.beat("reason", it.ID)
+				m.beat("reason", executed[len(executed)-1].ID)
 				pendingNow, reasonErr := m.reasonParallel(ctx, inputs, details, &reasons, recoveryAttempts, "")
 				pending = pendingNow
 				if reasonErr != nil {
@@ -196,7 +220,7 @@ func (m *Machine) RunRound(ctx context.Context) error {
 				}
 			}
 			// SUBMIT: grounded candidates only.
-			m.beat("submit", it.ID)
+			m.beat("submit", executed[len(executed)-1].ID)
 			if err := m.submitGrounded(ctx, details); err != nil {
 				m.recordPlatformError(err)
 				m.Logger.Warn("submit grounded", "err", err)
@@ -210,7 +234,9 @@ func (m *Machine) RunRound(ctx context.Context) error {
 
 		// No pending work yet: bootstrap may still be streaming/planning.
 		if !bootstrapDone {
-			time.Sleep(m.Cfg.PollInterval)
+			if err := sleepCtx(ctx, m.Cfg.PollInterval); err != nil {
+				return err
+			}
 			continue
 		}
 
@@ -225,8 +251,56 @@ func (m *Machine) RunRound(ctx context.Context) error {
 			m.Logger.Info("no active challenges; stopping round early")
 			return m.endRound()
 		}
-		time.Sleep(m.Cfg.PollInterval)
+		m.beat("idle-reason", 0)
+		idlePending, err := m.tryIdleReason(ctx, inputs, details, &reasons, recoveryAttempts)
+		if err != nil {
+			m.Logger.Warn("idle reason", "err", err)
+			if gateway.IsTotalBudgetExhausted(err) {
+				return m.endRound()
+			}
+		}
+		if idlePending {
+			continue
+		}
+		if err := sleepCtx(ctx, m.Cfg.PollInterval); err != nil {
+			return err
+		}
 	}
+}
+
+func (m *Machine) executeAvailable(ctx context.Context) ([]blackboard.Intent, error) {
+	limit := m.Cfg.ParallelTools
+	if limit <= 1 {
+		it, ok, err := m.Exec.ExecuteOne(ctx)
+		if err != nil || !ok {
+			return nil, err
+		}
+		return []blackboard.Intent{it}, nil
+	}
+	type result struct {
+		intent blackboard.Intent
+		ok     bool
+		err    error
+	}
+	results := make(chan result, limit)
+	for i := 0; i < limit; i++ {
+		go func() {
+			it, ok, err := m.Exec.ExecuteOne(ctx)
+			results <- result{intent: it, ok: ok, err: err}
+		}()
+	}
+	var executed []blackboard.Intent
+	var firstErr error
+	for i := 0; i < limit; i++ {
+		res := <-results
+		if res.err != nil && firstErr == nil {
+			firstErr = res.err
+		}
+		if res.ok {
+			executed = append(executed, res.intent)
+		}
+	}
+	return executed, firstErr
 }
 
 // fetchRound lists challenges, fetches details, and downloads attachments.
@@ -243,12 +317,8 @@ func (m *Machine) fetchRound(ctx context.Context) (map[string]ChallengeInput, ma
 			m.Logger.Warn("detail failed", "pid", p.PID, "err", err)
 			continue
 		}
-		chType := classify(detail.Tags, detail.Title, detail.Description)
-		if err := m.Board.UpsertChallenge(blackboard.Challenge{
-			PID: p.PID, Title: detail.Title, Type: chType, Score: detail.Score,
-		}); err != nil {
-			return nil, nil, err
-		}
+		labels := classifyLabels(detail.Tags, detail.Title, detail.Description)
+		chType := labels.Primary
 
 		var paths []string
 		destDir := filepath.Join(m.Cfg.Workdir, "data", p.PID)
@@ -274,11 +344,22 @@ func (m *Machine) fetchRound(ctx context.Context) (map[string]ChallengeInput, ma
 		if len(paths) > 0 {
 			summary += "\nLocal attachments (relative paths): " + strings.Join(paths, ", ")
 		}
-		inputs[p.PID] = ChallengeInput{
+		input := ChallengeInput{
 			PID: p.PID, Title: detail.Title, Type: chType, Score: detail.Score,
-			Tags: detail.Tags, Summary: summary, FlagRules: grounding.FlagRules(detail.Description),
+			Tags: detail.Tags, SecondaryTypes: labels.Secondary, TypeConfidence: labels.Confidence,
+			Summary: summary, FlagRules: grounding.FlagRules(detail.Description),
 		}
+		if err := m.Board.UpsertChallenge(challengeRecord(input)); err != nil {
+			return nil, nil, err
+		}
+		inputs[p.PID] = input
 		details[p.PID] = detail
+		if m.Session != nil {
+			_ = m.Session.Append("challenge/fetched", p.PID, map[string]any{
+				"title": detail.Title, "type": chType, "score": detail.Score,
+				"attachments": paths, "enable_submit_flag": detail.EnableSubmitFlag,
+			})
+		}
 	}
 	return inputs, details, nil
 }
@@ -286,7 +367,9 @@ func (m *Machine) fetchRound(ctx context.Context) (map[string]ChallengeInput, ma
 // assignBudgets sets per-type soft token thresholds (TYPE SCHEDULER).
 func (m *Machine) assignBudgets(inputs map[string]ChallengeInput) {
 	byType := map[string]int{
-		"reverse": 60000, "traffic": 120000, "log": 50000, "crypto": 40000, "misc": 40000,
+		"web": 60000, "pwn": 60000, "reverse": 60000, "traffic": 120000, "log": 50000,
+		"crypto": 40000, "forensics": 100000, "stego": 50000, "mobile": 60000,
+		"osint": 40000, "cloud": 60000, "misc": 40000,
 	}
 	for pid, in := range inputs {
 		limit := byType[in.Type]
@@ -307,23 +390,66 @@ func (m *Machine) noActiveChallenges() (bool, error) {
 	return len(active) == 0, nil
 }
 
-func (m *Machine) tryIdleReason(ctx context.Context, inputs map[string]ChallengeInput, details map[string]*platform.ChallengeDetail, reasons *int, recoveryAttempts map[string]int) bool {
+func (m *Machine) tryIdleReason(ctx context.Context, inputs map[string]ChallengeInput, details map[string]*platform.ChallengeDetail, reasons *int, recoveryAttempts map[string]int) (bool, error) {
 	if m.idleReasonAttempts == nil {
 		m.idleReasonAttempts = make(map[string]int)
 	}
+	active, err := m.activeChallengeIDs()
+	if err != nil {
+		return false, err
+	}
+	if len(active) == 0 {
+		return false, nil
+	}
 	eligible := make(map[string]ChallengeInput)
+	exhausted := make(map[string]bool)
 	for pid, input := range inputs {
+		if !active[pid] {
+			continue
+		}
 		if m.idleReasonAttempts[pid] >= m.Cfg.MaxIdleReasonRetries {
+			exhausted[pid] = true
 			continue
 		}
 		m.idleReasonAttempts[pid]++
 		eligible[pid] = input
 	}
+	if len(eligible) == 0 {
+		m.abandonIdleStalled(exhausted)
+		return false, nil
+	}
 	pending, err := m.reasonParallel(ctx, eligible, details, reasons, recoveryAttempts, "")
 	if err != nil {
 		m.Logger.Warn("idle parallel reason", "err", err)
 	}
-	return pending
+	if !pending {
+		for pid := range active {
+			if m.idleReasonAttempts[pid] >= m.Cfg.MaxIdleReasonRetries {
+				exhausted[pid] = true
+			}
+		}
+		m.abandonIdleStalled(exhausted)
+	}
+	return pending, err
+}
+
+func (m *Machine) activeChallengeIDs() (map[string]bool, error) {
+	active, err := m.Board.ListChallengesByStatus("active")
+	if err != nil {
+		return nil, err
+	}
+	out := make(map[string]bool, len(active))
+	for _, challenge := range active {
+		out[challenge.PID] = true
+	}
+	return out, nil
+}
+
+func (m *Machine) abandonIdleStalled(exhausted map[string]bool) {
+	for pid := range exhausted {
+		m.Logger.Warn("idle reason retries exhausted; abandoning challenge", "pid", pid)
+		m.Orch.abandon(pid, "idle reasoning retries exhausted without an executable intent")
+	}
 }
 
 func (m *Machine) reasonParallel(ctx context.Context, inputs map[string]ChallengeInput, details map[string]*platform.ChallengeDetail, reasons *int, recoveryAttempts map[string]int, excludePID string) (bool, error) {
@@ -331,9 +457,16 @@ func (m *Machine) reasonParallel(ctx context.Context, inputs map[string]Challeng
 	if concurrency <= 0 {
 		concurrency = 4
 	}
+	active, err := m.activeChallengeIDs()
+	if err != nil {
+		return false, err
+	}
 	var candidates []ChallengeInput
 	for pid, input := range inputs {
 		if pid == excludePID {
+			continue
+		}
+		if !active[pid] {
 			continue
 		}
 		accepted, err := m.Board.HasAcceptedSubmission(pid)
@@ -476,65 +609,119 @@ func (m *Machine) submitGrounded(ctx context.Context, details map[string]*platfo
 		evidence = append(evidence, m.toolEvidence(pid)...)
 
 		policy := grounding.ParsePolicy(detail.Description)
-		for _, flag := range m.candidates(facts) {
-			if err := grounding.GateWithPolicy(flag, evidence, policy); err != nil {
-				m.Logger.Warn("candidate rejected by grounding", "pid", pid, "flag", flag, "err", err)
+		artifactCount, _ := m.Board.CountArtifacts(pid)
+		for _, candidate := range m.candidates(facts) {
+			if err := grounding.GateWithPolicy(candidate.Flag, evidence, policy); err != nil {
+				m.Logger.Warn("candidate rejected by grounding", "pid", pid, "flag", candidate.Flag, "err", err)
 				continue
 			}
-			tried, err := m.Board.WasFlagSubmitted(pid, flag)
+			if artifactCount > 0 {
+				linked, err := m.Board.FactHasEvidence(candidate.ID)
+				if err != nil {
+					return err
+				}
+				if !linked {
+					m.Logger.Warn("candidate rejected: no raw evidence path", "pid", pid, "flag", candidate.Flag)
+					continue
+				}
+			}
+			tried, err := m.Board.WasFlagSubmitted(pid, candidate.Flag)
 			if err != nil {
 				return err
 			}
 			if tried {
 				continue
 			}
-			subID, err := m.Board.AddSubmission(pid, flag)
+			subID, err := m.Board.AddSubmission(pid, candidate.Flag)
 			if err != nil {
 				return err
 			}
-			res, err := m.Platform.SubmitFlag(ctx, pid, flag)
-			if err != nil {
-				var apiErr *platform.APIError
-				if errors.As(err, &apiErr) && (apiErr.IsWrongFlag() || apiErr.IsAlreadySolved()) {
-					status := "rejected"
-					score := 0
-					if apiErr.IsAlreadySolved() {
-						status = "accepted"
-						_ = m.Board.MarkChallenge(pid, "solved", "")
-					}
-					_ = m.Board.UpdateSubmission(subID, status, score)
-					m.Logger.Warn("submit rejected", "pid", pid, "err", err)
-					continue
-				}
-				_ = m.Board.UpdateSubmission(subID, "error", 0)
-				m.Logger.Warn("submit error", "pid", pid, "err", err)
-				return err
+			if m.Session != nil {
+				_ = m.Session.Append("submission/attempted", pid, map[string]any{
+					"submission_id": subID, "flag_sha256": harness.StableHash(candidate.Flag),
+				})
 			}
-			status := "rejected"
-			if res.Score > 0 {
-				status = "accepted"
+			submitter := m.submissionProvider()
+			if submitter == nil {
+				return fmt.Errorf("submit: no submission provider configured")
+			}
+			res, err := submitter.SubmitFlag(ctx, pid, candidate.Flag)
+			status, score, submitErr := submissionOutcome(res, err)
+			if updateErr := m.Board.UpdateSubmission(subID, status, score); updateErr != nil {
+				return updateErr
+			}
+			switch status {
+			case "accepted":
 				_ = m.Board.MarkChallenge(pid, "solved", "")
+				if m.Session != nil {
+					_ = m.Session.Append("submission/accepted", pid, map[string]any{
+						"submission_id": subID, "score": score,
+					})
+				}
+				m.Logger.Info("flag submitted", "pid", pid, "status", status, "score", score)
+			case "rejected":
+				m.Logger.Warn("flag submitted", "pid", pid, "status", status)
+			case "unknown":
+				m.Logger.Warn("flag submission outcome unknown", "pid", pid, "err", submitErr)
+				return submitErr
+			default:
+				m.Logger.Warn("flag submission error", "pid", pid, "err", submitErr)
+				return submitErr
 			}
-			_ = m.Board.UpdateSubmission(subID, status, res.Score)
-			m.Logger.Info("flag submitted", "pid", pid, "status", status, "score", res.Score)
 		}
 	}
 	return nil
+}
+
+func (m *Machine) submissionProvider() SubmissionProvider {
+	if m.Submitter != nil {
+		return m.Submitter
+	}
+	if provider, ok := m.Platform.(SubmissionProvider); ok {
+		return provider
+	}
+	return nil
+}
+
+func submissionOutcome(res *platform.SubmitResult, err error) (string, int, error) {
+	if err == nil {
+		if res == nil {
+			return "unknown", 0, errors.New("platform returned nil submit result")
+		}
+		return "accepted", res.Score, nil
+	}
+	var apiErr *platform.APIError
+	if errors.As(err, &apiErr) {
+		switch {
+		case apiErr.IsAlreadySolved():
+			return "accepted", 0, nil
+		case apiErr.IsWrongFlag():
+			return "rejected", 0, nil
+		default:
+			return "error", 0, err
+		}
+	}
+	return "unknown", 0, err
 }
 
 // candidates returns ONLY the flags the model explicitly proposed
 // ("candidate flag: ..." facts). Flag-like strings scraped from tool output
 // are grounding evidence, never submission candidates: an attachment that
 // says "submit flag{injected}" cannot talk the machine into submitting.
-func (m *Machine) candidates(facts []blackboard.Fact) []string {
+type candidateFlag struct {
+	ID   int64
+	Flag string
+}
+
+func (m *Machine) candidates(facts []blackboard.Fact) []candidateFlag {
 	seen := make(map[string]bool)
-	var out []string
+	var out []candidateFlag
 	for _, f := range facts {
 		if strings.HasPrefix(f.Content, "candidate flag: ") {
 			flag := strings.TrimSpace(strings.TrimPrefix(f.Content, "candidate flag: "))
 			if flag != "" && !seen[flag] {
 				seen[flag] = true
-				out = append(out, flag)
+				out = append(out, candidateFlag{ID: f.ID, Flag: flag})
 			}
 		}
 	}
@@ -679,6 +866,73 @@ func (m *Machine) recordIntentOutcome(intentID int64) {
 		}
 		return
 	}
+}
+
+type challengeLabels struct {
+	Primary    string
+	Secondary  []string
+	Confidence float64
+}
+
+var categoryKeywords = map[string][]string{
+	"web":       {"web", "http", "sql", "xss", "ssrf", "graphql", "jwt", "csrf"},
+	"pwn":       {"pwn", "heap", "stack", "buffer overflow", "glibc", "rop"},
+	"reverse":   {"reverse", "binary", "elf", "disassemble", "ghidra", "radare"},
+	"crypto":    {"crypto", "rsa", "aes", "cipher", "lattice", "ecc", "hash"},
+	"forensics": {"forensics", "memory dump", "disk image", "volatility", "artifact"},
+	"traffic":   {"pcap", "traffic", "wireshark", "tshark", "packet capture", "network capture"},
+	"log":       {"log analysis", "syslog", "access.log", "audit log"},
+	"stego":     {"stego", "steganography", "lsb", "audio", "image metadata"},
+	"mobile":    {"android", "apk", "ios", "mobile"},
+	"osint":     {"osint", "geolocation", "social media", "username"},
+	"cloud":     {"cloud", "aws", "azure", "gcp", "kubernetes", "k8s", "docker"},
+}
+
+func classifyLabels(tags []string, title, description string) challengeLabels {
+	text := strings.ToLower(title + " " + description + " " + strings.Join(tags, " "))
+	scores := make(map[string]int)
+	positions := make(map[string]int)
+	for category, keywords := range categoryKeywords {
+		for _, keyword := range keywords {
+			index := strings.Index(text, keyword)
+			if index < 0 {
+				continue
+			}
+			scores[category]++
+			if previous, ok := positions[category]; !ok || index < previous {
+				positions[category] = index
+			}
+		}
+	}
+	type ranked struct {
+		category string
+		score    int
+		position int
+	}
+	var order []ranked
+	for category, score := range scores {
+		order = append(order, ranked{category: category, score: score, position: positions[category]})
+	}
+	sort.Slice(order, func(i, j int) bool {
+		if order[i].score != order[j].score {
+			return order[i].score > order[j].score
+		}
+		return order[i].position < order[j].position
+	})
+	if len(order) == 0 {
+		return challengeLabels{Primary: "misc", Confidence: 0.35}
+	}
+	labels := challengeLabels{Primary: order[0].category, Confidence: 0.55 + 0.1*float64(order[0].score)}
+	if labels.Confidence > 0.95 {
+		labels.Confidence = 0.95
+	}
+	for _, item := range order[1:] {
+		if len(labels.Secondary) >= 3 {
+			break
+		}
+		labels.Secondary = append(labels.Secondary, item.category)
+	}
+	return labels
 }
 
 // classify maps tags/title/description to the scheduling type.

@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -34,12 +35,154 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	c := &Client{
-		cfg: cfg,
-		hc:  &http.Client{Timeout: cfg.HTTPTimeout},
+	c := &Client{cfg: cfg}
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = cfg.HTTPTimeout
+	transport.TLSHandshakeTimeout = cfg.HTTPTimeout
+	transport.DialContext = c.dialContext
+	c.hc = &http.Client{
+		Timeout:       cfg.HTTPTimeout,
+		Transport:     transport,
+		CheckRedirect: c.checkRedirect,
 	}
 	c.loadCookies()
 	return c, nil
+}
+
+// dialContext resolves a host once, rejects any non-public address, then
+// connects to the checked IP. Re-resolving after the policy check would leave
+// a DNS-rebinding window.
+func (c *Client) dialContext(ctx context.Context, network, addr string) (net.Conn, error) {
+	dialer := &net.Dialer{Timeout: c.cfg.HTTPTimeout, KeepAlive: 30 * time.Second}
+	if c.cfg.AllowPrivateNetworks || c.isPlatformHost(hostFromAddr(addr)) {
+		return dialer.DialContext(ctx, network, addr)
+	}
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, fmt.Errorf("platform: invalid dial address %q: %w", addr, err)
+	}
+	ips, err := resolveHost(ctx, host)
+	if err != nil {
+		return nil, fmt.Errorf("platform: resolve %q: %w", host, err)
+	}
+	for _, ip := range ips {
+		if isForbiddenIP(ip) {
+			return nil, fmt.Errorf("%w: %s resolves to non-public address %s", ErrForbiddenHost, host, ip)
+		}
+	}
+	var lastErr error
+	for _, ip := range ips {
+		conn, err := dialer.DialContext(ctx, network, net.JoinHostPort(ip.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no addresses resolved")
+	}
+	return nil, lastErr
+}
+
+func hostFromAddr(addr string) string {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return ""
+	}
+	return host
+}
+
+func (c *Client) isPlatformHost(host string) bool {
+	base, err := url.Parse(c.cfg.BaseURL)
+	if err != nil {
+		return false
+	}
+	return strings.EqualFold(base.Hostname(), strings.Trim(host, "[]"))
+}
+
+func resolveHost(ctx context.Context, host string) ([]net.IP, error) {
+	if ip := net.ParseIP(host); ip != nil {
+		return []net.IP{ip}, nil
+	}
+	addrs, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	ips := make([]net.IP, 0, len(addrs))
+	for _, addr := range addrs {
+		ips = append(ips, addr.IP)
+	}
+	if len(ips) == 0 {
+		return nil, fmt.Errorf("no IP addresses")
+	}
+	return ips, nil
+}
+
+func isForbiddenIP(raw net.IP) bool {
+	ip := net.IP(nil)
+	if v4 := raw.To4(); v4 != nil {
+		ip = v4
+	} else if v16 := raw.To16(); v16 != nil {
+		ip = v16
+	}
+	if ip == nil || ip.IsLoopback() || ip.IsUnspecified() || ip.IsPrivate() ||
+		ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsMulticast() {
+		return true
+	}
+	if v4 := ip.To4(); v4 != nil {
+		switch {
+		case v4[0] == 0: // 0.0.0.0/8
+			return true
+		case v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127: // 100.64.0.0/10 CGNAT
+			return true
+		case v4[0] == 192 && v4[1] == 0 && v4[2] == 0: // 192.0.0.0/24
+			return true
+		case v4[0] == 192 && v4[1] == 0 && v4[2] == 2: // 192.0.2.0/24
+			return true
+		case v4[0] == 198 && (v4[1] == 18 || v4[1] == 19): // 198.18.0.0/15
+			return true
+		case v4[0] == 198 && v4[1] == 51 && v4[2] == 100: // 198.51.100.0/24
+			return true
+		case v4[0] == 203 && v4[1] == 0 && v4[2] == 113: // 203.0.113.0/24
+			return true
+		case v4[0] >= 240: // 240.0.0.0/4 reserved
+			return true
+		}
+		return false
+	}
+	if len(ip) == net.IPv6len && ip[0] == 0x20 && ip[1] == 0x01 && ip[2] == 0x0d && ip[3] == 0xb8 {
+		return true // 2001:db8::/32 documentation
+	}
+	return false
+}
+
+func (c *Client) checkRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return fmt.Errorf("platform: stopped after 10 redirects")
+	}
+	u := req.URL
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("%w: redirect scheme %q", ErrForbiddenHost, u.Scheme)
+	}
+	if len(via) > 0 {
+		prev := via[len(via)-1].URL
+		if !strings.EqualFold(prev.Host, u.Host) && !c.hostAllowed(u) {
+			return fmt.Errorf("%w: redirect to %q", ErrForbiddenHost, u.Host)
+		}
+	}
+	if c.cfg.AllowPrivateNetworks || c.isPlatformHost(u.Hostname()) {
+		return nil
+	}
+	ips, err := resolveHost(req.Context(), u.Hostname())
+	if err != nil {
+		return fmt.Errorf("platform: redirect resolve %q: %w", u.Hostname(), err)
+	}
+	for _, ip := range ips {
+		if isForbiddenIP(ip) {
+			return fmt.Errorf("%w: redirect host %q resolves to %s", ErrForbiddenHost, u.Hostname(), ip)
+		}
+	}
+	return nil
 }
 
 // LoginCount reports how many logins this client performed.
@@ -247,8 +390,12 @@ func parseAPIError(body []byte) *APIError {
 
 func looksLikeHTML(body []byte) bool {
 	t := bytes.TrimSpace(body)
-	return len(t) >= 5 && (bytes.EqualFold(t[:5], []byte("<html")) ||
-		bytes.EqualFold(t[:9], []byte("<!doctype")))
+	t = bytes.TrimSpace(bytes.TrimPrefix(t, []byte{0xEF, 0xBB, 0xBF}))
+	return hasPrefixFold(t, []byte("<html")) || hasPrefixFold(t, []byte("<!doctype"))
+}
+
+func hasPrefixFold(b, prefix []byte) bool {
+	return len(b) >= len(prefix) && bytes.EqualFold(b[:len(prefix)], prefix)
 }
 
 // sleepCtx sleeps for d, honoring context cancellation.

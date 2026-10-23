@@ -1,6 +1,9 @@
 package state
 
-import "time"
+import (
+	"context"
+	"time"
+)
 
 // RoundClock tracks the 90-minute round boundary with a hard wrap-up lead.
 type RoundClock struct {
@@ -63,4 +66,18 @@ func (c *RoundClock) Remaining(now time.Time) time.Duration {
 		return 0
 	}
 	return r
+}
+
+func sleepCtx(ctx context.Context, d time.Duration) error {
+	if d <= 0 {
+		return ctx.Err()
+	}
+	timer := time.NewTimer(d)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
 }

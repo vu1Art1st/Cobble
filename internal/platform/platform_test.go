@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -121,11 +122,12 @@ func newTestClient(t *testing.T, mp *mockPlatform, mutate func(*Config)) *Client
 	t.Cleanup(srv.Close)
 
 	cfg := Config{
-		BaseURL:        srv.URL,
-		UID:            testUID,
-		Password:       testPassword,
-		AuthBackoff:    time.Millisecond,
-		NetworkBackoff: time.Millisecond,
+		BaseURL:              srv.URL,
+		UID:                  testUID,
+		Password:             testPassword,
+		AuthBackoff:          time.Millisecond,
+		NetworkBackoff:       time.Millisecond,
+		AllowPrivateNetworks: true,
 	}
 	if mutate != nil {
 		mutate(&cfg)
@@ -226,7 +228,7 @@ func TestUnauthorizedNotRetried(t *testing.T) {
 		w.WriteHeader(403)
 	}))
 	defer srv.Close()
-	c, err := New(Config{BaseURL: srv.URL, UID: testUID, Password: testPassword, NetworkBackoff: time.Millisecond})
+	c, err := New(Config{BaseURL: srv.URL, UID: testUID, Password: testPassword, NetworkBackoff: time.Millisecond, AllowPrivateNetworks: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -258,7 +260,7 @@ func TestSubmitFlagFlow(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	c, err := New(Config{BaseURL: srv.URL, UID: testUID, Password: testPassword})
+	c, err := New(Config{BaseURL: srv.URL, UID: testUID, Password: testPassword, AllowPrivateNetworks: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -374,7 +376,7 @@ func TestDownloadAttachmentPolicy(t *testing.T) {
 	defer srv.Close()
 
 	dir := t.TempDir()
-	c, err := New(Config{BaseURL: srv.URL, UID: testUID, Password: testPassword})
+	c, err := New(Config{BaseURL: srv.URL, UID: testUID, Password: testPassword, AllowPrivateNetworks: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -419,5 +421,80 @@ func TestEnsureWithinBlocksSymlinkEscape(t *testing.T) {
 	}
 	if err := ensureWithin(dir, filepath.Join(dir, "ok.bin")); err != nil {
 		t.Fatalf("normal path rejected: %v", err)
+	}
+}
+
+func TestLooksLikeHTMLHandlesShortPrefixes(t *testing.T) {
+	for _, body := range []string{"<html", "<!doctype", "  <HTML>", "\xef\xbb\xbf<!DOCTYPE html>"} {
+		if !looksLikeHTML([]byte(body)) {
+			t.Fatalf("expected HTML prefix for %q", body)
+		}
+	}
+	for _, body := range []string{"", "<", "<htm", "<!doc", "x<html", "{}"} {
+		if looksLikeHTML([]byte(body)) {
+			t.Fatalf("unexpected HTML prefix for %q", body)
+		}
+	}
+}
+
+func FuzzLooksLikeHTMLNeverPanics(f *testing.F) {
+	for _, seed := range []string{"", "<html", "<!doc", "<!doctype", "  <HTML>", "text"} {
+		f.Add([]byte(seed))
+	}
+	f.Fuzz(func(t *testing.T, data []byte) {
+		_ = looksLikeHTML(data)
+	})
+}
+
+func TestForbiddenIPRejectsPrivateAndSpecialRanges(t *testing.T) {
+	for _, raw := range []string{
+		"127.0.0.1",
+		"10.0.0.1",
+		"172.16.0.1",
+		"192.168.1.1",
+		"169.254.169.254",
+		"100.64.0.1",
+		"0.0.0.0",
+		"224.0.0.1",
+		"::1",
+		"fc00::1",
+		"fe80::1",
+		"::ffff:127.0.0.1",
+	} {
+		if !isForbiddenIP(net.ParseIP(raw)) {
+			t.Errorf("expected %s to be forbidden", raw)
+		}
+	}
+	for _, raw := range []string{"1.1.1.1", "8.8.8.8", "2606:4700:4700::1111"} {
+		if isForbiddenIP(net.ParseIP(raw)) {
+			t.Errorf("expected %s to be public", raw)
+		}
+	}
+}
+
+func TestRedirectToMetadataEndpointIsDenied(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "http://169.254.169.254/latest/meta-data", http.StatusFound)
+	}))
+	defer srv.Close()
+	c, err := New(Config{
+		BaseURL:              srv.URL,
+		UID:                  testUID,
+		Password:             testPassword,
+		AllowPrivateNetworks: true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := c.DownloadAttachment(context.Background(), srv.URL+"/chal.zip", t.TempDir()); !errors.Is(err, ErrForbiddenHost) {
+		t.Fatalf("redirect: want ErrForbiddenHost, got %v", err)
+	}
+}
+
+func TestPrivatePlatformOriginIsTrusted(t *testing.T) {
+	mp := &mockPlatform{}
+	c := newTestClient(t, mp, func(cfg *Config) { cfg.AllowPrivateNetworks = false })
+	if _, err := c.ListChallenges(context.Background()); err != nil {
+		t.Fatalf("private platform origin should be trusted: %v", err)
 	}
 }

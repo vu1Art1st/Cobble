@@ -10,15 +10,16 @@ import (
 
 // Tool is one whitelisted command.
 type Tool struct {
-	Name        string          `json:"name"`
-	Category    string          `json:"category"`
-	Command     []string        `json:"command"`
-	Packages    []string        `json:"packages"`
-	TimeoutS    int             `json:"timeout_s"`
-	MaxMemoryMB int             `json:"max_memory_mb"`
-	Tags        []string        `json:"tags"`
-	Risk        string          `json:"risk"`
-	InputSchema json.RawMessage `json:"input_schema"`
+	Name           string          `json:"name"`
+	Category       string          `json:"category"`
+	Command        []string        `json:"command"`
+	Packages       []string        `json:"packages"`
+	TimeoutS       int             `json:"timeout_s"`
+	MaxMemoryMB    int             `json:"max_memory_mb"`
+	MaxOutputBytes int64           `json:"max_output_bytes"`
+	Tags           []string        `json:"tags"`
+	Risk           string          `json:"risk"`
+	InputSchema    json.RawMessage `json:"input_schema"`
 }
 
 // Manifest is the tools/manifest.json document.
@@ -53,13 +54,42 @@ func LoadManifest(path string) (*Manifest, error) {
 			return nil, fmt.Errorf("tools: tool %q has no command", t.Name)
 		}
 		if t.TimeoutS <= 0 {
-			t.TimeoutS = 30
+			return nil, fmt.Errorf("tools: tool %q must declare a positive timeout_s", t.Name)
 		}
 		if t.MaxMemoryMB <= 0 {
-			t.MaxMemoryMB = 100
+			return nil, fmt.Errorf("tools: tool %q must declare a positive max_memory_mb", t.Name)
+		}
+		if t.MaxOutputBytes <= 0 {
+			return nil, fmt.Errorf("tools: tool %q must declare a positive max_output_bytes", t.Name)
+		}
+		if err := validateInputSchema(t); err != nil {
+			return nil, err
 		}
 	}
 	return &m, nil
+}
+
+func validateInputSchema(t Tool) error {
+	if len(t.InputSchema) == 0 {
+		return fmt.Errorf("tools: tool %q has no input_schema", t.Name)
+	}
+	var schema struct {
+		Type       string                     `json:"type"`
+		Properties map[string]json.RawMessage `json:"properties"`
+		Required   []string                   `json:"required"`
+	}
+	if err := json.Unmarshal(t.InputSchema, &schema); err != nil {
+		return fmt.Errorf("tools: tool %q input_schema: %w", t.Name, err)
+	}
+	if schema.Type != "object" {
+		return fmt.Errorf("tools: tool %q input_schema type must be object", t.Name)
+	}
+	for _, name := range schema.Required {
+		if _, ok := schema.Properties[name]; !ok {
+			return fmt.Errorf("tools: tool %q required param %q is not declared", t.Name, name)
+		}
+	}
+	return nil
 }
 
 // Lookup finds a tool by name.

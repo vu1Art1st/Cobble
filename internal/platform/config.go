@@ -21,14 +21,18 @@ type Endpoints struct {
 
 // Config configures a platform Client.
 type Config struct {
-	BaseURL     string        // e.g. http://10.0.0.1 (origin only; path is discarded)
-	UID         string        // platform username
-	Password    string        // plaintext password (digest computed in-process)
-	CookiePath  string        // cookie persistence file; empty = memory only
-	AllowHosts  []string      // extra hosts allowed for attachment downloads
-	HTTPTimeout time.Duration // per-request timeout
-	ProblemType string        // list query problem_type; defaults to CTF
-	Endpoints   Endpoints     // optional API paths; empty fields use defaults
+	BaseURL    string   // e.g. http://10.0.0.1 (origin only; path is discarded)
+	UID        string   // platform username
+	Password   string   // plaintext password (digest computed in-process)
+	CookiePath string   // cookie persistence file; empty = memory only
+	AllowHosts []string // extra hosts allowed for attachment downloads
+	// AllowPrivateNetworks is intended only for local development and tests.
+	// It disables the post-DNS public-address gate, not the attachment
+	// same-origin/whitelist policy.
+	AllowPrivateNetworks bool
+	HTTPTimeout          time.Duration // per-request timeout
+	ProblemType          string        // list query problem_type; defaults to CTF
+	Endpoints            Endpoints     // optional API paths; empty fields use defaults
 
 	MaxNetworkRetries int           // retries for network errors / 408 / 429 / 5xx
 	NetworkBackoff    time.Duration // base for exponential network backoff
