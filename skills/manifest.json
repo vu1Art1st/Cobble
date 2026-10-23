@@ -621,10 +621,28 @@
       "path": "cards/xxe-injection.md",
       "max_chars": 2400,
       "sha256": "43a8661be0644067ecd80b988e890bd5d7cc07031415a1603c70ee4636fe1e04"
+    },
+    {
+      "id": "linux-cli-toolbox",
+      "title": "Static Linux CLI toolbox",
+      "tags": [
+        "cli",
+        "search",
+        "files",
+        "json",
+        "yaml",
+        "sqlite",
+        "archive",
+        "tracing"
+      ],
+      "priority": 88,
+      "path": "cards/linux-cli-toolbox.md",
+      "max_chars": 3200,
+      "sha256": "1cf6f9ecccf71311e57806aad306027a9022581d8bb36002e41f82f4b286a739"
     }
   ],
   "summary": {
-    "decision_cards": 44,
+    "decision_cards": 45,
     "reference_documents": 637,
     "reference_bytes": 1429194,
     "runtime_metadata_only": true

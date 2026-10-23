@@ -49,8 +49,12 @@ def _script_env() -> dict[str, str]:
     tool_root = _tool_root()
     env["COBBLE_TOOL_ROOT"] = str(tool_root)
     if os.environ.get("COBBLE_TOOL_PATH_INJECT", "1") != "0":
-        bin_dir = tool_root / "bin"
-        env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+        path_dirs = [
+            tool_root / "opt" / "static-cli" / "bin",
+            tool_root / "bin",
+            tool_root / "opt" / "static-cli" / "applets",
+        ]
+        env["PATH"] = os.pathsep.join(str(p) for p in path_dirs) + os.pathsep + env.get("PATH", "")
     runtime = _repo_root() / "worker" / "runtime"
     if runtime.is_dir():
         env["PYTHONPATH"] = str(runtime) + os.pathsep + env.get("PYTHONPATH", "")
@@ -267,10 +271,24 @@ def _argv_file(params: dict) -> list[str]:
     return [str(_safe_path(params["path"]))]
 
 
+STRINGS_ENCODINGS = {"s":"s","S":"S","b":"b","B":"B","l":"l","L":"L","el":"l","EL":"L","utf16le":"l","utf16be":"b"}
+
+
 def _argv_strings(params: dict) -> list[str]:
-    argv = ["-n", str(params.get("min_len", 6))]
+    min_len = int(params.get("min_length", params.get("min_len", 6)))
+    if min_len < 1 or min_len > 4096:
+        raise ValueError("strings min_length must be between 1 and 4096")
+    argv: list[str] = []
+    if params.get("all"):
+        argv.append("-a")
+    argv += ["-n", str(min_len)]
     if params.get("encoding"):
-        argv += ["-e", _safe_text(params["encoding"], "encoding")]
+        encoding = _safe_text(str(params["encoding"]), "encoding")
+        if encoding not in STRINGS_ENCODINGS:
+            raise ValueError(f"strings encoding not allowed: {encoding!r}")
+        argv += ["-e", STRINGS_ENCODINGS[encoding]]
+    if params.get("offsets"):
+        argv += ["-t", "x"]
     argv.append(str(_safe_path(params["path"])))
     return argv
 
@@ -290,7 +308,30 @@ def _argv_readelf(params: dict) -> list[str]:
 
 
 def _argv_objdump(params: dict) -> list[str]:
-    return ["-d", str(_safe_path(params["path"]))]
+    mode = params.get("mode")
+    path = str(_safe_path(params["path"]))
+    if mode == "headers":
+        return ["-x", path]
+    if mode == "section-headers":
+        return ["-h", path]
+    if mode == "private-headers":
+        return ["-p", path]
+    if mode == "disassemble":
+        argv = ["-d"]
+        if params.get("intel"):
+            argv += ["-M", "intel"]
+        if params.get("section"):
+            argv += ["-j", _safe_text(str(params["section"]), "section")]
+        if params.get("function"):
+            argv.append("--disassemble=" + _safe_text(str(params["function"]), "function"))
+        argv.append(path)
+        return argv
+    if mode == "section-bytes":
+        section = params.get("section")
+        if not section:
+            raise ValueError("objdump section-bytes requires section")
+        return ["-s", "-j", _safe_text(str(section), "section"), path]
+    raise ValueError(f"objdump mode not allowed: {mode!r}")
 
 
 RABIN2_MODES = {"-I", "-i", "-l", "-s", "-z", "-e", "-E", "-S", "-H"}
@@ -304,12 +345,27 @@ def _argv_rabin2(params: dict) -> list[str]:
 
 
 def _argv_radare2(params: dict) -> list[str]:
-    commands = params.get("commands", "aaa; fl; iI")
-    parts = [c.strip() for c in commands.split(";") if c.strip()]
-    for c in parts:
-        _safe_text(c, "r2 command")
-        if ".." in c or "@" in c and "$" in c:
-            raise ValueError(f"unsafe r2 command: {c!r}")
+    commands = params.get("commands", ["aaa", "fl", "iI"])
+    if isinstance(commands, str):
+        commands = [commands]
+    if not isinstance(commands, list):
+        raise ValueError("r2 commands must be a string or list of strings")
+    parts: list[str] = []
+    for command in commands:
+        if not isinstance(command, str):
+            raise ValueError("r2 commands must contain strings")
+        for part in command.split(";"):
+            part = part.strip()
+            if not part:
+                continue
+            _safe_text(part, "r2 command")
+            if ".." in part or ("@" in part and "$" in part):
+                raise ValueError(f"unsafe r2 command: {part!r}")
+            parts.append(part)
+    if not parts:
+        raise ValueError("r2 commands must not be empty")
+    if len(parts) > 16:
+        raise ValueError("too many r2 commands")
     return ["-c", ";".join(parts), str(_safe_path(params["path"]))]
 
 

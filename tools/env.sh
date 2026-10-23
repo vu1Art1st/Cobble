@@ -20,4 +20,4 @@ export GOTOOLCHAIN=local
 export GOPROXY=off
 export GOSUMDB=off
 if [ -d "$COBBLE_HOME/vendor" ]; then export GOFLAGS="-mod=vendor${GOFLAGS:+ $GOFLAGS}"; fi
-export PATH="$TOOLS_ROOT/python/bin:$GOROOT/bin:$COBBLE_HOME/bin:$TOOLS_ROOT/bin:$PATH"
+export PATH="$TOOLS_ROOT/opt/static-cli/bin:$TOOLS_ROOT/python/bin:$GOROOT/bin:$COBBLE_HOME/bin:$TOOLS_ROOT/bin:$TOOLS_ROOT/opt/static-cli/applets:$PATH"

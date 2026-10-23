@@ -24,7 +24,7 @@
       "gui": false
     },
     "skill_storage": {
-      "decision_cards": 44,
+      "decision_cards": 45,
       "reference_documents": 637,
       "reference_bytes": 1429194,
       "runtime_metadata_only": true
@@ -87,7 +87,34 @@
           },
           "min_length": {
             "type": "integer",
-            "minimum": 1
+            "minimum": 1,
+            "maximum": 4096
+          },
+          "min_len": {
+            "type": "integer",
+            "minimum": 1,
+            "maximum": 4096
+          },
+          "encoding": {
+            "type": "string",
+            "enum": [
+              "s",
+              "S",
+              "b",
+              "B",
+              "l",
+              "L",
+              "el",
+              "EL",
+              "utf16le",
+              "utf16be"
+            ]
+          },
+          "all": {
+            "type": "boolean"
+          },
+          "offsets": {
+            "type": "boolean"
           },
           "max_bytes": {
             "type": "integer"
@@ -199,9 +226,18 @@
             "type": "string",
             "enum": [
               "headers",
+              "section-headers",
+              "private-headers",
               "disassemble",
-              "private-headers"
+              "section-bytes"
             ]
+          },
+          "intel": {
+            "type": "boolean"
+          },
+          "section": {
+            "type": "string",
+            "pattern": "^[.A-Za-z0-9_$@-]+$"
           },
           "function": {
             "type": "string"
@@ -454,6 +490,7 @@
             "items": {
               "type": "string"
             },
+            "minItems": 1,
             "maxItems": 8
           }
         }

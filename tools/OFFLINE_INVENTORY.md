@@ -84,6 +84,28 @@ tools/bin/cobble-toolcheck
 
 `install_python_packages.sh` 需要联网；正式运行和 `cobble-toolcheck` 不需要联网。
 
+### 静态 Linux CLI 工具包
+
+位置：`tools/opt/static-cli/bin`（约 163 MB），BusyBox applet 链接位于
+`tools/opt/static-cli/applets`。详细用法、来源和限制见
+[`STATIC_CLI.md`](STATIC_CLI.md)，完整 SHA-256 清单见
+[`static-cli.manifest.tsv`](static-cli.manifest.tsv)。
+
+| 分类 | 工具 |
+| --- | --- |
+| 搜索 | `rg`、`fd`/`fdfind`、BusyBox `find/grep/xargs` |
+| 结构化数据 | `jq`、`yq`、`dasel`、`mlr`、`qsv` |
+| 文件与二进制 | `tree`、`bat`/`batcat`、`hexyl`、`file`、`strings`、`xxd` |
+| 数据库 | `sqlite3` |
+| 归档压缩 | `bsdtar`、`zstd`、`xz`、BusyBox `bzip2/cpio/tar` |
+| 运行时排查 | `ps`、`free`、`top`、`pstree`、`lsof`、`strace` |
+| 网络 | BusyBox `nc`、`socat`、`wget` |
+| 辅助 | `fzf --filter`、`pv`、`sponge`、`rga`、`scc` |
+
+所有随包二进制均为静态链接。`tokei` 用静态 `scc` 替代；`moreutils` 仅包含静态
+`sponge`；`qsvdp` 因体积达 107 MB 未纳入。`tools/env.sh` 和 `python_script` 会自动
+把静态工具目录放在 `PATH` 前部。
+
 ## 打包与部署
 
 在任意位置打包：

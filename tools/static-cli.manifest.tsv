@@ -1,0 +1,31 @@
+name	version	sha256	bytes	source
+busybox	1.30.1	b3c1009e1b5c927e537487c80639cdf404f69e3eb49371d9be5d841672be3ff9	2193272	Ubuntu busybox-static 1:1.30.1-7ubuntu3.1
+rg	15.2.0	e62198eb19b136b88c330af83647b5a962cb99b6b1f066758568f12de1974849	5408904	https://github.com/BurntSushi/ripgrep/releases/download/15.2.0/ripgrep-15.2.0-x86_64-unknown-linux-musl.tar.gz
+fd	10.5.0	e79642a479d2816c887047476bbe6ad229465f30de031033574dee2a095e0037	3708016	https://github.com/sharkdp/fd/releases/download/v10.5.0/fd-v10.5.0-x86_64-unknown-linux-musl.tar.gz
+jq	1.8.2	b1c22172dd303f3be49e935aa56aa48a8b7a46e0bc838b4997d3bb451495870f	2267912	https://github.com/jqlang/jq/releases/download/jq-1.8.2/jq-linux-amd64
+yq	4.54.1	8e34fc298390875de416e6a4afcb8cabeceb25d9aa8506c1a2f9353cf702ea5f	14168224	https://github.com/mikefarah/yq/releases/download/v4.54.1/yq_linux_amd64
+sqlite3	3.54.1	ab033951855011ca10280a0841b71ff3661903da6940a6edee7bd769bfbcd185	2575952	https://www.sqlite.org/2026/sqlite-amalgamation-3540100.zip
+tree	2.3.2	ffe1e710134c96d2430e53728d9a24f364ef1dcde411a8ec9e9450c04893f3c9	1231056	https://github.com/Old-Man-Programmer/tree/archive/refs/tags/2.3.2.tar.gz
+bat	0.26.1	fe686142ae007618f92a9ece304bf5a83499436447ddb983baa1c144566451d2	6910848	https://github.com/sharkdp/bat/releases/download/v0.26.1/bat-v0.26.1-x86_64-unknown-linux-musl.tar.gz
+zstd	1.5.7	202a1bf61f64c412ca470218d127754e508de07bb1a24fc2279ba432530bca83	2307272	https://github.com/facebook/zstd/releases/download/v1.5.7/zstd-1.5.7.tar.gz
+bsdtar	3.8.10	97bbeed0910187670fb863a51049ba8e23888dfd272eb660f94d85d8992c31ef	2262184	https://github.com/libarchive/libarchive/releases/download/v3.8.10/libarchive-3.8.10.tar.xz
+lsof	4.99.7	272533109403efdbd45ddd2dd4ff749df879377e884ef4bd6e333fd990fcf1f8	1675024	https://github.com/lsof-org/lsof/releases/download/4.99.7/lsof-4.99.7.tar.gz + libtirpc 1.3.2
+strace	7.3	3067a0ff00a3b29a83c748e5e57e854fb480477fdfd20d474af2cf1006b4f36e	2743424	https://github.com/strace/strace/releases/download/v7.3/strace-7.3.tar.xz
+socat	1.7.3.0	71c81cb46dd1903f12f3aef844b0fc559f31e2f613a8ae91ffb5630bc7011ef5	375176	https://github.com/andrew-d/static-binaries/raw/master/binaries/linux/x86_64/socat
+pstree	23.4	c553e2263704506b96c431817ce0b263d53e9f586361199217db99a01ca89f8a	1264432	https://archive.ubuntu.com/ubuntu/pool/main/p/psmisc/psmisc_23.4.orig.tar.xz
+fuser	23.4	5f650276a9cbae8d276360190c9e464233a80fb3209ffa8c265f265c4eb2e605	1267504	https://archive.ubuntu.com/ubuntu/pool/main/p/psmisc/psmisc_23.4.orig.tar.xz
+killall	23.4	758496c5ed6f79a7a74789d89c55dd1c27dafc35d15bda0cce6774fc7b4e281d	1222416	https://archive.ubuntu.com/ubuntu/pool/main/p/psmisc/psmisc_23.4.orig.tar.xz
+dasel	3.11.2	5006ee3a4239ab6a3edb1bf5c932874d814f7c276117ca677352697a4f547799	10477730	https://github.com/TomWright/dasel/releases/download/v3.11.2/dasel_linux_amd64
+mlr	6.22.0	9044e7e926d131f1d0b6a895aa52e53168551e184491b4bdbb356facdfe1dd6e	17473698	https://github.com/johnkerl/miller/releases/download/v6.22.0/miller-6.22.0-linux-amd64.tar.gz
+qsv	26.0.0	2d710cdd8c3dbcbbdc861c9df042f949741d6b96bf1997e9405e0595feb1974e	40502832	https://github.com/dathere/qsv/releases/download/26.0.0/qsv-26.0.0-x86_64-unknown-linux-musl.zip
+sd	1.1.0	302e73682783eeeaee5d8be154d1bb9eb855f562f1537f3a77cfe58d2838a29e	2536224	https://github.com/chmln/sd/releases/download/v1.1.0/sd-v1.1.0-x86_64-unknown-linux-musl.tar.gz
+choose	1.3.7	f9958b15b9c5e2ed21162dcd21e514b51a03efc8dcbf730546c3dbef8a2eba2a	3527408	https://github.com/theryangeary/choose/releases/download/v1.3.7/choose-x86_64-unknown-linux-musl
+hexyl	0.17.0	0168ff73113de5ed1b22128c23270e93ddae7d94df16c1df1f8e273ab693aea4	1378632	https://github.com/sharkdp/hexyl/releases/download/v0.17.0/hexyl-v0.17.0-x86_64-unknown-linux-musl.tar.gz
+fzf	0.74.5	c8d3ac08594f271a108528beb15338c42be113d392816b10bf5955cd139293e8	5529760	https://github.com/junegunn/fzf/releases/download/v0.74.5/fzf-0.74.5-linux_amd64.tar.gz
+sponge	0.66	35b64892582da8e734ca9a897574f8b27dbd5401b71d899be166a923569121e3	836240	https://archive.ubuntu.com/ubuntu/pool/universe/m/moreutils/moreutils_0.66.orig.tar.gz
+pv	1.7.24	071c9aaf4542c1354600371f4b943be3457ad14c570d070cb1d3d85e67a7c183	1140464	https://github.com/a-j-wood/pv/releases/download/v1.7.24/pv-1.7.24.tar.gz
+rga	0.10.10	886a3e0bc8a9094cd9fcdf792a2a7dd7b4da87f41a3c7e492a1e3c3d5d7674c1	6772816	https://github.com/phiresky/ripgrep-all/releases/download/v0.10.10/ripgrep_all-v0.10.10-x86_64-unknown-linux-musl.tar.gz
+rga-preproc	0.10.10	884792518d64df793cae7308457bdc76fe0ae8cb910d5533af05a82064fcb24d	8071664	https://github.com/phiresky/ripgrep-all/releases/download/v0.10.10/ripgrep_all-v0.10.10-x86_64-unknown-linux-musl.tar.gz
+rga-fzf	0.10.10	a67ce193c952240fa36e013f2c5bbbb846adaba6d3c84c87e8a9f6a3bbfc9f8e	2425600	https://github.com/phiresky/ripgrep-all/releases/download/v0.10.10/ripgrep_all-v0.10.10-x86_64-unknown-linux-musl.tar.gz
+scc	4.1.0	4763d7437218d2d642e2f2a4f7f078e044aa67e0e15b90bab6c70d5fc0ab4022	18018464	https://github.com/boyter/scc/releases/download/v4.1.0/scc_Linux_x86_64.tar.gz
+xz	5.8.4	6159c504830ecb6f8e81e108e48183998df083a88a4880f22ebd10577f56ba6a	1194504	https://github.com/tukaani-project/xz/releases/download/v5.8.4/xz-5.8.4.tar.xz
