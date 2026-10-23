@@ -293,6 +293,12 @@ func main() {
 				maxOutputTokens = n
 			}
 		}
+		parallelReasons := 4
+		if v := os.Getenv("COBBLE_PARALLEL_REASONS"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				parallelReasons = n
+			}
+		}
 		bootstrapConcurrency := 6
 		if v := os.Getenv("COBBLE_BOOTSTRAP_CONCURRENCY"); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -331,7 +337,8 @@ func main() {
 				WrapUpLead:           5 * time.Minute,
 				PollInterval:         2 * time.Second,
 				MaxReasonPerRound:    64,
-				MaxIdleReasonRetries: 2,
+				MaxIdleReasonRetries: 64,
+				ParallelReasons:      parallelReasons,
 			},
 			Logger:   logger,
 			Session:  sessionLog,

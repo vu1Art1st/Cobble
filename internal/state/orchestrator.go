@@ -371,6 +371,12 @@ func (o *Orchestrator) toolCatalog() string {
 		if len(t.Tags) > 0 {
 			fmt.Fprintf(&b, " tags=%s", strings.Join(t.Tags, ","))
 		}
+		var schema struct {
+			Required []string `json:"required"`
+		}
+		if len(t.InputSchema) > 0 && json.Unmarshal(t.InputSchema, &schema) == nil && len(schema.Required) > 0 {
+			fmt.Fprintf(&b, " required=%s", strings.Join(schema.Required, ","))
+		}
 		b.WriteByte('\n')
 	}
 	return b.String()

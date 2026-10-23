@@ -12,6 +12,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
 
 	"cobble/internal/blackboard"
@@ -38,6 +39,7 @@ type MachineConfig struct {
 	PollInterval         time.Duration
 	MaxReasonPerRound    int
 	MaxIdleReasonRetries int
+	ParallelReasons      int
 }
 
 // Machine runs one full round. All state lives in SQLite, so a kill -9 just
@@ -54,6 +56,7 @@ type Machine struct {
 	Progress           *harness.Progress
 	progressCounts     map[string]progressCounts
 	idleReasonAttempts map[string]int
+	recoveryMu         sync.Mutex
 }
 
 type progressCounts struct {
@@ -142,51 +145,13 @@ func (m *Machine) RunRound(ctx context.Context) error {
 			if pendingErr != nil {
 				m.Logger.Warn("check pending intents", "err", pendingErr)
 			}
-			if !pending && it.ChallengeID != "" && reasons < m.Cfg.MaxReasonPerRound {
-				reasons++
-				if input, found := inputs[it.ChallengeID]; found {
-					if err := m.reasonWithRecovery(ctx, input, recoveryAttempts); err != nil {
-						m.Logger.Warn("reason", "pid", it.ChallengeID, "err", err)
-						if gateway.IsTotalBudgetExhausted(err) {
-							m.Logger.Warn("hard total token limit exhausted; stopping round without abandoning challenges", "err", err)
-							return m.endRound()
-						}
-					}
-				}
-				// The current challenge may have queued another batch. If
-				// it did, execute that batch before paying for more model
-				// calls. If it did not, re-plan the other unfinished
-				// challenges so one solved/empty plan cannot starve them.
-				if pending, err = m.Board.HasPendingIntents(); err != nil {
-					m.Logger.Warn("check pending intents", "err", err)
-				}
-				if !pending {
-					for pid, input := range inputs {
-						if pid == it.ChallengeID || reasons >= m.Cfg.MaxReasonPerRound {
-							continue
-						}
-						accepted, err := m.Board.HasAcceptedSubmission(pid)
-						if err != nil {
-							m.Logger.Warn("check accepted", "pid", pid, "err", err)
-							continue
-						}
-						if accepted {
-							continue
-						}
-						reasons++
-						if err := m.reasonWithRecovery(ctx, input, recoveryAttempts); err != nil {
-							m.Logger.Warn("reason", "pid", pid, "err", err)
-							if gateway.IsTotalBudgetExhausted(err) {
-								m.Logger.Warn("hard total token limit exhausted; stopping round without abandoning challenges", "err", err)
-								return m.endRound()
-							}
-							continue
-						}
-						if pending, err := m.Board.HasPendingIntents(); err != nil {
-							m.Logger.Warn("check pending intents", "err", err)
-						} else if pending {
-							break
-						}
+			if !pending && reasons < m.Cfg.MaxReasonPerRound {
+				pendingNow, reasonErr := m.reasonParallel(ctx, inputs, details, &reasons, recoveryAttempts, "")
+				pending = pendingNow
+				if reasonErr != nil {
+					m.Logger.Warn("parallel reason", "err", reasonErr)
+					if gateway.IsTotalBudgetExhausted(reasonErr) {
+						return m.endRound()
 					}
 				}
 			}
@@ -300,9 +265,30 @@ func (m *Machine) tryIdleReason(ctx context.Context, inputs map[string]Challenge
 	if m.idleReasonAttempts == nil {
 		m.idleReasonAttempts = make(map[string]int)
 	}
+	eligible := make(map[string]ChallengeInput)
 	for pid, input := range inputs {
-		if *reasons >= m.Cfg.MaxReasonPerRound {
-			return false
+		if m.idleReasonAttempts[pid] >= m.Cfg.MaxIdleReasonRetries {
+			continue
+		}
+		m.idleReasonAttempts[pid]++
+		eligible[pid] = input
+	}
+	pending, err := m.reasonParallel(ctx, eligible, details, reasons, recoveryAttempts, "")
+	if err != nil {
+		m.Logger.Warn("idle parallel reason", "err", err)
+	}
+	return pending
+}
+
+func (m *Machine) reasonParallel(ctx context.Context, inputs map[string]ChallengeInput, details map[string]*platform.ChallengeDetail, reasons *int, recoveryAttempts map[string]int, excludePID string) (bool, error) {
+	concurrency := m.Cfg.ParallelReasons
+	if concurrency <= 0 {
+		concurrency = 4
+	}
+	var candidates []ChallengeInput
+	for pid, input := range inputs {
+		if pid == excludePID {
+			continue
 		}
 		accepted, err := m.Board.HasAcceptedSubmission(pid)
 		if err != nil || accepted {
@@ -311,20 +297,48 @@ func (m *Machine) tryIdleReason(ctx context.Context, inputs map[string]Challenge
 		if d := details[pid]; d == nil || !d.EnableSubmitFlag {
 			continue
 		}
-		if m.idleReasonAttempts[pid] >= m.Cfg.MaxIdleReasonRetries {
-			continue
-		}
-		m.idleReasonAttempts[pid]++
-		*reasons++
-		if err := m.reasonWithRecovery(ctx, input, recoveryAttempts); err != nil {
-			m.Logger.Warn("idle reason", "pid", pid, "attempt", m.idleReasonAttempts[pid], "err", err)
-			continue
-		}
-		if pending, err := m.Board.HasPendingIntents(); err == nil && pending {
-			return true
-		}
+		candidates = append(candidates, input)
 	}
-	return false
+	remaining := m.Cfg.MaxReasonPerRound - *reasons
+	if remaining <= 0 {
+		return false, nil
+	}
+	if len(candidates) > remaining {
+		candidates = candidates[:remaining]
+	}
+	if len(candidates) == 0 {
+		return false, nil
+	}
+	sem := make(chan struct{}, concurrency)
+	var wg sync.WaitGroup
+	var mu sync.Mutex
+	var firstErr error
+	for _, input := range candidates {
+		input := input
+		mu.Lock()
+		*reasons++
+		mu.Unlock()
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			sem <- struct{}{}
+			defer func() { <-sem }()
+			if err := m.reasonWithRecovery(ctx, input, recoveryAttempts); err != nil {
+				m.Logger.Warn("parallel reason challenge", "pid", input.PID, "err", err)
+				mu.Lock()
+				if firstErr == nil {
+					firstErr = err
+				}
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	pending, err := m.Board.HasPendingIntents()
+	if err != nil {
+		return false, err
+	}
+	return pending, firstErr
 }
 
 // reasonWithRecovery runs a normal reason pass. If only that challenge's
@@ -338,11 +352,16 @@ func (m *Machine) reasonWithRecovery(ctx context.Context, input ChallengeInput, 
 	if gateway.IsTotalBudgetExhausted(err) {
 		return err
 	}
-	if attempts[input.PID] >= 2 {
+	m.recoveryMu.Lock()
+	used := attempts[input.PID]
+	if used < 2 {
+		attempts[input.PID] = used + 1
+	}
+	m.recoveryMu.Unlock()
+	if used >= 2 {
 		m.Orch.abandon(input.PID, "recovery attempts exhausted after normal budget failure")
 		return err
 	}
-	attempts[input.PID]++
 	m.Logger.Warn("normal challenge budget exhausted; entering recovery", "pid", input.PID, "err", err)
 	if recErr := m.Orch.RecoveryReason(ctx, input, err.Error()); recErr != nil {
 		if gateway.IsTotalBudgetExhausted(recErr) {
