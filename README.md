@@ -336,7 +336,7 @@ ExecStart=/opt/cobble/start.sh --no-build
 | `COBBLE_DB` | `$COBBLE_WORKDIR/data/cobble.db` | SQLite 数据库 |
 | `COBBLE_STATE` | `$COBBLE_WORKDIR/data/state.json` | 心跳状态文件 |
 | `COBBLE_WORKER` | `worker/main.py` | Python worker 入口 |
-| `COBBLE_TOOLS` | `tools/manifest.json` | 工具白名单 |
+| `COBBLE_TOOLS_MANIFEST` | `tools/manifest.json` | 工具白名单；不要使用 `COBBLE_TOOLS`，该变量由 `tools/env.sh` 用作离线工具根目录 |
 | `COBBLE_SKILLS` | `skills/manifest.json` | 技能卡片 |
 | `COBBLE_PYTHON` | 自动探测 | 优先 `tools/bin/python` |
 | `COBBLE_GO` | 自动探测 | 优先 `tools/bin/go` |

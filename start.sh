@@ -114,11 +114,12 @@ prepare_defaults() {
   DB="${COBBLE_DB:-$COBBLE_WORKDIR/data/cobble.db}"
   STATE="${COBBLE_STATE:-$COBBLE_WORKDIR/data/state.json}"
   WORKER="${COBBLE_WORKER:-worker/main.py}"
-  TOOLS="${COBBLE_TOOLS:-tools/manifest.json}"
+  TOOLS="${COBBLE_TOOLS_MANIFEST:-tools/manifest.json}"
   SKILLS="${COBBLE_SKILLS:-skills/manifest.json}"
   PID_FILE="${COBBLE_PID_FILE:-$COBBLE_WORKDIR/data/cobble-supervisor.pid}"
   LOG_FILE="${COBBLE_LOG_FILE:-$COBBLE_WORKDIR/data/logs/cobble.log}"
 
+  export COBBLE_TOOLS_MANIFEST="$TOOLS"
   export COBBLE_COOKIE_PATH="${COBBLE_COOKIE_PATH:-$COBBLE_WORKDIR/data/cookies.json}"
   export COBBLE_MODEL_AUDIT_PATH="${COBBLE_MODEL_AUDIT_PATH:-$COBBLE_WORKDIR/data/model-calls/model-calls.jsonl}"
   export COBBLE_SELFHEAL_LOG_DIR="${COBBLE_SELFHEAL_LOG_DIR:-$COBBLE_WORKDIR/data/selfheal}"
