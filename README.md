@@ -89,6 +89,11 @@ tools/bin/python
 
 Python 3.12 的完整离线包清单见 [`tools/python-requirements.txt`](tools/python-requirements.txt)，精确锁定结果见 [`tools/python-freeze.txt`](tools/python-freeze.txt)。安装后的运行时位于 `tools/python`，包含 PWN/REV、Crypto、Web、Forensics/Stego 和 Python 字节码分析库。
 
+静态 Linux CLI 工具包位于 `tools/opt/static-cli`，包括 `busybox`、`rg`、
+`fd/fdfind`、`jq/yq`、`sqlite3`、`bsdtar`、`strace`、`lsof` 等，使用说明见
+[`tools/STATIC_CLI.md`](tools/STATIC_CLI.md)。`python_script` 会自动把这些目录加入
+`PATH`，不需要拼接 shell 命令。
+
 ### 2. 配置环境变量
 
 私密配置保存为项目根目录下的 `cobble.env`，该文件已被 `.gitignore` 忽略：
