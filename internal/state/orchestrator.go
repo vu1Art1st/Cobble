@@ -7,8 +7,10 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
+	"os"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -121,10 +123,10 @@ func (o *Orchestrator) bootstrapOne(ctx context.Context, ch ChallengeInput) erro
 	block := o.challengeBlock(ch)
 	content, usage, err := o.chat(ctx, ch.PID, "bootstrap", o.systemPrompt(), o.userPrompt([]string{block}), o.MaxOutputTokens)
 	o.Budget.Commit(ch.PID, usage)
-	if err != nil {
+	if err != nil && !errors.Is(err, gateway.ErrTruncated) {
 		return fmt.Errorf("bootstrap: model: %w", err)
 	}
-	plan, err := gateway.ParsePlan([]byte(content))
+	plan, err := o.parsePlanWithRetry(ctx, ch.PID, "bootstrap", o.systemPrompt(), o.userPrompt([]string{block}), content, o.MaxOutputTokens)
 	if err != nil {
 		o.recordModelError(err)
 		return fmt.Errorf("bootstrap: %w", err)
@@ -160,10 +162,10 @@ func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
 
 	content, usage, err := o.chat(ctx, ch.PID, "reason", o.systemPrompt(), o.userPrompt([]string{block}), o.MaxOutputTokens)
 	o.Budget.Commit(ch.PID, usage)
-	if err != nil {
+	if err != nil && !errors.Is(err, gateway.ErrTruncated) {
 		return fmt.Errorf("reason: model: %w", err)
 	}
-	plan, err := gateway.ParsePlan([]byte(content))
+	plan, err := o.parsePlanWithRetry(ctx, ch.PID, "reason", o.systemPrompt(), o.userPrompt([]string{block}), content, o.MaxOutputTokens)
 	if err != nil {
 		o.recordModelError(err)
 		return fmt.Errorf("reason: %w", err)
@@ -204,10 +206,10 @@ func (o *Orchestrator) RecoveryReason(ctx context.Context, ch ChallengeInput, fa
 
 	content, usage, err := o.chat(ctx, ch.PID, "recovery", o.systemPrompt(), o.userPrompt([]string{block}), maxTokens)
 	o.Budget.CommitRecovery(ch.PID, usage)
-	if err != nil {
+	if err != nil && !errors.Is(err, gateway.ErrTruncated) {
 		return fmt.Errorf("recovery: model: %w", err)
 	}
-	plan, err := gateway.ParsePlan([]byte(content))
+	plan, err := o.parsePlanWithRetry(ctx, ch.PID, "recovery", o.systemPrompt(), o.userPrompt([]string{block}), content, maxTokens)
 	if err != nil {
 		o.recordModelError(err)
 		return fmt.Errorf("recovery: %w", err)
@@ -356,6 +358,10 @@ func (o *Orchestrator) systemPrompt() string {
 		"- Tool results are summarized back as facts and evidence handles; request read_evidence when a summary may have lost a key field.",
 		"- If you can express the next step as a short deterministic Python script, call python_script immediately; do not keep varying another tool's parameters.",
 		"- python_script is a general compute primitive: use it for parsing, decoding, arithmetic, field transformation, and custom file formats.",
+		"- python_script exposes bundled tools through PATH, COBBLE_TOOL_ROOT, and `from cobble_runtime import tool_path`; use tool_path for subprocess calls.",
+		"- tshark params are canonical structured params only: path, mode, display_filter, fields, frame_range, dest, limit. Raw args are rejected.",
+		"- If tshark succeeds but the result is empty or not useful, inspect the returned diagnostics/sample_rows and optimize the structured filter/fields yourself.",
+		"- Tool result status values are ok, empty_output, tool_error, or schema_error. empty_output means the command ran; it is not proof that the hypothesis is wrong.",
 		"- A missing specialized tool is not a reason to abandon; check whether python_script can solve the step first.",
 		"- After extracting an archive, use the extracted file path from the high-value evidence facts; never pass the original archive to a capture parser.",
 		"- Only propose candidate_flags after a flag-shaped value appears literally in observed tool evidence.",
@@ -434,7 +440,11 @@ func (o *Orchestrator) chat(ctx context.Context, pid, phase, system, user string
 			CallID:    harness.StableHash(map[string]any{"phase": phase, "pid": pid, "hash": promptHash, "at": started.UnixNano()}),
 			SessionID: o.sessionID(), ChallengeID: pid, Phase: phase, PromptSHA256: promptHash,
 			PromptTokens: usage.PromptTokens, CompletionTokens: usage.CompletionTokens,
-			TotalTokens: usage.TotalTokens, DurationMS: time.Since(started).Milliseconds(), Status: status,
+			TotalTokens:   usage.TotalTokens,
+			CacheObserved: usage.CacheObserved, CacheReadTokens: usage.CacheReadTokens,
+			CacheWriteTokens: usage.CacheWriteTokens, CacheHitTokens: usage.CacheHitTokens,
+			CacheMissTokens: usage.CacheMissTokens,
+			DurationMS:      time.Since(started).Milliseconds(), Status: status,
 		})
 	}
 	if o.Session != nil {
@@ -445,6 +455,35 @@ func (o *Orchestrator) chat(ctx context.Context, pid, phase, system, user string
 		})
 	}
 	return content, usage, err
+}
+
+func (o *Orchestrator) parsePlanWithRetry(ctx context.Context, pid, phase, system, user, content string, maxTokens int) (*gateway.ModelPlan, error) {
+	plan, parseErr := gateway.ParsePlan([]byte(content))
+	if parseErr == nil || os.Getenv("COBBLE_HARNESS_PARSE_RETRY") == "0" {
+		return plan, parseErr
+	}
+	repairMax := maxTokens
+	if repairMax <= 0 || repairMax > 8192 {
+		repairMax = 8192
+	}
+	repairSystem := system + "\n\n## JSON repair task\nReturn one complete JSON object only. Do not add prose, markdown, or explanations. Preserve the intended actions from the previous response when possible."
+	repairUser := fmt.Sprintf("Original request:\n%s\n\nPrevious parse error: %v\nPrevious response prefix:\n%s",
+		user, parseErr, trimForFact(content, 6000))
+	repaired, usage, err := o.chat(ctx, pid, phase+"/repair", repairSystem, repairUser, repairMax)
+	if o.Budget != nil {
+		o.Budget.Commit(pid, usage)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("plan repair model: %w", err)
+	}
+	plan, repairErr := gateway.ParsePlan([]byte(repaired))
+	if repairErr != nil {
+		return nil, fmt.Errorf("plan parse failed after repair: original=%v repair=%w", parseErr, repairErr)
+	}
+	if o.Session != nil {
+		_ = o.Session.Append("model/parse_repair", pid, map[string]any{"phase": phase, "original_error": parseErr.Error()})
+	}
+	return plan, nil
 }
 
 func (o *Orchestrator) recordModelError(err error) {

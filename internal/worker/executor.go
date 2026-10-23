@@ -37,6 +37,10 @@ type Executor struct {
 	Logger  *slog.Logger
 }
 
+func canonicalToolContracts() bool {
+	return os.Getenv("COBBLE_HARNESS_CANONICAL") != "0"
+}
+
 // ExecuteOne claims the oldest pending intent and runs it to a terminal
 // state (done/failed/requeued). Returns ok=false when no work is pending.
 func (e *Executor) ExecuteOne(ctx context.Context) (blackboard.Intent, bool, error) {
@@ -179,18 +183,23 @@ func (e *Executor) normalizeRunToolIntent(it blackboard.Intent) (blackboard.Inte
 	if outer.Params == nil {
 		outer.Params = map[string]any{}
 	}
-	aliases := map[string]string{
-		"file": "path", "ffile": "path", "filename": "path", "archive_path": "archive",
-		"output_dir": "dest", "output": "dest", "destination": "dest",
+	if _, ok := outer.Params["args"]; ok && canonicalToolContracts() {
+		return it, fmt.Errorf("tool %s does not accept raw args; use canonical structured params", outer.Tool)
 	}
-	for from, to := range aliases {
-		if _, exists := outer.Params[to]; !exists {
-			if v, ok := outer.Params[from]; ok {
-				outer.Params[to] = v
+	if !canonicalToolContracts() {
+		aliases := map[string]string{
+			"file": "path", "ffile": "path", "filename": "path", "archive_path": "archive",
+			"output_dir": "dest", "output": "dest", "destination": "dest",
+		}
+		for from, to := range aliases {
+			if _, exists := outer.Params[to]; !exists {
+				if v, ok := outer.Params[from]; ok {
+					outer.Params[to] = v
+				}
 			}
 		}
 	}
-	if outer.Tool == "unzip" || outer.Tool == "seven_zip" {
+	if (outer.Tool == "unzip" || outer.Tool == "seven_zip") && !canonicalToolContracts() {
 		if _, ok := outer.Params["archive"]; !ok {
 			if v, ok := outer.Params["path"]; ok {
 				outer.Params["archive"] = v
@@ -206,14 +215,14 @@ func (e *Executor) normalizeRunToolIntent(it blackboard.Intent) (blackboard.Inte
 			}
 		}
 	}
-	if outer.Tool == "python_script" {
+	if outer.Tool == "python_script" && !canonicalToolContracts() {
 		if _, ok := outer.Params["code"]; !ok {
 			if v, ok := outer.Params["script"]; ok {
 				outer.Params["code"] = v
 			}
 		}
 	}
-	if rawArgs, ok := outer.Params["args"]; ok {
+	if rawArgs, ok := outer.Params["args"]; ok && !canonicalToolContracts() {
 		var args []string
 		switch v := rawArgs.(type) {
 		case []any:
@@ -238,18 +247,36 @@ func (e *Executor) normalizeRunToolIntent(it blackboard.Intent) (blackboard.Inte
 	}
 	if outer.Tool == "tshark" {
 		if v, ok := outer.Params["mode"]; !ok || fmt.Sprint(v) == "" {
+			if canonicalToolContracts() {
+				return it, fmt.Errorf("tool tshark missing required canonical param \"mode\"")
+			}
 			if _, hasFields := outer.Params["fields"]; hasFields {
 				outer.Params["mode"] = "fields"
 			} else {
 				outer.Params["mode"] = "display"
 			}
 		}
+		if fmt.Sprint(outer.Params["mode"]) == "fields" {
+			fields, ok := outer.Params["fields"].([]any)
+			if !ok || len(fields) == 0 {
+				return it, fmt.Errorf("tool tshark mode=fields requires non-empty fields")
+			}
+		}
 	}
 	var schema struct {
-		Required []string `json:"required"`
+		Required             []string                   `json:"required"`
+		Properties           map[string]json.RawMessage `json:"properties"`
+		AdditionalProperties *bool                      `json:"additionalProperties"`
 	}
 	if len(tool.InputSchema) > 0 {
 		if err := json.Unmarshal(tool.InputSchema, &schema); err == nil {
+			if canonicalToolContracts() && schema.AdditionalProperties != nil && !*schema.AdditionalProperties {
+				for key := range outer.Params {
+					if _, ok := schema.Properties[key]; !ok {
+						return it, fmt.Errorf("tool %s unknown param %q", outer.Tool, key)
+					}
+				}
+			}
 			for _, key := range schema.Required {
 				if v, ok := outer.Params[key]; !ok || v == nil || fmt.Sprint(v) == "" {
 					return it, fmt.Errorf("tool %s missing required param %q", outer.Tool, key)
@@ -324,16 +351,23 @@ func (e *Executor) recordFact(it blackboard.Intent, res RunResult) {
 		return
 	}
 	var r struct {
-		Tool       string   `json:"tool"`
-		StdoutPath string   `json:"stdout_path"`
-		StderrPath string   `json:"stderr_path"`
-		Summary    []string `json:"summary"`
+		Tool        string         `json:"tool"`
+		Status      string         `json:"status"`
+		StdoutPath  string         `json:"stdout_path"`
+		StderrPath  string         `json:"stderr_path"`
+		Summary     []string       `json:"summary"`
+		Diagnostics map[string]any `json:"diagnostics"`
 	}
 	if err := json.Unmarshal(res.Result, &r); err != nil || len(r.Summary) == 0 {
 		return
 	}
-	content := fmt.Sprintf("tool %s raw_evidence(stdout=%s stderr=%s): %s",
-		r.Tool, r.StdoutPath, r.StderrPath, strings.Join(r.Summary, " | "))
+	content := fmt.Sprintf("tool %s status=%s raw_evidence(stdout=%s stderr=%s): %s",
+		r.Tool, r.Status, r.StdoutPath, r.StderrPath, strings.Join(r.Summary, " | "))
+	if len(r.Diagnostics) > 0 {
+		if b, err := json.Marshal(r.Diagnostics); err == nil {
+			content += " diagnostics=" + string(b)
+		}
+	}
 	if len(content) > 2400 {
 		content = content[:2400] + "...[trimmed]"
 	}

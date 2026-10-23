@@ -479,7 +479,12 @@ export COBBLE_MODEL_AUDIT_PATH=/path/to/model-calls.jsonl
   "usage": {
     "prompt_tokens": 1234,
     "completion_tokens": 56,
-    "total_tokens": 1290
+    "total_tokens": 1290,
+    "cache_observed": true,
+    "cache_read_tokens": 896,
+    "cache_write_tokens": 0,
+    "cache_hit_tokens": 896,
+    "cache_miss_tokens": 338
   },
   "duration_ms": 82123,
   "attempts": 2,
@@ -488,6 +493,21 @@ export COBBLE_MODEL_AUDIT_PATH=/path/to/model-calls.jsonl
 ```
 
 审计日志不包含 API key。
+
+### 查看缓存 token 与命中率
+
+缓存字段会按 OpenAI、DeepSeek、Anthropic 兼容格式统一落盘；`cache_observed` 为
+`false` 表示当前响应没有返回可用的缓存统计，此时不应把命中率当作 0%。
+
+```bash
+jq -r 'select(.usage.cache_observed) | [.timestamp,.usage.prompt_tokens,.usage.cache_read_tokens,.usage.cache_write_tokens,.usage.cache_hit_tokens,.usage.cache_miss_tokens] | @tsv' \
+  data/model-calls/model-calls.jsonl
+
+cobble metrics | jq '{model_calls, cache_observed_calls, cache_hit_tokens, cache_miss_tokens, cache_hit_rate}'
+```
+
+`cobble metrics` 的 `cache_hit_rate` 仅在缓存分母大于 0 时输出 JSON number；
+没有可观测缓存数据时输出 `null`。
 
 ### 查看调用耗时和重试次数
 

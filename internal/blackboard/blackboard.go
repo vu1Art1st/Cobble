@@ -102,6 +102,11 @@ type ModelCall struct {
 	PromptTokens     int    `json:"prompt_tokens"`
 	CompletionTokens int    `json:"completion_tokens"`
 	TotalTokens      int    `json:"total_tokens"`
+	CacheObserved    bool   `json:"cache_observed"`
+	CacheReadTokens  int    `json:"cache_read_tokens"`
+	CacheWriteTokens int    `json:"cache_write_tokens"`
+	CacheHitTokens   int    `json:"cache_hit_tokens"`
+	CacheMissTokens  int    `json:"cache_miss_tokens"`
 	DurationMS       int64  `json:"duration_ms"`
 	Attempts         int    `json:"attempts"`
 	Status           string `json:"status"`
@@ -206,7 +211,10 @@ func (b *Blackboard) migrate() error {
 		if err := b.migrateV5(); err != nil {
 			return err
 		}
-		return b.migrateV6()
+		if err := b.migrateV6(); err != nil {
+			return err
+		}
+		return b.migrateV7()
 	}
 
 	// Bring the DB to v1 shape (no-op for existing v1 databases).
@@ -281,7 +289,10 @@ func (b *Blackboard) migrate() error {
 	if err := b.migrateV5(); err != nil {
 		return err
 	}
-	return b.migrateV6()
+	if err := b.migrateV6(); err != nil {
+		return err
+	}
+	return b.migrateV7()
 }
 
 func (b *Blackboard) migrateV5() error {
@@ -382,6 +393,28 @@ func (b *Blackboard) migrateV6() error {
 		if _, err := b.db.Exec(stmt); err != nil {
 			return fmt.Errorf("migrate to v6: %w", err)
 		}
+	}
+	return nil
+}
+
+func (b *Blackboard) migrateV7() error {
+	columns := []struct {
+		name       string
+		definition string
+	}{
+		{"cache_observed", `INTEGER NOT NULL DEFAULT 0`},
+		{"cache_read_tokens", `INTEGER NOT NULL DEFAULT 0`},
+		{"cache_write_tokens", `INTEGER NOT NULL DEFAULT 0`},
+		{"cache_hit_tokens", `INTEGER NOT NULL DEFAULT 0`},
+		{"cache_miss_tokens", `INTEGER NOT NULL DEFAULT 0`},
+	}
+	for _, column := range columns {
+		if err := b.ensureColumn("model_calls", column.name, column.definition); err != nil {
+			return fmt.Errorf("migrate model_calls %s: %w", column.name, err)
+		}
+	}
+	if _, err := b.db.Exec(`UPDATE meta SET value='7' WHERE key='schema_version'`); err != nil {
+		return fmt.Errorf("migrate to v7: %w", err)
 	}
 	return nil
 }
@@ -818,8 +851,9 @@ func (b *Blackboard) ListRecentModelErrors(since time.Time, limit int) ([]ModelC
 	}
 	rows, err := b.db.Query(`
 		SELECT call_id, session_id, challenge_id, phase, prompt_sha256,
-			prompt_tokens, completion_tokens, total_tokens, duration_ms,
-			attempts, status, created_at
+			prompt_tokens, completion_tokens, total_tokens,
+			cache_observed, cache_read_tokens, cache_write_tokens, cache_hit_tokens, cache_miss_tokens,
+			duration_ms, attempts, status, created_at
 		FROM model_calls
 		WHERE created_at>=? AND status<>'ok'
 		ORDER BY created_at DESC LIMIT ?`, since.Unix(), limit)
@@ -832,8 +866,10 @@ func (b *Blackboard) ListRecentModelErrors(since time.Time, limit int) ([]ModelC
 		var call ModelCall
 		if err := rows.Scan(&call.CallID, &call.SessionID, &call.ChallengeID,
 			&call.Phase, &call.PromptSHA256, &call.PromptTokens,
-			&call.CompletionTokens, &call.TotalTokens, &call.DurationMS,
-			&call.Attempts, &call.Status, &call.CreatedAt); err != nil {
+			&call.CompletionTokens, &call.TotalTokens,
+			&call.CacheObserved, &call.CacheReadTokens, &call.CacheWriteTokens,
+			&call.CacheHitTokens, &call.CacheMissTokens,
+			&call.DurationMS, &call.Attempts, &call.Status, &call.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, call)
@@ -1059,8 +1095,8 @@ func (b *Blackboard) AddModelCall(m ModelCall) error {
 	if m.CreatedAt == 0 {
 		m.CreatedAt = time.Now().Unix()
 	}
-	_, err := b.db.Exec(`INSERT OR REPLACE INTO model_calls(call_id, session_id, challenge_id, phase, prompt_sha256, prompt_tokens, completion_tokens, total_tokens, duration_ms, attempts, status, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		m.CallID, m.SessionID, m.ChallengeID, m.Phase, m.PromptSHA256, m.PromptTokens, m.CompletionTokens, m.TotalTokens, m.DurationMS, m.Attempts, m.Status, m.CreatedAt)
+	_, err := b.db.Exec(`INSERT OR REPLACE INTO model_calls(call_id, session_id, challenge_id, phase, prompt_sha256, prompt_tokens, completion_tokens, total_tokens, cache_observed, cache_read_tokens, cache_write_tokens, cache_hit_tokens, cache_miss_tokens, duration_ms, attempts, status, created_at) VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		m.CallID, m.SessionID, m.ChallengeID, m.Phase, m.PromptSHA256, m.PromptTokens, m.CompletionTokens, m.TotalTokens, m.CacheObserved, m.CacheReadTokens, m.CacheWriteTokens, m.CacheHitTokens, m.CacheMissTokens, m.DurationMS, m.Attempts, m.Status, m.CreatedAt)
 	return err
 }
 
@@ -1201,21 +1237,31 @@ func (b *Blackboard) SearchMemories(query, scope string, limit int) ([]Memory, e
 
 // MetricsSummary is a compact runtime-quality summary.
 type MetricsSummary struct {
-	ModelCalls       int `json:"model_calls"`
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
-	ToolMetrics      int `json:"tool_metrics"`
-	YieldedActions   int `json:"yielded_actions"`
-	TotalActions     int `json:"total_actions"`
+	ModelCalls         int      `json:"model_calls"`
+	PromptTokens       int      `json:"prompt_tokens"`
+	CompletionTokens   int      `json:"completion_tokens"`
+	TotalTokens        int      `json:"total_tokens"`
+	CacheObservedCalls int      `json:"cache_observed_calls"`
+	CacheReadTokens    int      `json:"cache_read_tokens"`
+	CacheWriteTokens   int      `json:"cache_write_tokens"`
+	CacheHitTokens     int      `json:"cache_hit_tokens"`
+	CacheMissTokens    int      `json:"cache_miss_tokens"`
+	CacheHitRate       *float64 `json:"cache_hit_rate"`
+	ToolMetrics        int      `json:"tool_metrics"`
+	YieldedActions     int      `json:"yielded_actions"`
+	TotalActions       int      `json:"total_actions"`
 }
 
 // MetricsSummary aggregates model and tool metrics.
 func (b *Blackboard) MetricsSummary() (MetricsSummary, error) {
 	var m MetricsSummary
-	if err := b.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0), COALESCE(SUM(total_tokens),0) FROM model_calls`).
-		Scan(&m.ModelCalls, &m.PromptTokens, &m.CompletionTokens, &m.TotalTokens); err != nil {
+	if err := b.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(prompt_tokens),0), COALESCE(SUM(completion_tokens),0), COALESCE(SUM(total_tokens),0), COALESCE(SUM(cache_observed),0), COALESCE(SUM(cache_read_tokens),0), COALESCE(SUM(cache_write_tokens),0), COALESCE(SUM(cache_hit_tokens),0), COALESCE(SUM(cache_miss_tokens),0) FROM model_calls`).
+		Scan(&m.ModelCalls, &m.PromptTokens, &m.CompletionTokens, &m.TotalTokens, &m.CacheObservedCalls, &m.CacheReadTokens, &m.CacheWriteTokens, &m.CacheHitTokens, &m.CacheMissTokens); err != nil {
 		return m, err
+	}
+	if denominator := m.CacheHitTokens + m.CacheMissTokens; denominator > 0 {
+		rate := float64(m.CacheHitTokens) / float64(denominator)
+		m.CacheHitRate = &rate
 	}
 	if err := b.db.QueryRow(`SELECT COUNT(*), COALESCE(SUM(yielded),0) FROM tool_metrics`).Scan(&m.ToolMetrics, &m.YieldedActions); err != nil {
 		return m, err

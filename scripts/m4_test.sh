@@ -61,6 +61,10 @@ echo "[5/5] kill-safe: rerun does not resubmit the accepted flag"
 "$BIN" -db "$DB" -state "$TMP/state2.json" run 2>"$TMP/round2.log" || {
   tail -20 "$TMP/round2.log"; exit 1; }
 
+metrics="$("$BIN" -db "$DB" metrics)"
+echo "  metrics: $metrics"
+echo "$metrics" | grep -q '"cache_hit_rate":0.6'
+
 stats="$(curl -s "http://127.0.0.1:$PORT/stats")"
 kill "$MOCK_PID" 2>/dev/null || true
 wait "$MOCK_PID" 2>/dev/null || true

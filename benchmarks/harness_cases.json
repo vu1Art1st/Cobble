@@ -1,0 +1,50 @@
+[
+  {
+    "id": "pcap-modbus-fields",
+    "category": "pcap",
+    "title_like": "风机转速",
+    "cwd": ".",
+    "fixture_candidates": ["task/工业数据流量分析之风机转速分析/题目/02.pcapng", "data/6ad85d1aeb498d3d53b0d358/ex/02.pcapng"],
+    "direct_command": "tools/bin/tshark -r {fixture} -Y 'modbus.func_code == 6 && tcp.dstport == 502' -T fields -E separator=/t -e frame.number -e modbus.regval_uint16 -e tcp.payload"
+  },
+  {
+    "id": "archive-list",
+    "category": "archive",
+    "title_like": "更新器",
+    "cwd": ".",
+    "required_paths": ["scripts/fixtures/contest/downloads/sample_552981b45a5d30db8408ec311b8891f6.zip"],
+    "direct_command": "tools/bin/unzip -l scripts/fixtures/contest/downloads/sample_552981b45a5d30db8408ec311b8891f6.zip"
+  },
+  {
+    "id": "logs-auth-strings",
+    "category": "logs",
+    "title_like": "代理",
+    "cwd": ".",
+    "required_paths": ["task/数据流量分析之TCP分析/题目/TCP-urgent-pointer.pcapng"],
+    "direct_command": "tools/bin/strings -n 6 task/数据流量分析之TCP分析/题目/TCP-urgent-pointer.pcapng"
+  },
+  {
+    "id": "crypto-python-transform",
+    "category": "crypto",
+    "title_like": "更新器",
+    "cwd": ".",
+    "required_paths": ["scripts/fixtures/contest/downloads/sample_552981b45a5d30db8408ec311b8891f6.zip"],
+    "direct_command": "tools/bin/python -c \"print('crypto transform baseline')\""
+  },
+  {
+    "id": "binary-strings",
+    "category": "binary",
+    "title_like": "TCP",
+    "cwd": ".",
+    "required_paths": ["task/数据流量分析之TCP分析/题目/TCP-urgent-pointer.pcapng"],
+    "direct_command": "tools/bin/strings -n 8 task/数据流量分析之TCP分析/题目/TCP-urgent-pointer.pcapng"
+  },
+  {
+    "id": "mixed-python-tool-path",
+    "category": "mixed",
+    "title_like": "风机转速",
+    "cwd": ".",
+    "fixture_candidates": ["task/工业数据流量分析之风机转速分析/题目/02.pcapng", "data/6ad85d1aeb498d3d53b0d358/ex/02.pcapng"],
+    "direct_command": "tools/bin/python -c \"from pathlib import Path; import sys; print(Path('tools/bin/tshark').exists(), sys.argv[1])\" {fixture}"
+  }
+]

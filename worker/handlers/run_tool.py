@@ -38,6 +38,49 @@ def _repo_root() -> Path:
     return Path(__file__).resolve().parent.parent.parent
 
 
+def _tool_root() -> Path:
+    return _repo_root() / "tools"
+
+
+def _script_env() -> dict[str, str]:
+    """Expose bundled tools to model-authored scripts without shell wrapping."""
+    env = os.environ.copy()
+    tool_root = _tool_root()
+    env["COBBLE_TOOL_ROOT"] = str(tool_root)
+    if os.environ.get("COBBLE_TOOL_PATH_INJECT", "1") != "0":
+        bin_dir = tool_root / "bin"
+        env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+    runtime = _repo_root() / "worker" / "runtime"
+    if runtime.is_dir():
+        env["PYTHONPATH"] = str(runtime) + os.pathsep + env.get("PYTHONPATH", "")
+    return env
+
+
+def _canonical_contracts() -> bool:
+    return os.environ.get("COBBLE_HARNESS_CANONICAL", "1") != "0"
+
+
+def _result_status(exit_code: int, timed_out: bool, stdout: bytes, stderr: bytes) -> str:
+    if timed_out:
+        return "tool_error"
+    if exit_code != 0:
+        return "tool_error"
+    if not stdout.strip():
+        return "empty_output"
+    return "ok"
+
+
+def _diagnostics(stdout: bytes, stderr: bytes) -> dict[str, Any]:
+    text = stderr.decode("utf-8", "replace") if stderr else ""
+    lines = [line for line in text.splitlines() if line.strip()]
+    return {
+        "stderr_lines": len(lines),
+        "stderr_tail": lines[-12:],
+        "stdout_truncated": len(stdout) > MAX_OUTPUT_BYTES,
+        "stderr_truncated": len(stderr) > MAX_OUTPUT_BYTES,
+    }
+
+
 def _manifest_path() -> Path:
     env = os.environ.get("COBBLE_TOOLS_MANIFEST")
     if env:
@@ -139,18 +182,27 @@ def _argv_radare2(params: dict) -> list[str]:
 
 def _argv_tshark(params: dict) -> list[str]:
     path = str(_safe_path(params["path"]))
-    mode = params.get("mode", "display")
+    mode = params.get("mode")
+    if _canonical_contracts() and not mode:
+        raise ValueError("tshark requires canonical mode")
+    mode = mode or "display"
     if mode == "fields":
-        fields = params.get("fields") or ["frame.number", "_ws.col.Info"]
+        fields = params.get("fields")
+        if not fields and not _canonical_contracts():
+            fields = ["frame.number", "_ws.col.Info"]
         if not isinstance(fields, list) or not fields or len(fields) > 12:
             raise ValueError("tshark fields requires 1-12 field names")
         argv = ["-r", path, "-T", "fields", "-E", "separator=|"]
         for field in fields:
             field = _safe_filter(str(field))
             argv += ["-e", field]
-        flt = params.get("filter") or params.get("display_filter")
+        flt = params.get("display_filter")
+        if not flt and not _canonical_contracts():
+            flt = params.get("filter")
         if flt:
             argv += ["-Y", _safe_filter(str(flt))]
+        if params.get("limit"):
+            argv += ["-c", str(max(1, min(int(params["limit"]), 5000)))]
         return argv
     if mode == "objects":
         dest = _safe_path(params.get("dest") or "tshark-objects")
@@ -168,6 +220,8 @@ def _argv_tshark(params: dict) -> list[str]:
     ]
     if params.get("display_filter"):
         argv += ["-Y", _safe_filter(params["display_filter"])]
+    if params.get("limit"):
+        argv += ["-c", str(max(1, min(int(params["limit"]), 5000)))]
     return argv
 
 
@@ -211,6 +265,7 @@ def _run_python_script(params: dict, tool: dict, run_id: str) -> dict:
             capture_output=True,
             timeout=timeout_s,
             cwd=str(_workdir()),
+            env=_script_env(),
             preexec_fn=_seal(int(tool.get("max_memory_mb", 200)), timeout_s),
         )
         exit_code, stdout, stderr = proc.returncode, proc.stdout, proc.stderr
@@ -226,6 +281,7 @@ def _run_python_script(params: dict, tool: dict, run_id: str) -> dict:
     summary = _normalize("python_script", stdout, stderr)[:SUMMARY_LINES]
     result = {
         "tool": "python_script",
+        "status": _result_status(exit_code, timed_out, stdout, stderr),
         "argv_hash": hashlib.sha256(script_path.read_bytes()).hexdigest()[:16],
         "exit_code": exit_code,
         "timed_out": timed_out,
@@ -238,6 +294,9 @@ def _run_python_script(params: dict, tool: dict, run_id: str) -> dict:
         "script_path": str(script_path),
         "input_path": str(input_path),
         "summary": summary,
+        "truncated": len(stdout) > MAX_OUTPUT_BYTES or len(stderr) > MAX_OUTPUT_BYTES,
+        "diagnostics": _diagnostics(stdout, stderr),
+        "tool_root": str(_tool_root()),
     }
     if error:
         result["error"] = error
@@ -256,9 +315,11 @@ def _argv_upx(params: dict) -> list[str]:
 
 
 def _archive_path(params: dict) -> str:
-    raw = params.get("archive", params.get("path", ""))
+    raw = params.get("archive")
+    if not raw and not _canonical_contracts():
+        raw = params.get("path", "")
     if not raw:
-        raise ValueError("archive requires 'archive' (or legacy 'path')")
+        raise ValueError("archive requires canonical 'archive' parameter")
     return str(_safe_path(raw))
 
 
@@ -266,6 +327,8 @@ def _archive_action(params: dict) -> str:
     action = params.get("action")
     if action in {"list", "test", "extract"}:
         return action
+    if _canonical_contracts():
+        raise ValueError("archive requires canonical action=list|test|extract")
     return "list" if params.get("list_only", True) else "extract"
 
 
@@ -555,6 +618,8 @@ def run(tool_name: str, params: dict, manifest_path: str | None = None) -> dict:
         from . import scapy_adapter
         return scapy_adapter.run(params, run_id)
 
+    if _canonical_contracts() and "args" in params:
+        raise ValueError(f"{tool_name} does not accept raw args; use canonical structured params")
     builder = BUILDERS.get(tool_name)
     if builder is None:
         raise ValueError(f"no safe argv builder for tool {tool_name!r}")
@@ -582,12 +647,17 @@ def run(tool_name: str, params: dict, manifest_path: str | None = None) -> dict:
     out_path, err_path = _write_raw(run_id, stdout, stderr)
     argv_hash = hashlib.sha256(" ".join(base + argv).encode()).hexdigest()[:16]
     summary = _normalize(tool_name, stdout, stderr)[:SUMMARY_LINES]
+    result_extra: dict[str, Any] = {}
     if tool_name == "tshark" and params.get("mode") == "fields":
-        rows = []
-        for line in stdout.decode("utf-8", "replace").splitlines()[:200]:
-            rows.append(line.split("|"))
+        rows = [line.split("|") for line in stdout.decode("utf-8", "replace").splitlines()[:200]]
         if rows:
             summary.insert(1, "field rows: " + " || ".join(",".join(row) for row in rows))
+        result_extra.update({
+            "columns": params.get("fields") or [],
+            "row_count": len(rows),
+            "field_count": len(params.get("fields") or []),
+            "sample_rows": rows[:5],
+        })
     if tool_name == "tshark" and params.get("mode") == "objects":
         dest = _safe_path(params.get("dest") or "tshark-objects")
         exported = sorted((p for p in dest.rglob("*") if p.is_file()), key=lambda p: str(p))
@@ -602,6 +672,7 @@ def run(tool_name: str, params: dict, manifest_path: str | None = None) -> dict:
         summary = summary[:1] + arch_facts + summary[1:]
     result: dict[str, Any] = {
         "tool": tool_name,
+        "status": _result_status(exit_code, timed_out, stdout, stderr),
         "argv_hash": argv_hash,
         "exit_code": exit_code,
         "timed_out": timed_out,
@@ -612,7 +683,10 @@ def run(tool_name: str, params: dict, manifest_path: str | None = None) -> dict:
         "stdout_path": str(out_path),
         "stderr_path": str(err_path),
         "summary": summary,
+        "truncated": len(stdout) > MAX_OUTPUT_BYTES or len(stderr) > MAX_OUTPUT_BYTES,
+        "diagnostics": _diagnostics(stdout, stderr),
     }
+    result.update(result_extra)
     if err_msg:
         result["error"] = err_msg
     return result

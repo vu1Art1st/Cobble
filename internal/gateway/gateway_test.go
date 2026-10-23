@@ -42,6 +42,51 @@ func TestChatSuccessParsesContentAndUsage(t *testing.T) {
 	}
 }
 
+func TestUsageNormalizesCacheFormats(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want Usage
+	}{
+		{
+			name: "openai cached tokens",
+			raw:  `{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"prompt_tokens_details":{"cached_tokens":80}}`,
+			want: Usage{PromptTokens: 100, CompletionTokens: 5, TotalTokens: 105, CacheObserved: true, CacheReadTokens: 80, CacheHitTokens: 80, CacheMissTokens: 20},
+		},
+		{
+			name: "deepseek hit miss tokens",
+			raw:  `{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"prompt_cache_hit_tokens":70,"prompt_cache_miss_tokens":30}`,
+			want: Usage{PromptTokens: 100, CompletionTokens: 5, TotalTokens: 105, CacheObserved: true, CacheReadTokens: 70, CacheHitTokens: 70, CacheMissTokens: 30},
+		},
+		{
+			name: "anthropic cache read write",
+			raw:  `{"input_tokens":20,"output_tokens":5,"cache_read_input_tokens":80,"cache_creation_input_tokens":10}`,
+			want: Usage{PromptTokens: 110, CompletionTokens: 5, TotalTokens: 115, CacheObserved: true, CacheReadTokens: 80, CacheWriteTokens: 10, CacheHitTokens: 80, CacheMissTokens: 20},
+		},
+		{
+			name: "reported zero cache read",
+			raw:  `{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"prompt_tokens_details":{"cached_tokens":0}}`,
+			want: Usage{PromptTokens: 100, CompletionTokens: 5, TotalTokens: 105, CacheObserved: true, CacheMissTokens: 100},
+		},
+		{
+			name: "cache fields absent",
+			raw:  `{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105}`,
+			want: Usage{PromptTokens: 100, CompletionTokens: 5, TotalTokens: 105},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			var got Usage
+			if err := json.Unmarshal([]byte(tc.raw), &got); err != nil {
+				t.Fatal(err)
+			}
+			if got != tc.want {
+				t.Fatalf("usage = %+v, want %+v", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestChatPreservesBaseURLPath(t *testing.T) {
 	var gotPath string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

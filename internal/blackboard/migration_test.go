@@ -53,8 +53,12 @@ VALUES('echo', '{"x":1}', 'done', 1, 111, 111);
 		t.Fatalf("legacy row not preserved: %+v", intents)
 	}
 	var version string
-	if err := b.db.QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil || version != "6" {
+	if err := b.db.QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil || version != "7" {
 		t.Fatalf("schema version=%q err=%v", version, err)
+	}
+	var cacheColumns int
+	if err := b.db.QueryRow(`SELECT COUNT(*) FROM pragma_table_info('model_calls') WHERE name='cache_observed'`).Scan(&cacheColumns); err != nil || cacheColumns != 1 {
+		t.Fatalf("cache_observed column count=%d err=%v", cacheColumns, err)
 	}
 	// New tables are usable.
 	if err := b.UpsertChallenge(Challenge{PID: "65711f4e2b1c3d4e5f607182", Title: "t"}); err != nil {
@@ -84,7 +88,7 @@ CREATE TABLE submissions (id INTEGER PRIMARY KEY AUTOINCREMENT, challenge_id TEX
 	}
 	defer b.Close()
 	var version string
-	if err := b.db.QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil || version != "6" {
+	if err := b.db.QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil || version != "7" {
 		t.Fatalf("schema version=%q err=%v", version, err)
 	}
 	if _, err := b.AddArtifact(Artifact{ArtifactID: "a", ChallengeID: "p", Path: "/tmp/a"}); err != nil {

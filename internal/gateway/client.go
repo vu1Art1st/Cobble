@@ -39,11 +39,125 @@ type responseFormat struct {
 	Type string `json:"type"`
 }
 
-// Usage is the token accounting returned by the API.
+// Usage is the normalized token accounting returned by the API. Cache
+// fields are normalized across OpenAI-, DeepSeek-, and Anthropic-compatible
+// responses; CacheObserved distinguishes a reported zero from missing data.
 type Usage struct {
-	PromptTokens     int `json:"prompt_tokens"`
-	CompletionTokens int `json:"completion_tokens"`
-	TotalTokens      int `json:"total_tokens"`
+	PromptTokens     int  `json:"prompt_tokens"`
+	CompletionTokens int  `json:"completion_tokens"`
+	TotalTokens      int  `json:"total_tokens"`
+	CacheObserved    bool `json:"cache_observed"`
+	CacheReadTokens  int  `json:"cache_read_tokens"`
+	CacheWriteTokens int  `json:"cache_write_tokens"`
+	CacheHitTokens   int  `json:"cache_hit_tokens"`
+	CacheMissTokens  int  `json:"cache_miss_tokens"`
+}
+
+type usageWire struct {
+	PromptTokens             int  `json:"prompt_tokens"`
+	InputTokens              int  `json:"input_tokens"`
+	CompletionTokens         int  `json:"completion_tokens"`
+	OutputTokens             int  `json:"output_tokens"`
+	TotalTokens              int  `json:"total_tokens"`
+	CacheReadTokens          *int `json:"cache_read_tokens"`
+	CacheWriteTokens         *int `json:"cache_write_tokens"`
+	CacheHitTokens           *int `json:"cache_hit_tokens"`
+	CacheMissTokens          *int `json:"cache_miss_tokens"`
+	PromptCacheHitTokens     *int `json:"prompt_cache_hit_tokens"`
+	PromptCacheMissTokens    *int `json:"prompt_cache_miss_tokens"`
+	CacheReadInputTokens     *int `json:"cache_read_input_tokens"`
+	CacheCreationInputTokens *int `json:"cache_creation_input_tokens"`
+	CacheCreationTokens      *int `json:"cache_creation_tokens"`
+	CachedTokens             *int `json:"cached_tokens"`
+	PromptTokensDetails      *struct {
+		CachedTokens *int `json:"cached_tokens"`
+	} `json:"prompt_tokens_details"`
+	InputTokensDetails *struct {
+		CachedTokens *int `json:"cached_tokens"`
+	} `json:"input_tokens_details"`
+}
+
+// UnmarshalJSON normalizes provider-specific cache accounting fields into one
+// stable Usage shape for JSONL audit records and SQLite metrics.
+func (u *Usage) UnmarshalJSON(data []byte) error {
+	var wire usageWire
+	if err := json.Unmarshal(data, &wire); err != nil {
+		return err
+	}
+	promptTokens := wire.PromptTokens
+	readTokens, hasRead := firstInt(wire.CacheReadTokens, wire.CacheReadInputTokens)
+	writeTokens, hasWrite := firstInt(wire.CacheWriteTokens, wire.CacheCreationInputTokens, wire.CacheCreationTokens)
+	hitTokens, hasHit := firstInt(wire.CacheHitTokens, wire.PromptCacheHitTokens)
+	missTokens, hasMiss := firstInt(wire.CacheMissTokens, wire.PromptCacheMissTokens)
+	cachedTokens := firstPtr(wire.CachedTokens)
+	if wire.PromptTokensDetails != nil {
+		cachedTokens = firstPtr(cachedTokens, wire.PromptTokensDetails.CachedTokens)
+	}
+	if wire.InputTokensDetails != nil {
+		cachedTokens = firstPtr(cachedTokens, wire.InputTokensDetails.CachedTokens)
+	}
+	if cached, ok := firstInt(cachedTokens); ok && !hasRead {
+		readTokens, hasRead = cached, true
+	}
+	cacheObserved := hasRead || hasWrite || hasHit || hasMiss || cachedTokens != nil
+	if promptTokens == 0 {
+		promptTokens = wire.InputTokens
+		if hasRead {
+			promptTokens += readTokens
+		}
+		if hasWrite {
+			promptTokens += writeTokens
+		}
+	}
+	if !hasRead && hasHit {
+		readTokens, hasRead = hitTokens, true
+	}
+	if !hasHit && hasRead {
+		hitTokens, hasHit = readTokens, true
+	}
+	if !hasMiss && cacheObserved {
+		if wire.PromptTokens > 0 {
+			missTokens = promptTokens - readTokens - writeTokens
+		} else if wire.InputTokens > 0 {
+			missTokens = wire.InputTokens
+		}
+		if missTokens < 0 {
+			missTokens = 0
+		}
+		hasMiss = true
+	}
+	completionTokens := wire.CompletionTokens
+	if completionTokens == 0 {
+		completionTokens = wire.OutputTokens
+	}
+	totalTokens := wire.TotalTokens
+	if totalTokens == 0 {
+		totalTokens = promptTokens + completionTokens
+	}
+	*u = Usage{
+		PromptTokens: promptTokens, CompletionTokens: completionTokens, TotalTokens: totalTokens,
+		CacheObserved: cacheObserved, CacheReadTokens: readTokens, CacheWriteTokens: writeTokens,
+		CacheHitTokens: hitTokens, CacheMissTokens: missTokens,
+	}
+	return nil
+}
+
+func firstInt(values ...*int) (int, bool) {
+	for _, value := range values {
+		if value != nil {
+			return *value, true
+		}
+	}
+	return 0, false
+}
+
+func firstPtr(values ...*int) *int {
+	for _, value := range values {
+		if value != nil {
+			return value
+		}
+	}
+	return nil
 }
 
 // chatResponse is the subset of the wire response we consume.
