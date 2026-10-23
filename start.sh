@@ -39,8 +39,8 @@ Cobble 一键启动脚本
   check             校验配置、文件、构建，并检查平台连通性
   build             仅构建 bin/cobble
   status            显示进程、心跳、数据库和日志状态
-  logs              查看最近日志（默认 100 行，COBBLE_TAIL_LINES 可覆盖）
-  stop              停止由 --daemon 启动的进程
+  logs, log         查看最近 supervisor 日志和最新 agent 日志（默认 100 行）
+  stop              停止由 start 或 --daemon 启动的进程
   restart           重启由 --daemon 启动的进程
 
 选项:
@@ -62,8 +62,10 @@ while [ "$#" -gt 0 ]; do
       ACTION="start"; shift ;;
     run|debug)
       ACTION="run"; shift ;;
-    check|build|status|logs|stop|restart)
+    check|build|status|stop|restart)
       ACTION="$1"; shift ;;
+    logs|log)
+      ACTION="logs"; shift ;;
     -d|--daemon)
       DAEMON=1; shift ;;
     --foreground)
@@ -243,11 +245,26 @@ is_running() {
 
 run_foreground() {
   local -a subcommand=("$@")
+  if is_running; then
+    die "已有 Cobble 进程正在运行，PID=$(pid_value)，如需重启请执行 ./start.sh restart"
+  fi
+  rm -f "$PID_FILE"
   echo "启动 Cobble: ${subcommand[*]}"
   echo "工作目录: $COBBLE_WORKDIR"
   echo "数据库: $DB"
   echo "状态文件: $STATE"
-  exec "$BIN" "${BIN_ARGS[@]}" "${subcommand[@]}"
+
+  "$BIN" "${BIN_ARGS[@]}" "${subcommand[@]}" &
+  local pid=$!
+  printf '%s\n' "$pid" > "$PID_FILE"
+  trap 'kill -TERM "$pid" 2>/dev/null || true' INT TERM
+  local status=0
+  wait "$pid" || status=$?
+  rm -f "$PID_FILE"
+  trap - INT TERM
+  echo "Cobble 已退出，exit_code=$status"
+  echo "查看日志: ./start.sh logs"
+  return "$status"
 }
 
 run_daemon() {
@@ -268,6 +285,33 @@ run_daemon() {
     rm -f "$PID_FILE"
     die "进程启动后立即退出，请查看日志: $LOG_FILE"
   fi
+}
+
+latest_agent_log() {
+  find "$COBBLE_SELFHEAL_LOG_DIR/rounds" -type f -name 'agent-*.log' -printf '%T@ %p\n' 2>/dev/null \
+    | sort -nr \
+    | head -n 1 \
+    | cut -d' ' -f2- || true
+}
+
+show_logs() {
+  local shown=0
+  local agent_log
+
+  if [ -f "$LOG_FILE" ]; then
+    echo "===== supervisor 日志: $LOG_FILE ====="
+    tail -n "$TAIL_LINES" "$LOG_FILE"
+    shown=1
+  fi
+
+  agent_log="$(latest_agent_log)"
+  if [ -n "$agent_log" ]; then
+    echo "===== agent 日志: $agent_log ====="
+    tail -n "$TAIL_LINES" "$agent_log"
+    shown=1
+  fi
+
+  [ "$shown" -eq 1 ] || die "未找到日志。前台 self-heal 日志位于 $COBBLE_SELFHEAL_LOG_DIR/rounds/*/agent-*.log"
 }
 
 show_status() {
@@ -299,6 +343,11 @@ show_status() {
     echo "日志:     $LOG_FILE"
   else
     echo "日志:     尚未创建"
+  fi
+  local agent_log
+  agent_log="$(latest_agent_log)"
+  if [ -n "$agent_log" ]; then
+    echo "Agent日志: $agent_log"
   fi
 }
 
@@ -340,8 +389,7 @@ case "$ACTION" in
   logs)
     [ -f "$ENV_FILE" ] && load_env
     prepare_defaults
-    [ -f "$LOG_FILE" ] || die "日志不存在: $LOG_FILE"
-    tail -n "$TAIL_LINES" "$LOG_FILE"
+    show_logs
     exit 0
     ;;
   status|build)

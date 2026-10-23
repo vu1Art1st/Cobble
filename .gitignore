@@ -25,6 +25,8 @@ data/
 work/
 work_logs/
 dns_exfil.pcap
+*.pcap
+*.pcapng
 
 # Large portable runtime packs are shipped separately in release tarballs.
 tools/python/

@@ -159,8 +159,8 @@ COBBLE_MODEL=deepseek-v4.1-flash
 | `./start.sh check` | 配置检查 + 构建 + 平台连通性检查 |
 | `./start.sh build` | 仅构建 `bin/cobble` |
 | `./start.sh status` | 查看进程、心跳、数据库、日志状态 |
-| `./start.sh logs` | 查看最近日志，默认 100 行 |
-| `./start.sh stop` | 停止 `--daemon` 启动的进程 |
+| `./start.sh logs` / `./start.sh log` | 查看最近 supervisor 日志和最新 agent 日志 |
+| `./start.sh stop` | 停止 start 或 `--daemon` 启动的进程 |
 | `./start.sh restart` | 重启后台 self-heal 进程 |
 
 默认运行文件：
@@ -278,7 +278,7 @@ tools/bin/cobble-toolcheck
 ./start.sh stop
 ```
 
-后台 PID 默认写入 `data/cobble-supervisor.pid`，标准输出和错误日志默认写入 `data/logs/cobble.log`。`stop` 和 `restart` 只管理由 `--daemon` 启动并带有 PID 文件的进程。
+前台和后台启动都会把 PID 写入 `data/cobble-supervisor.pid`。后台标准输出和错误日志写入 `data/logs/cobble.log`；self-heal agent 日志写入 `data/selfheal/rounds/*/agent-*.log`。`./start.sh logs` 会同时展示这两类可用日志。
 
 ### 调试单轮
 
@@ -838,19 +838,31 @@ sqlite3 -header -column cobble.db \
 
 平台 rejected 后，Cobble 不会把该 challenge 标记为 solved，模型仍可继续探索其他证据。
 
-### 5. 全部 accepted 后仍在运行
+### 5. 运行很快结束
 
-确认日志中出现：
+如果日志中出现：
 
 ```text
 all submittable challenges accepted; stopping round early
 round ended
 ```
 
-如果没有，检查是否所有题目都满足：
+这是正常早停，表示当前平台题目都已经被 `accepted`，不会继续消耗模型和工具预算。使用以下命令查看详细过程：
+
+```bash
+./start.sh logs
+```
+
+也可以直接查看最新 agent 日志：
+
+```bash
+find data/selfheal/rounds -name 'agent-*.log' -type f | sort | tail -1
+```
+
+如果并非全部 accepted，再检查：
 
 ```text
-enable_submit_flag = true
+challenges.status = solved
 submissions.status = accepted
 ```
 
