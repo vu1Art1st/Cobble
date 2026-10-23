@@ -11,10 +11,10 @@ import (
 
 func TestContestPacketAliasesAndMarkdownAttachments(t *testing.T) {
 	var p Problem
-	if err := json.Unmarshal([]byte(`{"pid":"65711f4e2b1c3d4e5f607182","title":"traffic","score":150,"tag":["traffic"]}`), &p); err != nil {
+	if err := json.Unmarshal([]byte(`{"pid":"65711f4e2b1c3d4e5f607182","title":"traffic","score":150,"tag":["traffic"],"already_solved":true}`), &p); err != nil {
 		t.Fatal(err)
 	}
-	if len(p.Tags) != 1 || p.Tags[0] != "traffic" {
+	if len(p.Tags) != 1 || p.Tags[0] != "traffic" || !p.AlreadySolved {
 		t.Fatalf("tag alias not parsed: %+v", p)
 	}
 
@@ -24,13 +24,14 @@ func TestContestPacketAliasesAndMarkdownAttachments(t *testing.T) {
 		"desc": "download [evidence.zip](http://10.0.0.8/download/evidence.zip)",
 		"score": 150,
 		"tag": ["traffic"],
-		"enable_submit_flag": true
+		"enable_submit_flag": true,
+		"already_solved": true
 	}`)
 	var d ChallengeDetail
 	if err := json.Unmarshal(raw, &d); err != nil {
 		t.Fatal(err)
 	}
-	if d.Description == "" || len(d.Tags) != 1 || len(d.Attachments) != 1 {
+	if d.Description == "" || len(d.Tags) != 1 || len(d.Attachments) != 1 || !d.AlreadySolved {
 		t.Fatalf("contest packet shape not normalized: %+v", d)
 	}
 	if d.Attachments[0].Name != "evidence.zip" || d.Attachments[0].URL != "http://10.0.0.8/download/evidence.zip" {

@@ -18,27 +18,29 @@ import (
 // Problem is one entry of the challenge list. The platform schema is still
 // loosely specified, so the raw JSON is preserved alongside typed fields.
 type Problem struct {
-	PID   string          `json:"pid"`
-	Title string          `json:"title"`
-	Score int             `json:"score"`
-	Tags  []string        `json:"tags"`
-	Raw   json.RawMessage `json:"-"`
+	PID           string          `json:"pid"`
+	Title         string          `json:"title"`
+	Score         int             `json:"score"`
+	Tags          []string        `json:"tags"`
+	AlreadySolved bool            `json:"already_solved"`
+	Raw           json.RawMessage `json:"-"`
 }
 
 // UnmarshalJSON accepts both the documented tags field and the contest
 // platform's actual tag field.
 func (p *Problem) UnmarshalJSON(data []byte) error {
 	var wire struct {
-		PID   string   `json:"pid"`
-		Title string   `json:"title"`
-		Score int      `json:"score"`
-		Tags  []string `json:"tags"`
-		Tag   []string `json:"tag"`
+		PID           string   `json:"pid"`
+		Title         string   `json:"title"`
+		Score         int      `json:"score"`
+		Tags          []string `json:"tags"`
+		Tag           []string `json:"tag"`
+		AlreadySolved bool     `json:"already_solved"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
 		return err
 	}
-	p.PID, p.Title, p.Score = wire.PID, wire.Title, wire.Score
+	p.PID, p.Title, p.Score, p.AlreadySolved = wire.PID, wire.Title, wire.Score, wire.AlreadySolved
 	p.Tags = wire.Tags
 	if len(p.Tags) == 0 {
 		p.Tags = wire.Tag
@@ -60,6 +62,7 @@ type ChallengeDetail struct {
 	Score            int             `json:"score"`
 	Tags             []string        `json:"tags"`
 	EnableSubmitFlag bool            `json:"enable_submit_flag"`
+	AlreadySolved    bool            `json:"already_solved"`
 	Attachments      []Attachment    `json:"attachments"`
 	Raw              json.RawMessage `json:"-"`
 }
@@ -77,6 +80,7 @@ func (d *ChallengeDetail) UnmarshalJSON(data []byte) error {
 		Tags             []string     `json:"tags"`
 		Tag              []string     `json:"tag"`
 		EnableSubmitFlag bool         `json:"enable_submit_flag"`
+		AlreadySolved    bool         `json:"already_solved"`
 		Attachments      []Attachment `json:"attachments"`
 	}
 	if err := json.Unmarshal(data, &wire); err != nil {
@@ -94,6 +98,7 @@ func (d *ChallengeDetail) UnmarshalJSON(data []byte) error {
 		d.Tags = wire.Tag
 	}
 	d.EnableSubmitFlag = wire.EnableSubmitFlag
+	d.AlreadySolved = wire.AlreadySolved
 	d.Attachments = wire.Attachments
 	if len(d.Attachments) == 0 {
 		d.Attachments = extractMarkdownAttachments(d.Description)

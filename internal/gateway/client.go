@@ -397,66 +397,110 @@ func (c *Client) ChatStream(ctx context.Context, system, user string, maxTokens 
 }
 
 func (c *Client) readStream(body io.Reader, emit StreamFunc) (content string, usage Usage, finishReason string, err error) {
-	scanner := bufio.NewScanner(body)
-	scanner.Buffer(make([]byte, 64*1024), int(c.cfg.MaxBodyBytes))
+	type streamLine struct {
+		line string
+		err  error
+	}
+	lines := make(chan streamLine)
+	readerDone := make(chan struct{})
+	defer close(readerDone)
+
+	go func() {
+		scanner := bufio.NewScanner(body)
+		scanner.Buffer(make([]byte, 64*1024), int(c.cfg.MaxBodyBytes))
+		defer func() {
+			// Drain only what is needed to exit a send that raced with the
+			// parser returning on finish_reason.
+			select {
+			case <-lines:
+			default:
+			}
+		}()
+		for scanner.Scan() {
+			select {
+			case lines <- streamLine{line: string(scanner.Bytes())}:
+			case <-readerDone:
+				return
+			}
+		}
+		lines <- streamLine{err: scanner.Err()}
+	}()
 	var total int64
-	for scanner.Scan() {
-		line := scanner.Bytes()
-		total += int64(len(line)) + 1
-		if total > c.cfg.MaxBodyBytes {
-			return content, usage, finishReason, fmt.Errorf("gateway: stream response exceeds %d bytes", c.cfg.MaxBodyBytes)
-		}
-		trimmed := strings.TrimSpace(string(line))
-		if trimmed == "" || strings.HasPrefix(trimmed, ":") {
-			continue
-		}
-		if !strings.HasPrefix(trimmed, "data:") {
-			continue
-		}
-		data := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
-		if data == "" {
-			continue
-		}
-		if data == "[DONE]" {
-			break
-		}
-		var sr streamResponse
-		if err := json.Unmarshal([]byte(data), &sr); err != nil {
-			return content, usage, finishReason, fmt.Errorf("gateway: decode stream event: %w", err)
-		}
-		if sr.Usage != nil {
-			usage = *sr.Usage
-			if emit != nil {
-				u := usage
-				emit(StreamEvent{Usage: &u})
+	idleTimeout := c.cfg.StreamIdleTimeout
+	if idleTimeout <= 0 {
+		idleTimeout = DefaultStreamIdleTimeout
+	}
+	timer := time.NewTimer(idleTimeout)
+	defer timer.Stop()
+	for {
+		select {
+		case <-timer.C:
+			return content, usage, finishReason, fmt.Errorf("gateway: stream idle timeout after %s", idleTimeout)
+		case next, ok := <-lines:
+			if !ok {
+				return content, usage, finishReason, fmt.Errorf("gateway: stream reader stopped")
 			}
-		}
-		for _, choice := range sr.Choices {
-			if choice.FinishReason != "" {
-				finishReason = choice.FinishReason
+			if next.err != nil {
+				return content, usage, finishReason, fmt.Errorf("gateway: read stream: %w", next.err)
 			}
-			delta := choice.Delta.Content
-			reasoning := choice.Delta.ReasoningContent
-			if reasoning == "" {
-				reasoning = choice.Delta.Reasoning
+			line := next.line
+			total += int64(len(line)) + 1
+			if total > c.cfg.MaxBodyBytes {
+				return content, usage, finishReason, fmt.Errorf("gateway: stream response exceeds %d bytes", c.cfg.MaxBodyBytes)
 			}
-			if delta != "" {
-				content += delta
-			}
-			if delta != "" || reasoning != "" {
-				if emit != nil {
-					emit(StreamEvent{ContentDelta: delta, ReasoningDelta: reasoning, FinishReason: choice.FinishReason})
+			if !timer.Stop() {
+				select {
+				case <-timer.C:
+				default:
 				}
 			}
+			timer.Reset(idleTimeout)
+
+			trimmed := strings.TrimSpace(line)
+			if trimmed == "" || strings.HasPrefix(trimmed, ":") || !strings.HasPrefix(trimmed, "data:") {
+				continue
+			}
+			data := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+			if data == "" {
+				continue
+			}
+			if data == "[DONE]" {
+				return content, usage, finishReason, nil
+			}
+			var sr streamResponse
+			if err := json.Unmarshal([]byte(data), &sr); err != nil {
+				return content, usage, finishReason, fmt.Errorf("gateway: decode stream event: %w", err)
+			}
+			for _, choice := range sr.Choices {
+				if choice.FinishReason != "" {
+					finishReason = choice.FinishReason
+				}
+				delta := choice.Delta.Content
+				reasoning := choice.Delta.ReasoningContent
+				if reasoning == "" {
+					reasoning = choice.Delta.Reasoning
+				}
+				if delta != "" {
+					content += delta
+				}
+				if delta != "" || reasoning != "" {
+					if emit != nil {
+						emit(StreamEvent{ContentDelta: delta, ReasoningDelta: reasoning, FinishReason: choice.FinishReason})
+					}
+				}
+			}
+			if finishReason != "" {
+				if sr.Usage != nil {
+					usage = *sr.Usage
+					if emit != nil {
+						u := usage
+						emit(StreamEvent{Usage: &u})
+					}
+				}
+				return content, usage, finishReason, nil
+			}
 		}
 	}
-	if err := scanner.Err(); err != nil {
-		return content, usage, finishReason, fmt.Errorf("gateway: read stream: %w", err)
-	}
-	if strings.TrimSpace(content) == "" {
-		return content, usage, finishReason, fmt.Errorf("gateway: empty streamed choices")
-	}
-	return content, usage, finishReason, nil
 }
 
 // writeAudit appends one JSONL record. Audit failures are surfaced by Chat so

@@ -112,10 +112,19 @@ func (m *Machine) RunRound(ctx context.Context) error {
 	// TYPE SCHEDULER: per-type token budgets (reverse 30k, others lower).
 	m.assignBudgets(inputs)
 
+	if done, err := m.allSubmittableAccepted(details); err != nil {
+		return err
+	} else if done {
+		return m.finishEarly()
+	}
+
 	// TRIAGE: one isolated bootstrap model call per challenge generates
 	// initial intents without mixing challenge contexts.
 	inputList := make([]ChallengeInput, 0, len(inputs))
 	for _, in := range inputs {
+		if in.AlreadySolved {
+			continue
+		}
 		inputList = append(inputList, in)
 	}
 	m.beat("bootstrap", 0)
@@ -348,9 +357,31 @@ func (m *Machine) fetchRound(ctx context.Context) (map[string]ChallengeInput, ma
 			PID: p.PID, Title: detail.Title, Type: chType, Score: detail.Score,
 			Tags: detail.Tags, SecondaryTypes: labels.Secondary, TypeConfidence: labels.Confidence,
 			Summary: summary, FlagRules: grounding.FlagRules(detail.Description),
+			AlreadySolved: p.AlreadySolved || detail.AlreadySolved,
 		}
 		if err := m.Board.UpsertChallenge(challengeRecord(input)); err != nil {
 			return nil, nil, err
+		}
+		if input.AlreadySolved {
+			accepted, err := m.Board.HasAcceptedSubmission(p.PID)
+			if err != nil {
+				return nil, nil, err
+			}
+			if !accepted {
+				subID, err := m.Board.AddSubmission(p.PID, "")
+				if err != nil {
+					return nil, nil, err
+				}
+				if err := m.Board.UpdateSubmission(subID, "accepted", 0); err != nil {
+					return nil, nil, err
+				}
+				if err := m.Board.AddFact(p.PID, "platform reports challenge already solved", "platform", 1.0); err != nil {
+					return nil, nil, err
+				}
+			}
+			if err := m.Board.MarkChallenge(p.PID, "solved", "already solved on platform"); err != nil {
+				return nil, nil, err
+			}
 		}
 		inputs[p.PID] = input
 		details[p.PID] = detail

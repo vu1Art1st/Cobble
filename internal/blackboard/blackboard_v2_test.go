@@ -236,6 +236,35 @@ func TestSubmissionLedgerClassifiesOutcomes(t *testing.T) {
 	}
 }
 
+func TestSubmissionDedupOnlyUsesDefinitiveOutcomes(t *testing.T) {
+	b, err := Open(filepath.Join(t.TempDir(), "submissions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+
+	id, err := b.AddSubmission("p1", "flag{retry}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, status := range []string{"unknown", "error"} {
+		if err := b.UpdateSubmission(id, status, 0); err != nil {
+			t.Fatal(err)
+		}
+		tried, err := b.WasFlagSubmitted("p1", "flag{retry}")
+		if err != nil || tried {
+			t.Fatalf("status=%s tried=%v err=%v; unknown/error must stay retryable", status, tried, err)
+		}
+	}
+	if err := b.UpdateSubmission(id, "rejected", 0); err != nil {
+		t.Fatal(err)
+	}
+	tried, err := b.WasFlagSubmitted("p1", "flag{retry}")
+	if err != nil || !tried {
+		t.Fatalf("rejected flag should be deduplicated: tried=%v err=%v", tried, err)
+	}
+}
+
 func TestIntentDAGWaitsForDependencyAndSurvivesRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dag.db")
 	b, err := Open(path)

@@ -1659,10 +1659,11 @@ func (b *Blackboard) HasAcceptedSubmission(challengeID string) (bool, error) {
 	return n > 0, err
 }
 
-// WasFlagSubmitted reports whether this exact flag was already tried.
+// WasFlagSubmitted reports whether this exact flag received a definitive
+// accepted or rejected outcome. Unknown/error attempts stay retryable.
 func (b *Blackboard) WasFlagSubmitted(challengeID, flag string) (bool, error) {
 	var n int
-	err := b.db.QueryRow(`SELECT COUNT(*) FROM submissions WHERE challenge_id=? AND flag=?`, challengeID, flag).Scan(&n)
+	err := b.db.QueryRow(`SELECT COUNT(*) FROM submissions WHERE challenge_id=? AND flag=? AND status IN ('accepted','rejected')`, challengeID, flag).Scan(&n)
 	return n > 0, err
 }
 

@@ -11,27 +11,29 @@ import (
 
 // Config configures the model gateway.
 type Config struct {
-	APIKey         string        // bearer token for the model API
-	BaseURL        string        // e.g. https://api.deepseek.com or https://host/tokenplan/v1
-	Model          string        // e.g. deepseek-v4.1-flash
-	Timeout        time.Duration // per-request wall clock
-	MaxRetries     int           // retries for 429/5xx/network errors
-	Backoff        time.Duration // base for exponential backoff + jitter
-	MaxBodyBytes   int64         // response size cap
-	InitialReserve int           // minimum tokens to reserve before a call
-	AuditPath      string        // JSONL model transcript path; empty disables
-	Stream         bool          // use SSE chat completions when true
+	APIKey            string        // bearer token for the model API
+	BaseURL           string        // e.g. https://api.deepseek.com or https://host/tokenplan/v1
+	Model             string        // e.g. deepseek-v4.1-flash
+	Timeout           time.Duration // per-request wall clock
+	MaxRetries        int           // retries for 429/5xx/network errors
+	Backoff           time.Duration // base for exponential backoff + jitter
+	MaxBodyBytes      int64         // response size cap
+	InitialReserve    int           // minimum tokens to reserve before a call
+	StreamIdleTimeout time.Duration // max gap between SSE lines
+	AuditPath         string        // JSONL model transcript path; empty disables
+	Stream            bool          // use SSE chat completions when true
 }
 
 // Defaults tuned for the contest box and the 90-minute round.
 const (
-	DefaultBaseURL    = "https://api.deepseek.com"
-	DefaultModel      = "deepseek-v4.1-flash"
-	DefaultTimeout    = 180 * time.Second
-	DefaultMaxRetries = 3
-	DefaultBackoff    = 1 * time.Second
-	DefaultMaxBody    = int64(4 << 20)
-	DefaultReserve    = 256
+	DefaultBaseURL           = "https://api.deepseek.com"
+	DefaultModel             = "deepseek-v4.1-flash"
+	DefaultTimeout           = 180 * time.Second
+	DefaultMaxRetries        = 3
+	DefaultBackoff           = 1 * time.Second
+	DefaultMaxBody           = int64(4 << 20)
+	DefaultReserve           = 256
+	DefaultStreamIdleTimeout = 60 * time.Second
 )
 
 func (c Config) withDefaults() Config {
@@ -57,6 +59,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.InitialReserve <= 0 {
 		c.InitialReserve = DefaultReserve
+	}
+	if c.StreamIdleTimeout <= 0 {
+		c.StreamIdleTimeout = DefaultStreamIdleTimeout
 	}
 	return c
 }

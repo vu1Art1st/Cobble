@@ -52,8 +52,7 @@ func TestChatStreamParsesSSEAndUsage(t *testing.T) {
 		gotStream = req.Stream
 		w.Header().Set("Content-Type", "text/event-stream")
 		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"ok\\\":\"}}]}\n\n")
-		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"true}\"},\"finish_reason\":\"stop\"}]}\n\n")
-		fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15,\"completion_tokens_details\":{\"reasoning_tokens\":3}}}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"true}\"},\"finish_reason\":\"stop\"}],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15,\"completion_tokens_details\":{\"reasoning_tokens\":3}}}\n\n")
 		fmt.Fprint(w, "data: [DONE]\n\n")
 	}))
 	defer srv.Close()
@@ -79,6 +78,26 @@ func TestChatStreamParsesSSEAndUsage(t *testing.T) {
 	}
 	if !gotStream || gotAccept != "text/event-stream" {
 		t.Fatalf("stream request missing fields: stream=%v accept=%q", gotStream, gotAccept)
+	}
+}
+
+func TestChatStreamFinishReasonWithoutDoneMarker(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"ok\\\":true}\"},\"finish_reason\":\"stop\"}]}\n\n")
+	}))
+	defer srv.Close()
+
+	c, err := New(Config{APIKey: "sk-test", BaseURL: srv.URL, Model: "test", Stream: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	content, _, err := c.ChatStream(context.Background(), "s", "u", 128, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if content != `{"ok":true}` {
+		t.Fatalf("content=%q", content)
 	}
 }
 
@@ -220,7 +239,7 @@ func TestBudgetExhaustion(t *testing.T) {
 	b := NewBudget(100)
 	b.SetChallengeHardLimit("pid1", 60)
 	b.Commit("pid1", Usage{TotalTokens: 55})
-	err := b.Reserve("pid1", 10)
+	_, err := b.Reserve("pid1", 10)
 	if !IsBudgetExhausted(err) {
 		t.Fatalf("want challenge-scope exhaustion, got %v", err)
 	}
@@ -234,7 +253,7 @@ func TestBudgetChallengeSoftByDefault(t *testing.T) {
 	b := NewBudget(1000)
 	b.SetChallengeLimit("pid1", 60)
 	b.Commit("pid1", Usage{TotalTokens: 55})
-	if err := b.Reserve("pid1", 10); err != nil {
+	if _, err := b.Reserve("pid1", 10); err != nil {
 		t.Fatalf("soft challenge budget must not block model calls: %v", err)
 	}
 }
@@ -244,7 +263,7 @@ func TestBudgetTotalExhaustion(t *testing.T) {
 	b.SetTotalHardLimit(50)
 	b.Commit("pid1", Usage{TotalTokens: 40})
 	b.Commit("pid2", Usage{TotalTokens: 10})
-	err := b.Reserve("pid1", 1)
+	_, err := b.Reserve("pid1", 1)
 	if !IsBudgetExhausted(err) {
 		t.Fatalf("want total exhaustion, got %v", err)
 	}
@@ -257,8 +276,31 @@ func TestBudgetTotalExhaustion(t *testing.T) {
 func TestBudgetTotalSoftByDefault(t *testing.T) {
 	b := NewBudget(5)
 	b.Commit("pid1", Usage{TotalTokens: 10})
-	if err := b.Reserve("pid1", 1); err != nil {
+	if _, err := b.Reserve("pid1", 1); err != nil {
 		t.Fatalf("soft total budget must not block model calls: %v", err)
+	}
+}
+
+func TestBudgetReservationsPreventConcurrentOverspend(t *testing.T) {
+	b := NewBudget(100)
+	b.SetTotalHardLimit(100)
+	first, err := b.Reserve("pid1", 60)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Reserve("pid2", 60); !IsBudgetExhausted(err) {
+		t.Fatalf("second concurrent reserve should exhaust hard total: %v", err)
+	}
+	b.Commit("pid1", Usage{TotalTokens: 50})
+	b.ReleaseReservation(first)
+	second, err := b.Reserve("pid2", 40)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Commit("pid2", Usage{TotalTokens: 40})
+	b.ReleaseReservation(second)
+	if _, err := b.Reserve("pid3", 11); !IsBudgetExhausted(err) {
+		t.Fatalf("committed total budget should be exhausted: %v", err)
 	}
 }
 

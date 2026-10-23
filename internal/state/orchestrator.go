@@ -52,6 +52,7 @@ type ChallengeInput struct {
 	Summary        string // trimmed challenge description
 	DetailJSON     string
 	FlagRules      string // explicit flag format extracted from the description
+	AlreadySolved  bool
 }
 
 // Orchestrator wires model + blackboard + skills + budget together.
@@ -132,9 +133,11 @@ func (o *Orchestrator) bootstrapOne(ctx context.Context, ch ChallengeInput) erro
 		return fmt.Errorf("bootstrap: upsert %s: %w", ch.PID, err)
 	}
 	maxTokens := o.bootstrapMaxTokens()
-	if err := o.Budget.Reserve(ch.PID, maxTokens); err != nil {
+	reservation, err := o.Budget.Reserve(ch.PID, maxTokens)
+	if err != nil {
 		return err
 	}
+	defer o.Budget.ReleaseReservation(reservation)
 	block := o.challengeBlock(ch)
 	content, usage, err := o.chat(ctx, ch.PID, "bootstrap", o.systemPrompt(), o.userPrompt([]string{block}), maxTokens)
 	o.Budget.Commit(ch.PID, usage)
@@ -169,9 +172,11 @@ func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
 	}
 	facts, compactBlock := o.compactFacts(ch.PID, facts)
 	maxTokens := o.reasonMaxTokensFor(ch.PID, facts)
-	if err := o.Budget.Reserve(ch.PID, maxTokens); err != nil {
+	reservation, err := o.Budget.Reserve(ch.PID, maxTokens)
+	if err != nil {
 		return err
 	}
+	defer o.Budget.ReleaseReservation(reservation)
 	block := o.challengeBlock(ch)
 	block += compactBlock
 	block += o.evidenceAndProgressBlock(ch.PID)
@@ -212,9 +217,11 @@ func (o *Orchestrator) RecoveryReason(ctx context.Context, ch ChallengeInput, fa
 	if maxTokens <= 0 {
 		maxTokens = 4096
 	}
-	if err := o.Budget.ReserveRecovery(ch.PID, maxTokens); err != nil {
+	reservation, err := o.Budget.ReserveRecovery(ch.PID, maxTokens)
+	if err != nil {
 		return err
 	}
+	defer o.Budget.ReleaseReservation(reservation)
 	facts, err := o.Board.ListFacts(ch.PID, 200)
 	if err != nil {
 		return fmt.Errorf("recovery: list facts: %w", err)
@@ -664,6 +671,13 @@ func (o *Orchestrator) parsePlanWithRetry(ctx context.Context, pid, phase, syste
 	repairSystem := system + "\n\n## JSON repair task\nReturn one complete JSON object only. Do not add prose, markdown, or explanations. Preserve the intended actions from the previous response when possible."
 	repairUser := fmt.Sprintf("Original request:\n%s\n\nPrevious parse error: %v\nPrevious response prefix:\n%s",
 		user, parseErr, trimForFact(content, 6000))
+	if o.Budget != nil {
+		reservation, reserveErr := o.Budget.Reserve(pid, repairMax)
+		if reserveErr != nil {
+			return nil, fmt.Errorf("plan repair budget: %w", reserveErr)
+		}
+		defer o.Budget.ReleaseReservation(reservation)
+	}
 	repaired, usage, err := o.chat(ctx, pid, phase+"/repair", repairSystem, repairUser, repairMax)
 	if o.Budget != nil {
 		o.Budget.Commit(pid, usage)

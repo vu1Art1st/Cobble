@@ -47,6 +47,14 @@ type Budget struct {
 	challenge          map[string]int // spent per challenge
 	recoveryCap        map[string]int // optional recovery allowance above normal cap
 	recoverySpent      map[string]int
+	nextReservation    uint64
+	reservations       map[uint64]budgetReservation
+}
+
+type budgetReservation struct {
+	challengeID string
+	tokens      int
+	recovery    bool
 }
 
 // NewBudget creates a budget with a soft total token threshold. A soft limit
@@ -62,6 +70,7 @@ func NewBudget(softTotalLimit int) *Budget {
 		challenge:          make(map[string]int),
 		recoveryCap:        make(map[string]int),
 		recoverySpent:      make(map[string]int),
+		reservations:       make(map[uint64]budgetReservation),
 	}
 }
 
@@ -106,21 +115,21 @@ func (b *Budget) SetRecoveryLimit(challengeID string, limit int) {
 }
 
 // ReserveRecovery checks the optional hard total cap and the recovery allowance.
-func (b *Budget) ReserveRecovery(challengeID string, minTokens int) error {
+func (b *Budget) ReserveRecovery(challengeID string, minTokens int) (uint64, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if minTokens < 0 {
 		minTokens = 0
 	}
-	if b.hardTotalLimit > 0 && b.hardTotalLimit-b.totalSpent < minTokens {
-		return &ErrBudgetExhausted{ChallengeID: challengeID, Scope: "total", Spent: b.totalSpent, Limit: b.hardTotalLimit}
+	if b.hardTotalLimit > 0 && b.hardTotalLimit-b.totalSpent-b.reservedTokens(true, "") < minTokens {
+		return 0, &ErrBudgetExhausted{ChallengeID: challengeID, Scope: "total", Spent: b.totalSpent, Limit: b.hardTotalLimit}
 	}
 	if cap, ok := b.recoveryCap[challengeID]; ok {
-		if cap-b.recoverySpent[challengeID] < minTokens {
-			return &ErrBudgetExhausted{ChallengeID: challengeID, Scope: "recovery", Spent: b.recoverySpent[challengeID], Limit: cap}
+		if cap-b.recoverySpent[challengeID]-b.reservedTokens(true, challengeID) < minTokens {
+			return 0, &ErrBudgetExhausted{ChallengeID: challengeID, Scope: "recovery", Spent: b.recoverySpent[challengeID], Limit: cap}
 		}
 	}
-	return nil
+	return b.addReservationLocked(challengeID, minTokens, true), nil
 }
 
 // CommitRecovery records recovery usage. It counts toward observed total
@@ -131,6 +140,17 @@ func (b *Budget) CommitRecovery(challengeID string, u Usage) {
 	b.totalSpent += u.TotalTokens
 	b.challenge[challengeID] += u.TotalTokens
 	b.recoverySpent[challengeID] += u.TotalTokens
+}
+
+// ReleaseReservation removes an outstanding allowance reservation when a
+// reserved model call cannot commit usage.
+func (b *Budget) ReleaseReservation(id uint64) {
+	if id == 0 {
+		return
+	}
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	delete(b.reservations, id)
 }
 
 // RecoverySnapshot returns recovery spending for one challenge.
@@ -158,21 +178,36 @@ func (b *Budget) RecoveryRemaining(challengeID string) (int, bool) {
 
 // Reserve checks that at least minTokens are still available for optional
 // hard total and challenge caps without spending them yet.
-func (b *Budget) Reserve(challengeID string, minTokens int) error {
+func (b *Budget) Reserve(challengeID string, minTokens int) (uint64, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if minTokens < 0 {
 		minTokens = 0
 	}
-	if b.hardTotalLimit > 0 && b.hardTotalLimit-b.totalSpent < minTokens {
-		return &ErrBudgetExhausted{ChallengeID: challengeID, Scope: "total", Spent: b.totalSpent, Limit: b.hardTotalLimit}
+	if b.hardTotalLimit > 0 && b.hardTotalLimit-b.totalSpent-b.reservedTokens(false, "") < minTokens {
+		return 0, &ErrBudgetExhausted{ChallengeID: challengeID, Scope: "total", Spent: b.totalSpent, Limit: b.hardTotalLimit}
 	}
-	if cap, ok := b.hardChallengeCap[challengeID]; ok {
-		if cap-b.challenge[challengeID] < minTokens {
-			return &ErrBudgetExhausted{ChallengeID: challengeID, Scope: "challenge", Spent: b.challenge[challengeID], Limit: cap}
+	if cap, ok := b.hardChallengeCap[challengeID]; ok && cap-b.challenge[challengeID]-b.reservedTokens(false, challengeID) < minTokens {
+		return 0, &ErrBudgetExhausted{ChallengeID: challengeID, Scope: "challenge", Spent: b.challenge[challengeID], Limit: cap}
+	}
+	return b.addReservationLocked(challengeID, minTokens, false), nil
+}
+
+func (b *Budget) addReservationLocked(challengeID string, minTokens int, recovery bool) uint64 {
+	id := b.nextReservation + 1
+	b.nextReservation = id
+	b.reservations[id] = budgetReservation{challengeID: challengeID, tokens: minTokens, recovery: recovery}
+	return id
+}
+
+func (b *Budget) reservedTokens(recovery bool, challengeID string) int {
+	total := 0
+	for _, reservation := range b.reservations {
+		if reservation.recovery == recovery && (challengeID == "" || reservation.challengeID == challengeID) {
+			total += reservation.tokens
 		}
 	}
-	return nil
+	return total
 }
 
 // Commit records actual usage. It never fails: usage is already spent; the

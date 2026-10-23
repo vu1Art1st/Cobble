@@ -38,6 +38,27 @@ func (f *fakeModel) Chat(ctx context.Context, system, user string, maxTokens int
 	return f.plan, gateway.Usage{TotalTokens: 100}, nil
 }
 
+type solvedPlatform struct{}
+
+func (solvedPlatform) ListChallenges(context.Context) ([]platform.Problem, error) {
+	return []platform.Problem{{PID: "65711f4e2b1c3d4e5f607182", Title: "solved", Score: 100, AlreadySolved: true}}, nil
+}
+
+func (solvedPlatform) ChallengeDetail(_ context.Context, _ string) (*platform.ChallengeDetail, error) {
+	return &platform.ChallengeDetail{
+		PID: "65711f4e2b1c3d4e5f607182", Title: "solved", Score: 100,
+		EnableSubmitFlag: true, AlreadySolved: true,
+	}, nil
+}
+
+func (solvedPlatform) DownloadAttachment(_ context.Context, _, _ string) (string, error) {
+	return "", errors.New("unexpected download")
+}
+
+func (solvedPlatform) SubmitFlag(_ context.Context, _, _ string) (*platform.SubmitResult, error) {
+	return nil, errors.New("unexpected submit")
+}
+
 const goodPlan = `{"reasoning":"triage all four","challenges":[
  {"pid":"65711f4e2b1c3d4e5f607182","verdict":"continue","new_intents":[
    {"direction":"explore","kind":"run_tool","payload":{"tool":"file","params":{}},"rationale":"identify binary"}]},
@@ -449,6 +470,47 @@ func TestAllSubmittableAccepted(t *testing.T) {
 	empty := map[string]*platform.ChallengeDetail{"p3": {PID: "p3"}}
 	if done, err := m.allSubmittableAccepted(empty); err != nil || done {
 		t.Fatalf("non-submittable challenge triggered early stop: done=%v err=%v", done, err)
+	}
+}
+
+func TestFetchRoundRestoresPlatformSolvedState(t *testing.T) {
+	b, err := blackboard.Open(filepath.Join(t.TempDir(), "bb.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	m := &Machine{Platform: solvedPlatform{}, Board: b, Cfg: MachineConfig{Workdir: t.TempDir()}}
+
+	inputs, details, err := m.fetchRound(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := "65711f4e2b1c3d4e5f607182"
+	if !inputs[pid].AlreadySolved || !details[pid].AlreadySolved {
+		t.Fatalf("already_solved was not propagated: input=%+v detail=%+v", inputs[pid], details[pid])
+	}
+	accepted, err := b.HasAcceptedSubmission(pid)
+	if err != nil || !accepted {
+		t.Fatalf("accepted ledger not restored: accepted=%v err=%v", accepted, err)
+	}
+	solved, err := b.ListChallengesByStatus("solved")
+	if err != nil || len(solved) != 1 || solved[0].PID != pid {
+		t.Fatalf("solved challenge not restored: solved=%+v err=%v", solved, err)
+	}
+	if done, err := m.allSubmittableAccepted(details); err != nil || !done {
+		t.Fatalf("restored solved round not terminal: done=%v err=%v", done, err)
+	}
+}
+
+func TestParseRepairReservesBudget(t *testing.T) {
+	budget := gateway.NewBudget(100)
+	budget.SetTotalHardLimit(100)
+	budget.Commit("65711f4e2b1c3d4e5f607182", gateway.Usage{TotalTokens: 95})
+	o := &Orchestrator{Budget: budget}
+
+	_, err := o.parsePlanWithRetry(context.Background(), "65711f4e2b1c3d4e5f607182", "reason", "system", "user", "not-json", 10)
+	if !gateway.IsBudgetExhausted(err) {
+		t.Fatalf("parse repair bypassed hard budget: %v", err)
 	}
 }
 
