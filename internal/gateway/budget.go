@@ -140,6 +140,22 @@ func (b *Budget) RecoverySnapshot(challengeID string) (spent, limit int) {
 	return b.recoverySpent[challengeID], b.recoveryCap[challengeID]
 }
 
+// RecoveryRemaining reports the recovery allowance still available. ok is
+// false when no recovery cap was configured for the challenge.
+func (b *Budget) RecoveryRemaining(challengeID string) (int, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	cap, ok := b.recoveryCap[challengeID]
+	if !ok {
+		return 0, false
+	}
+	remaining := cap - b.recoverySpent[challengeID]
+	if remaining < 0 {
+		remaining = 0
+	}
+	return remaining, true
+}
+
 // Reserve checks that at least minTokens are still available for optional
 // hard total and challenge caps without spending them yet.
 func (b *Budget) Reserve(challengeID string, minTokens int) error {

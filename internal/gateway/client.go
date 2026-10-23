@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -25,7 +26,20 @@ type Message struct {
 	Content string `json:"content"`
 }
 
-// ChatRequest is the wire shape we send. Only fields we control are present;
+// StreamEvent is one incremental model event. ContentDelta is assistant-visible
+// text; ReasoningDelta is provider reasoning text when exposed.
+type StreamEvent struct {
+	ContentDelta   string `json:"content_delta,omitempty"`
+	ReasoningDelta string `json:"reasoning_delta,omitempty"`
+	FinishReason   string `json:"finish_reason,omitempty"`
+	Usage          *Usage `json:"usage,omitempty"`
+}
+
+// StreamFunc receives incremental stream events. Implementations must be
+// cheap: it runs on the model read goroutine.
+type StreamFunc func(StreamEvent)
+
+// chatRequest is the wire shape we send. Only fields we control are present;
 // no SDK, no extra headers.
 type chatRequest struct {
 	Model          string          `json:"model"`
@@ -33,10 +47,16 @@ type chatRequest struct {
 	Temperature    float64         `json:"temperature,omitempty"`
 	MaxTokens      int             `json:"max_tokens,omitempty"`
 	ResponseFormat *responseFormat `json:"response_format,omitempty"`
+	Stream         bool            `json:"stream,omitempty"`
+	StreamOptions  *streamOptions  `json:"stream_options,omitempty"`
 }
 
 type responseFormat struct {
 	Type string `json:"type"`
+}
+
+type streamOptions struct {
+	IncludeUsage bool `json:"include_usage"`
 }
 
 // Usage is the normalized token accounting returned by the API. Cache
@@ -46,6 +66,7 @@ type Usage struct {
 	PromptTokens     int  `json:"prompt_tokens"`
 	CompletionTokens int  `json:"completion_tokens"`
 	TotalTokens      int  `json:"total_tokens"`
+	ReasoningTokens  int  `json:"reasoning_tokens,omitempty"`
 	CacheObserved    bool `json:"cache_observed"`
 	CacheReadTokens  int  `json:"cache_read_tokens"`
 	CacheWriteTokens int  `json:"cache_write_tokens"`
@@ -75,6 +96,9 @@ type usageWire struct {
 	InputTokensDetails *struct {
 		CachedTokens *int `json:"cached_tokens"`
 	} `json:"input_tokens_details"`
+	CompletionTokensDetails *struct {
+		ReasoningTokens *int `json:"reasoning_tokens"`
+	} `json:"completion_tokens_details"`
 }
 
 // UnmarshalJSON normalizes provider-specific cache accounting fields into one
@@ -130,13 +154,20 @@ func (u *Usage) UnmarshalJSON(data []byte) error {
 	if completionTokens == 0 {
 		completionTokens = wire.OutputTokens
 	}
+	reasoningTokens := 0
+	if wire.CompletionTokensDetails != nil {
+		if n, ok := firstInt(wire.CompletionTokensDetails.ReasoningTokens); ok {
+			reasoningTokens = n
+		}
+	}
 	totalTokens := wire.TotalTokens
 	if totalTokens == 0 {
 		totalTokens = promptTokens + completionTokens
 	}
 	*u = Usage{
 		PromptTokens: promptTokens, CompletionTokens: completionTokens, TotalTokens: totalTokens,
-		CacheObserved: cacheObserved, CacheReadTokens: readTokens, CacheWriteTokens: writeTokens,
+		ReasoningTokens: reasoningTokens,
+		CacheObserved:   cacheObserved, CacheReadTokens: readTokens, CacheWriteTokens: writeTokens,
 		CacheHitTokens: hitTokens, CacheMissTokens: missTokens,
 	}
 	return nil
@@ -169,20 +200,36 @@ type chatResponse struct {
 	Usage Usage `json:"usage"`
 }
 
+type streamResponse struct {
+	Choices []struct {
+		Delta struct {
+			Content          string `json:"content"`
+			ReasoningContent string `json:"reasoning_content"`
+			Reasoning        string `json:"reasoning"`
+		} `json:"delta"`
+		FinishReason string `json:"finish_reason"`
+	} `json:"choices"`
+	Usage *Usage `json:"usage"`
+}
+
 // auditRecord is the durable transcript for one model call. The API key is
 // intentionally absent; prompts and responses are retained for debugging.
 type auditRecord struct {
-	CallID     string    `json:"call_id"`
-	Timestamp  time.Time `json:"timestamp"`
-	Model      string    `json:"model"`
-	System     string    `json:"system"`
-	User       string    `json:"user"`
-	MaxTokens  int       `json:"max_tokens"`
-	Response   string    `json:"response"`
-	Usage      Usage     `json:"usage"`
-	DurationMS int64     `json:"duration_ms"`
-	Attempts   int       `json:"attempts"`
-	Error      string    `json:"error,omitempty"`
+	CallID         string    `json:"call_id"`
+	Timestamp      time.Time `json:"timestamp"`
+	Model          string    `json:"model"`
+	System         string    `json:"system"`
+	User           string    `json:"user"`
+	MaxTokens      int       `json:"max_tokens"`
+	Streamed       bool      `json:"streamed,omitempty"`
+	TTFBMS         int64     `json:"ttfb_ms,omitempty"`
+	Response       string    `json:"response"`
+	Usage          Usage     `json:"usage"`
+	DurationMS     int64     `json:"duration_ms"`
+	Attempts       int       `json:"attempts"`
+	FinishReason   string    `json:"finish_reason,omitempty"`
+	ReasoningChars int       `json:"reasoning_chars,omitempty"`
+	Error          string    `json:"error,omitempty"`
 }
 
 // Client talks to one OpenAI-compatible chat-completions endpoint.
@@ -199,19 +246,36 @@ func New(cfg Config) (*Client, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &Client{cfg: cfg, hc: &http.Client{Timeout: cfg.Timeout}}, nil
+	transport := http.DefaultTransport.(*http.Transport).Clone()
+	transport.ResponseHeaderTimeout = 30 * time.Second
+	transport.MaxIdleConnsPerHost = 16
+	return &Client{cfg: cfg, hc: &http.Client{Timeout: cfg.Timeout, Transport: transport}}, nil
 }
 
-// Chat performs one chat completion. system and user are the prompt halves;
-// JSON mode is requested because every Cobble prompt demands a strict schema.
-func (c *Client) Chat(ctx context.Context, system, user string, maxTokens int) (content string, usage Usage, err error) {
+// Chat performs one chat completion and returns the full assistant content.
+// When Config.Stream is set, it still uses SSE internally for lower TTFB.
+func (c *Client) Chat(ctx context.Context, system, user string, maxTokens int) (string, Usage, error) {
+	return c.ChatStream(ctx, system, user, maxTokens, nil)
+}
+
+// ChatStream performs one chat completion. If the client is configured for
+// streaming, emit receives incremental events as they arrive.
+func (c *Client) ChatStream(ctx context.Context, system, user string, maxTokens int, emit StreamFunc) (content string, usage Usage, err error) {
 	started := time.Now()
 	attempts := 0
+	ttfbMS := int64(0)
+	finishReason := ""
+	reasoningChars := 0
+	streamed := c.cfg.Stream
+	var firstEventAt time.Time
+
 	defer func() {
 		if auditErr := c.writeAudit(auditRecord{
 			System: system, User: user, MaxTokens: maxTokens,
-			Response: content, Usage: usage, DurationMS: time.Since(started).Milliseconds(),
-			Attempts: attempts, Error: errString(err),
+			Streamed: streamed, TTFBMS: ttfbMS, Response: content, Usage: usage,
+			DurationMS: time.Since(started).Milliseconds(), Attempts: attempts,
+			FinishReason: finishReason, ReasoningChars: reasoningChars,
+			Error: errString(err),
 		}); auditErr != nil && err == nil {
 			err = fmt.Errorf("gateway: write model audit log: %w", auditErr)
 		}
@@ -221,6 +285,10 @@ func (c *Client) Chat(ctx context.Context, system, user string, maxTokens int) (
 		Model:          c.cfg.Model,
 		Messages:       []Message{{Role: "system", Content: system}, {Role: "user", Content: user}},
 		ResponseFormat: &responseFormat{Type: "json_object"},
+		Stream:         c.cfg.Stream,
+	}
+	if c.cfg.Stream {
+		req.StreamOptions = &streamOptions{IncludeUsage: true}
 	}
 	if maxTokens > 0 {
 		req.MaxTokens = maxTokens
@@ -239,7 +307,11 @@ func (c *Client) Chat(ctx context.Context, system, user string, maxTokens int) (
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
 		httpReq.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
-		httpReq.Header.Set("Accept", "application/json")
+		if c.cfg.Stream {
+			httpReq.Header.Set("Accept", "text/event-stream")
+		} else {
+			httpReq.Header.Set("Accept", "application/json")
+		}
 
 		resp, err := c.hc.Do(httpReq)
 		if err != nil {
@@ -251,6 +323,56 @@ func (c *Client) Chat(ctx context.Context, system, user string, maxTokens int) (
 			}
 			return "", Usage{}, fmt.Errorf("gateway: network error: %w", err)
 		}
+
+		if resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500 {
+			data, _ := io.ReadAll(io.LimitReader(resp.Body, c.cfg.MaxBodyBytes+1))
+			resp.Body.Close()
+			if attempt < c.cfg.MaxRetries {
+				if werr := sleepJitter(ctx, c.cfg.Backoff<<uint(attempt)); werr != nil {
+					return "", Usage{}, werr
+				}
+				continue
+			}
+			return "", Usage{}, fmt.Errorf("gateway: http %d after %d attempts: %s", resp.StatusCode, attempt+1, truncate(data, 300))
+		}
+		if resp.StatusCode >= 400 {
+			data, _ := io.ReadAll(io.LimitReader(resp.Body, c.cfg.MaxBodyBytes+1))
+			resp.Body.Close()
+			return "", Usage{}, fmt.Errorf("gateway: http %d: %s", resp.StatusCode, truncate(data, 300))
+		}
+
+		if c.cfg.Stream {
+			emitWrapped := func(ev StreamEvent) {
+				if ev.ContentDelta != "" || ev.ReasoningDelta != "" {
+					if firstEventAt.IsZero() {
+						firstEventAt = time.Now()
+						ttfbMS = firstEventAt.Sub(started).Milliseconds()
+					}
+					if ev.ReasoningDelta != "" {
+						reasoningChars += len(ev.ReasoningDelta)
+					}
+				}
+				if ev.FinishReason != "" {
+					finishReason = ev.FinishReason
+				}
+				if ev.Usage != nil {
+					usage = *ev.Usage
+				}
+				if emit != nil {
+					emit(ev)
+				}
+			}
+			content, usage, finishReason, err = c.readStream(resp.Body, emitWrapped)
+			resp.Body.Close()
+			if err != nil {
+				return "", usage, err
+			}
+			if strings.EqualFold(finishReason, "length") {
+				return "", usage, fmt.Errorf("%w (max_tokens=%d)", ErrTruncated, maxTokens)
+			}
+			return content, usage, nil
+		}
+
 		data, readErr := io.ReadAll(io.LimitReader(resp.Body, c.cfg.MaxBodyBytes+1))
 		resp.Body.Close()
 		if readErr != nil {
@@ -259,21 +381,6 @@ func (c *Client) Chat(ctx context.Context, system, user string, maxTokens int) (
 		if int64(len(data)) > c.cfg.MaxBodyBytes {
 			return "", Usage{}, fmt.Errorf("gateway: response exceeds %d bytes", c.cfg.MaxBodyBytes)
 		}
-
-		switch {
-		case resp.StatusCode == http.StatusTooManyRequests || resp.StatusCode >= 500:
-			if attempt < c.cfg.MaxRetries {
-				if werr := sleepJitter(ctx, c.cfg.Backoff<<uint(attempt)); werr != nil {
-					return "", Usage{}, werr
-				}
-				continue
-			}
-			return "", Usage{}, fmt.Errorf("gateway: http %d after %d attempts: %s", resp.StatusCode, attempt+1, truncate(data, 300))
-		case resp.StatusCode >= 400:
-			// Auth/param errors: never retry, surface immediately.
-			return "", Usage{}, fmt.Errorf("gateway: http %d: %s", resp.StatusCode, truncate(data, 300))
-		}
-
 		var cr chatResponse
 		if err := json.Unmarshal(data, &cr); err != nil {
 			return "", Usage{}, fmt.Errorf("gateway: decode response: %w", err)
@@ -281,11 +388,75 @@ func (c *Client) Chat(ctx context.Context, system, user string, maxTokens int) (
 		if len(cr.Choices) == 0 {
 			return "", Usage{}, fmt.Errorf("gateway: empty choices")
 		}
-		if strings.EqualFold(cr.Choices[0].FinishReason, "length") {
+		finishReason = cr.Choices[0].FinishReason
+		if strings.EqualFold(finishReason, "length") {
 			return "", cr.Usage, fmt.Errorf("%w (max_tokens=%d)", ErrTruncated, maxTokens)
 		}
 		return cr.Choices[0].Message.Content, cr.Usage, nil
 	}
+}
+
+func (c *Client) readStream(body io.Reader, emit StreamFunc) (content string, usage Usage, finishReason string, err error) {
+	scanner := bufio.NewScanner(body)
+	scanner.Buffer(make([]byte, 64*1024), int(c.cfg.MaxBodyBytes))
+	var total int64
+	for scanner.Scan() {
+		line := scanner.Bytes()
+		total += int64(len(line)) + 1
+		if total > c.cfg.MaxBodyBytes {
+			return content, usage, finishReason, fmt.Errorf("gateway: stream response exceeds %d bytes", c.cfg.MaxBodyBytes)
+		}
+		trimmed := strings.TrimSpace(string(line))
+		if trimmed == "" || strings.HasPrefix(trimmed, ":") {
+			continue
+		}
+		if !strings.HasPrefix(trimmed, "data:") {
+			continue
+		}
+		data := strings.TrimSpace(strings.TrimPrefix(trimmed, "data:"))
+		if data == "" {
+			continue
+		}
+		if data == "[DONE]" {
+			break
+		}
+		var sr streamResponse
+		if err := json.Unmarshal([]byte(data), &sr); err != nil {
+			return content, usage, finishReason, fmt.Errorf("gateway: decode stream event: %w", err)
+		}
+		if sr.Usage != nil {
+			usage = *sr.Usage
+			if emit != nil {
+				u := usage
+				emit(StreamEvent{Usage: &u})
+			}
+		}
+		for _, choice := range sr.Choices {
+			if choice.FinishReason != "" {
+				finishReason = choice.FinishReason
+			}
+			delta := choice.Delta.Content
+			reasoning := choice.Delta.ReasoningContent
+			if reasoning == "" {
+				reasoning = choice.Delta.Reasoning
+			}
+			if delta != "" {
+				content += delta
+			}
+			if delta != "" || reasoning != "" {
+				if emit != nil {
+					emit(StreamEvent{ContentDelta: delta, ReasoningDelta: reasoning, FinishReason: choice.FinishReason})
+				}
+			}
+		}
+	}
+	if err := scanner.Err(); err != nil {
+		return content, usage, finishReason, fmt.Errorf("gateway: read stream: %w", err)
+	}
+	if strings.TrimSpace(content) == "" {
+		return content, usage, finishReason, fmt.Errorf("gateway: empty streamed choices")
+	}
+	return content, usage, finishReason, nil
 }
 
 // writeAudit appends one JSONL record. Audit failures are surfaced by Chat so

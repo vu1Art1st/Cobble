@@ -90,7 +90,7 @@ def _manifest_path() -> Path:
 
 def _workdir() -> Path:
     env = os.environ.get("COBBLE_WORKDIR")
-    root = Path(env) if env else _repo_root()
+    root = Path(env) if env else _repo_root() / "var"
     return root.resolve()
 
 

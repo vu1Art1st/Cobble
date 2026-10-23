@@ -70,11 +70,16 @@ func New(cfg Config) (*Supervisor, error) {
 		budget:  newTokenBudget(cfg.TokenBudget, cfg.TokenHardLimit, cfg.IncidentTokenLimit),
 	}
 	if cfg.DiagnoseEnabled && strings.TrimSpace(os.Getenv("COBBLE_MODEL_API_KEY")) != "" {
+		modelStream := true
+		if v := strings.TrimSpace(os.Getenv("COBBLE_MODEL_STREAM")); v != "" {
+			modelStream = v != "0" && !strings.EqualFold(v, "false")
+		}
 		model, err := gateway.New(gateway.Config{
 			APIKey:    os.Getenv("COBBLE_MODEL_API_KEY"),
 			BaseURL:   os.Getenv("COBBLE_MODEL_BASE_URL"),
 			Model:     os.Getenv("COBBLE_MODEL"),
 			AuditPath: filepath.Join(cfg.LogDir, "model-calls.jsonl"),
+			Stream:    modelStream,
 		})
 		if err != nil {
 			bb.Close()

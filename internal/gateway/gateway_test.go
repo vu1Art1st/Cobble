@@ -42,6 +42,46 @@ func TestChatSuccessParsesContentAndUsage(t *testing.T) {
 	}
 }
 
+func TestChatStreamParsesSSEAndUsage(t *testing.T) {
+	var gotAccept string
+	var gotStream bool
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotAccept = r.Header.Get("Accept")
+		var req chatRequest
+		json.NewDecoder(r.Body).Decode(&req)
+		gotStream = req.Stream
+		w.Header().Set("Content-Type", "text/event-stream")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"{\\\"ok\\\":\"}}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[{\"delta\":{\"content\":\"true}\"},\"finish_reason\":\"stop\"}]}\n\n")
+		fmt.Fprint(w, "data: {\"choices\":[],\"usage\":{\"prompt_tokens\":10,\"completion_tokens\":5,\"total_tokens\":15,\"completion_tokens_details\":{\"reasoning_tokens\":3}}}\n\n")
+		fmt.Fprint(w, "data: [DONE]\n\n")
+	}))
+	defer srv.Close()
+
+	c, err := New(Config{APIKey: "sk-test", BaseURL: srv.URL, Model: "deepseek-v4.1-flash", Stream: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var chunks []string
+	content, usage, err := c.ChatStream(context.Background(), "sys", "user", 128, func(ev StreamEvent) {
+		if ev.ContentDelta != "" {
+			chunks = append(chunks, ev.ContentDelta)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if content != `{"ok":true}` || strings.Join(chunks, "") != content {
+		t.Fatalf("content=%q chunks=%v", content, chunks)
+	}
+	if usage.TotalTokens != 15 || usage.ReasoningTokens != 3 {
+		t.Fatalf("usage=%+v", usage)
+	}
+	if !gotStream || gotAccept != "text/event-stream" {
+		t.Fatalf("stream request missing fields: stream=%v accept=%q", gotStream, gotAccept)
+	}
+}
+
 func TestUsageNormalizesCacheFormats(t *testing.T) {
 	tests := []struct {
 		name string
@@ -67,6 +107,11 @@ func TestUsageNormalizesCacheFormats(t *testing.T) {
 			name: "reported zero cache read",
 			raw:  `{"prompt_tokens":100,"completion_tokens":5,"total_tokens":105,"prompt_tokens_details":{"cached_tokens":0}}`,
 			want: Usage{PromptTokens: 100, CompletionTokens: 5, TotalTokens: 105, CacheObserved: true, CacheMissTokens: 100},
+		},
+		{
+			name: "reasoning tokens",
+			raw:  `{"prompt_tokens":100,"completion_tokens":50,"total_tokens":150,"completion_tokens_details":{"reasoning_tokens":30}}`,
+			want: Usage{PromptTokens: 100, CompletionTokens: 50, TotalTokens: 150, ReasoningTokens: 30},
 		},
 		{
 			name: "cache fields absent",

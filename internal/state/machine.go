@@ -103,17 +103,36 @@ func (m *Machine) RunRound(ctx context.Context) error {
 		inputList = append(inputList, in)
 	}
 	m.beat("bootstrap", 0)
-	if err := m.Orch.Bootstrap(ctx, inputList); err != nil {
-		if gateway.IsTotalBudgetExhausted(err) {
-			m.Logger.Warn("hard total token limit exhausted; stopping round without abandoning challenges", "err", err)
-			return m.endRound()
+	bootstrapCh := make(chan error, 1)
+	go func() { bootstrapCh <- m.Orch.Bootstrap(ctx, inputList) }()
+	bootstrapDone := false
+	checkBootstrap := func() (bool, error) {
+		if bootstrapDone {
+			return false, nil
 		}
-		m.Logger.Warn("bootstrap failed", "err", err)
+		select {
+		case err := <-bootstrapCh:
+			bootstrapDone = true
+			if err != nil {
+				if gateway.IsTotalBudgetExhausted(err) {
+					m.Logger.Warn("hard total token limit exhausted; stopping round without abandoning challenges", "err", err)
+					return true, m.endRound()
+				}
+				m.Logger.Warn("bootstrap failed", "err", err)
+			}
+			if done, err := m.allSubmittableAccepted(details); err != nil {
+				return false, err
+			} else if done {
+				return true, m.finishEarly()
+			}
+		default:
+		}
+		return false, nil
 	}
-	if done, err := m.allSubmittableAccepted(details); err != nil {
+	if stop, err := checkBootstrap(); err != nil {
 		return err
-	} else if done {
-		return m.finishEarly()
+	} else if stop {
+		return nil
 	}
 
 	reasons := 0
@@ -138,6 +157,12 @@ func (m *Machine) RunRound(ctx context.Context) error {
 			}
 			time.Sleep(m.Cfg.PollInterval)
 			continue
+		}
+
+		if stop, err := checkBootstrap(); err != nil {
+			return err
+		} else if stop {
+			return nil
 		}
 
 		m.beat("execute", 0)
@@ -180,6 +205,12 @@ func (m *Machine) RunRound(ctx context.Context) error {
 			} else if done {
 				return m.finishEarly()
 			}
+			continue
+		}
+
+		// No pending work yet: bootstrap may still be streaming/planning.
+		if !bootstrapDone {
+			time.Sleep(m.Cfg.PollInterval)
 			continue
 		}
 

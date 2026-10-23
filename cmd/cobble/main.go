@@ -50,14 +50,15 @@ func main() {
 		return // unreachable after a successful Exec
 	}
 
+	defaultRuntimeDir := defaultWorkdir()
 	fs := flag.NewFlagSet("cobble", flag.ContinueOnError)
 	var (
-		dbPath      = fs.String("db", "cobble.db", "SQLite database path")
+		dbPath      = fs.String("db", filepath.Join(defaultRuntimeDir, "data", "cobble.db"), "SQLite database path")
 		workerPath  = fs.String("worker", "worker/main.py", "Python worker script")
 		toolsPath   = fs.String("tools", "tools/manifest.json", "tool whitelist manifest")
 		skillsPath  = fs.String("skills", "skills/manifest.json", "skill card manifest")
 		interpreter = fs.String("python", "python3", "Python interpreter")
-		statePath   = fs.String("state", "state.json", "heartbeat state file path")
+		statePath   = fs.String("state", filepath.Join(defaultRuntimeDir, "data", "state.json"), "heartbeat state file path")
 		pollEvery   = fs.Duration("poll", 2*time.Second, "pending-intent poll interval")
 		wTimeout    = fs.Duration("worker-timeout", 30*time.Second, "per-intent worker timeout")
 		memLimitMB  = fs.Int64("mem-limit", 300, "worker RLIMIT_AS in MB")
@@ -229,16 +230,21 @@ func main() {
 			logger.Error("load tool manifest", "err", err)
 			os.Exit(1)
 		}
-		workdir := envOr("COBBLE_WORKDIR", ".")
+		workdir := resolveWorkdir()
 		auditPath := os.Getenv("COBBLE_MODEL_AUDIT_PATH")
 		if auditPath == "" {
 			auditPath = filepath.Join(workdir, "data", "model-calls", "model-calls.jsonl")
+		}
+		modelStream := true
+		if v := strings.TrimSpace(os.Getenv("COBBLE_MODEL_STREAM")); v != "" {
+			modelStream = v != "0" && !strings.EqualFold(v, "false")
 		}
 		gw, err := gateway.New(gateway.Config{
 			APIKey:    os.Getenv("COBBLE_MODEL_API_KEY"),
 			BaseURL:   os.Getenv("COBBLE_MODEL_BASE_URL"),
 			Model:     os.Getenv("COBBLE_MODEL"),
 			AuditPath: auditPath,
+			Stream:    modelStream,
 		})
 		if err != nil {
 			logger.Error("gateway config", "err", err)
@@ -319,6 +325,24 @@ func main() {
 				maxOutputTokens = n
 			}
 		}
+		bootstrapMaxOutputTokens := 32768
+		if v := os.Getenv("COBBLE_BOOTSTRAP_MAX_OUTPUT_TOKENS"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				bootstrapMaxOutputTokens = n
+			}
+		}
+		reasonMaxOutputTokens := 24576
+		if v := os.Getenv("COBBLE_REASON_MAX_OUTPUT_TOKENS"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				reasonMaxOutputTokens = n
+			}
+		}
+		recoveryMaxOutputTokens := 16384
+		if v := os.Getenv("COBBLE_RECOVERY_MAX_OUTPUT_TOKENS"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				recoveryMaxOutputTokens = n
+			}
+		}
 		parallelReasons := 4
 		if v := os.Getenv("COBBLE_PARALLEL_REASONS"); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -345,8 +369,11 @@ func main() {
 				Progress:  progress,
 				Heartbeat: hb,
 
-				BootstrapConcurrency: bootstrapConcurrency,
-				MaxOutputTokens:      maxOutputTokens,
+				BootstrapConcurrency:     bootstrapConcurrency,
+				MaxOutputTokens:          maxOutputTokens,
+				BootstrapMaxOutputTokens: bootstrapMaxOutputTokens,
+				ReasonMaxOutputTokens:    reasonMaxOutputTokens,
+				RecoveryMaxOutputTokens:  recoveryMaxOutputTokens,
 			},
 			Exec: &worker.Executor{
 				Opts: worker.ExecutorOptions{
@@ -448,7 +475,7 @@ func platformConfigFromEnv() platform.Config {
 		BaseURL:     os.Getenv("COBBLE_PLATFORM_URL"),
 		UID:         os.Getenv("COBBLE_UID"),
 		Password:    os.Getenv("COBBLE_PASSWORD"),
-		CookiePath:  envOr("COBBLE_COOKIE_PATH", filepath.Join(envOr("COBBLE_WORKDIR", "."), "cookies.json")),
+		CookiePath:  envOr("COBBLE_COOKIE_PATH", filepath.Join(resolveWorkdir(), "data", "cookies.json")),
 		AllowHosts:  splitCSV(os.Getenv("COBBLE_ALLOW_HOSTS")),
 		ProblemType: os.Getenv("COBBLE_PLATFORM_PROBLEM_TYPE"),
 		Endpoints: platform.Endpoints{
@@ -459,6 +486,19 @@ func platformConfigFromEnv() platform.Config {
 		},
 	}
 }
+func defaultWorkdir() string {
+	return resolveWorkdir()
+}
+
+func resolveWorkdir() string {
+	workdir := envOr("COBBLE_WORKDIR", "var")
+	abs, err := filepath.Abs(workdir)
+	if err != nil {
+		return workdir
+	}
+	return abs
+}
+
 func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v

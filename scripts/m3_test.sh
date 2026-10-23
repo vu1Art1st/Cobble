@@ -22,16 +22,17 @@ trap 'rm -rf "$TMP"' EXIT
 DB="$TMP/m3.db"
 STATE="$TMP/state.json"
 BIN="$TMP/cobble"
-export COBBLE_WORKDIR="$PWD"
+mkdir -p "$TMP/workdir"
+export COBBLE_WORKDIR="$TMP/workdir"
 
 echo "[1/6] build"
 "$GO" build -o "$BIN" ./cmd/cobble
 
-mkdir -p data
+mkdir -p "$COBBLE_WORKDIR/data"
 # A small real binary and a 50MB one.
-cp /bin/ls data/m3-small
-cp /bin/ls data/m3-large
-head -c 52428800 /dev/zero >> data/m3-large
+cp /bin/ls "$COBBLE_WORKDIR/data/m3-small"
+cp /bin/ls "$COBBLE_WORKDIR/data/m3-large"
+head -c 52428800 /dev/zero >> "$COBBLE_WORKDIR/data/m3-large"
 
 echo "[2/6] whitelisted tool runs and normalizes output"
 "$BIN" -db "$DB" add run_tool '{"tool":"file","params":{"path":"data/m3-small"}}' >/dev/null
@@ -71,5 +72,5 @@ echo "[5/6] path escape is rejected"
 echo "[6/6] capabilities report"
 echo '{"jsonrpc":"2.0","id":1,"method":"run","params":{"kind":"capabilities"}}' | python3 worker/main.py | grep -q 'radare2'
 
-rm -f data/m3-small data/m3-large
+rm -f "$COBBLE_WORKDIR/data/m3-small" "$COBBLE_WORKDIR/data/m3-large"
 echo "M3_OK"

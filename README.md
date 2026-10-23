@@ -166,11 +166,11 @@ COBBLE_MODEL=deepseek-v4.1-flash
 默认运行文件：
 
 ```text
-data/cobble.db
-data/state.json
-data/logs/cobble.log
-data/model-calls/model-calls.jsonl
-data/selfheal/
+var/data/cobble.db
+var/data/state.json
+var/data/logs/cobble.log
+var/data/model-calls/model-calls.jsonl
+var/data/selfheal/
 data/tool-logs/
 ```
 
@@ -180,8 +180,8 @@ data/tool-logs/
 
 ```bash
 bin/cobble \
-  -db data/cobble.db \
-  -state data/state.json \
+  -db var/data/cobble.db \
+  -state var/data/state.json \
   -worker worker/main.py \
   -tools tools/manifest.json \
   -skills skills/manifest.json \
@@ -193,8 +193,8 @@ bin/cobble \
 
 ```bash
 bin/cobble \
-  -db data/cobble.db \
-  -state data/state.json \
+  -db var/data/cobble.db \
+  -state var/data/state.json \
   -worker worker/main.py \
   -tools tools/manifest.json \
   -skills skills/manifest.json \
@@ -264,7 +264,7 @@ tools/bin/cobble-toolcheck
 - 重启复用同一个 SQLite 状态和 `COBBLE_ROUND_DEADLINE`，不会重置 90 分钟；
 - 已 accepted 的 flag 不会重复提交。
 
-正常修复记录位于 `data/selfheal/`，incident 和 patch 验证结果同时写入 SQLite 的 `selfheal_incidents` 与 `selfheal_repairs` 表。
+正常修复记录位于 `var/data/selfheal/`，incident 和 patch 验证结果同时写入 SQLite 的 `selfheal_incidents` 与 `selfheal_repairs` 表。
 
 监控只读取 bounded 日志尾部，不把全量日志常驻内存。m5 压测中 self-heal supervisor RSS 约 13MB；代码修复前会先停止 agent/worker，candidate build 额外限制为 512MB，可用内存低于 200MB 时只执行保守重启。
 
@@ -278,7 +278,7 @@ tools/bin/cobble-toolcheck
 ./start.sh stop
 ```
 
-前台和后台启动都会把 PID 写入 `data/cobble-supervisor.pid`。后台标准输出和错误日志写入 `data/logs/cobble.log`；self-heal agent 日志写入 `data/selfheal/rounds/*/agent-*.log`。`./start.sh logs` 会同时展示这两类可用日志。
+前台和后台启动都会把 PID 写入 `var/data/cobble-supervisor.pid`。后台标准输出和错误日志写入 `var/data/logs/cobble.log`；self-heal agent 日志写入 `data/selfheal/rounds/*/agent-*.log`。`./start.sh logs` 会同时展示这两类可用日志。
 
 ### 调试单轮
 
@@ -304,8 +304,8 @@ tools/bin/cobble-toolcheck
 
 ```bash
 bin/cobble \
-  -db data/cobble.db \
-  -state data/state.json \
+  -db var/data/cobble.db \
+  -state var/data/state.json \
   -worker worker/main.py \
   -tools tools/manifest.json \
   -skills skills/manifest.json \
@@ -332,7 +332,7 @@ ExecStart=/opt/cobble/start.sh --no-build
 |---|---:|---|
 | `COBBLE_ENV_FILE` | `./cobble.env` | 环境文件路径；也可用 `./start.sh --env FILE` |
 | `COBBLE_BIN` | `bin/cobble` | Go 二进制路径 |
-| `COBBLE_WORKDIR` | 项目根目录 | 可写工作目录 |
+| `COBBLE_WORKDIR` | `<repo>/var` | 可写运行时工作目录 |
 | `COBBLE_DB` | `$COBBLE_WORKDIR/data/cobble.db` | SQLite 数据库 |
 | `COBBLE_STATE` | `$COBBLE_WORKDIR/data/state.json` | 心跳状态文件 |
 | `COBBLE_WORKER` | `worker/main.py` | Python worker 入口 |
@@ -366,7 +366,11 @@ ExecStart=/opt/cobble/start.sh --no-build
 | `COBBLE_MODEL_BASE_URL` | `https://api.deepseek.com` | OpenAI-compatible API base URL |
 | `COBBLE_MODEL_API_KEY` | 必填 | 模型 API key |
 | `COBBLE_MODEL` | `deepseek-v4.1-flash` | 模型名 |
-| `COBBLE_MAX_OUTPUT_TOKENS` | `131072` | 解题规划模型的单次最大输出 token |
+| `COBBLE_MODEL_STREAM` | `true` | 使用 SSE 流式 chat completions；设为 `false` 可回退非流式 |
+| `COBBLE_MAX_OUTPUT_TOKENS` | `131072` | 全局输出 token 硬上限（不作为每次请求默认值） |
+| `COBBLE_BOOTSTRAP_MAX_OUTPUT_TOKENS` | `32768` | bootstrap 阶段输出预算，需覆盖 reasoning 与最终 JSON |
+| `COBBLE_REASON_MAX_OUTPUT_TOKENS` | `24576` | reason 阶段输出预算 |
+| `COBBLE_RECOVERY_MAX_OUTPUT_TOKENS` | `16384` | recovery 阶段输出预算 |
 | `COBBLE_BOOTSTRAP_CONCURRENCY` | `6` | bootstrap 阶段并发题目数 |
 | `COBBLE_PARALLEL_REASONS` | `4` | 题目级并行 reason 数 |
 | `COBBLE_TOKEN_BUDGET` | `0` | 可选软成本监控阈值，达到后只提示，不触发 abandon |
@@ -932,7 +936,7 @@ tools/bin/python -m compileall -q worker
 
 Cobble 已内置 DSH-inspired harness 模式，不引入 Node/DSH 运行时：
 
-- `data/sessions/<session_id>/events.jsonl` 追加式会话事件；
+- `var/data/sessions/<session_id>/events.jsonl` 追加式会话事件；
 - 对原始 stdout/stderr 建立不可变 artifact/chunk 索引；
 - `read_evidence` 精确读取原始证据切片；
 - `tool_schema` 按需查询工具 schema；

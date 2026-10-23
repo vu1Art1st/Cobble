@@ -35,3 +35,6 @@ tools/rootfs/
 # Release archives.
 *.tar.gz
 *.tgz
+# Runtime root and release output.
+var/
+dist/

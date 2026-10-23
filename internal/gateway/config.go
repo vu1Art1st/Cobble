@@ -14,19 +14,20 @@ type Config struct {
 	APIKey         string        // bearer token for the model API
 	BaseURL        string        // e.g. https://api.deepseek.com or https://host/tokenplan/v1
 	Model          string        // e.g. deepseek-v4.1-flash
-	Timeout        time.Duration // per-request wall clock, 60–90s per plan
+	Timeout        time.Duration // per-request wall clock
 	MaxRetries     int           // retries for 429/5xx/network errors
 	Backoff        time.Duration // base for exponential backoff + jitter
 	MaxBodyBytes   int64         // response size cap
 	InitialReserve int           // minimum tokens to reserve before a call
 	AuditPath      string        // JSONL model transcript path; empty disables
+	Stream         bool          // use SSE chat completions when true
 }
 
 // Defaults tuned for the contest box and the 90-minute round.
 const (
 	DefaultBaseURL    = "https://api.deepseek.com"
 	DefaultModel      = "deepseek-v4.1-flash"
-	DefaultTimeout    = 75 * time.Second
+	DefaultTimeout    = 180 * time.Second
 	DefaultMaxRetries = 3
 	DefaultBackoff    = 1 * time.Second
 	DefaultMaxBody    = int64(4 << 20)

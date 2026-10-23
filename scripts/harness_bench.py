@@ -112,9 +112,9 @@ def direct_metrics(case: dict[str, Any], root: Path, timeout_s: int) -> dict[str
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--cases", default="benchmarks/harness_cases.json")
-    ap.add_argument("--db", default="data/cobble.db")
+    ap.add_argument("--db", default="var/data/cobble.db")
     ap.add_argument("--root", default=".")
-    ap.add_argument("--out", default="data/tests/harness-bench.jsonl")
+    ap.add_argument("--out", default="var/data/tests/harness-bench.jsonl")
     ap.add_argument("--direct-timeout", type=int, default=60)
     args = ap.parse_args()
 

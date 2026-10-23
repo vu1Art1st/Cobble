@@ -105,7 +105,7 @@ EOF
 }
 
 prepare_defaults() {
-  export COBBLE_WORKDIR="${COBBLE_WORKDIR:-$ROOT_DIR}"
+  export COBBLE_WORKDIR="${COBBLE_WORKDIR:-$ROOT_DIR/var}"
   case "$COBBLE_WORKDIR" in
     /*) ;;
     *) COBBLE_WORKDIR="$ROOT_DIR/$COBBLE_WORKDIR" ;;

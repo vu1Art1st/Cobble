@@ -107,15 +107,35 @@ class Handler(BaseHTTPRequestHandler):
                 content = MODEL_SOLVED
             else:
                 content = MODEL_IDLE
+            req = {}
+            try:
+                req = json.loads(raw)
+            except Exception:
+                pass
+            usage = {
+                "prompt_tokens": 100,
+                "completion_tokens": 50,
+                "total_tokens": 150,
+                "prompt_tokens_details": {"cached_tokens": 60},
+            }
+            if req.get("stream"):
+                self.send_response(200)
+                self.send_header("Content-Type", "text/event-stream")
+                self.end_headers()
+                midpoint = max(1, len(content) // 2)
+                for delta in (content[:midpoint], content[midpoint:]):
+                    event = {"choices": [{"delta": {"content": delta}, "finish_reason": None}]}
+                    self.wfile.write(("data: " + json.dumps(event) + "\n\n").encode())
+                    self.wfile.flush()
+                final = {"choices": [{"delta": {}, "finish_reason": "stop"}], "usage": usage}
+                self.wfile.write(("data: " + json.dumps(final) + "\n\n").encode())
+                self.wfile.write(b"data: [DONE]\n\n")
+                self.wfile.flush()
+                return
             self._json({
                 "choices": [{"message": {"role": "assistant", "content": content},
                              "finish_reason": "stop"}],
-                "usage": {
-                    "prompt_tokens": 100,
-                    "completion_tokens": 50,
-                    "total_tokens": 150,
-                    "prompt_tokens_details": {"cached_tokens": 60},
-                },
+                "usage": usage,
             })
             return
         self._json({"err": "not_found"}, 404)

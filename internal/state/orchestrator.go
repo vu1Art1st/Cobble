@@ -28,10 +28,16 @@ type ModelClient interface {
 	Chat(ctx context.Context, system, user string, maxTokens int) (string, gateway.Usage, error)
 }
 
+type streamingModelClient interface {
+	ChatStream(ctx context.Context, system, user string, maxTokens int, emit gateway.StreamFunc) (string, gateway.Usage, error)
+}
+
 const (
+	modelContextTokenLimit     = 131072
+	contextSafetyTokens        = 4096
 	challengeSummaryTokenLimit = 8192
 	contextFactsTokenLimit     = 32000
-	promptTokenSoftLimit       = 524288
+	promptTokenSoftLimit       = modelContextTokenLimit - contextSafetyTokens - 8192
 )
 
 // ChallengeInput is what the platform layer hands to bootstrap.
@@ -48,17 +54,20 @@ type ChallengeInput struct {
 
 // Orchestrator wires model + blackboard + skills + budget together.
 type Orchestrator struct {
-	Board                *blackboard.Blackboard
-	Model                ModelClient
-	Budget               *gateway.Budget
-	Skills               *skills.Manifest
-	Tools                *tools.Manifest
-	Logger               *slog.Logger
-	Session              *harness.SessionLog
-	Progress             *harness.Progress
-	Heartbeat            *Heartbeat
-	BootstrapConcurrency int
-	MaxOutputTokens      int
+	Board                    *blackboard.Blackboard
+	Model                    ModelClient
+	Budget                   *gateway.Budget
+	Skills                   *skills.Manifest
+	Tools                    *tools.Manifest
+	Logger                   *slog.Logger
+	Session                  *harness.SessionLog
+	Progress                 *harness.Progress
+	Heartbeat                *Heartbeat
+	BootstrapConcurrency     int
+	MaxOutputTokens          int
+	BootstrapMaxOutputTokens int
+	ReasonMaxOutputTokens    int
+	RecoveryMaxOutputTokens  int
 }
 
 // Bootstrap registers all challenges and performs one isolated model call per
@@ -75,6 +84,13 @@ func (o *Orchestrator) Bootstrap(ctx context.Context, challenges []ChallengeInpu
 	}
 	if concurrency > len(challenges) {
 		concurrency = len(challenges)
+	}
+	for _, ch := range challenges {
+		if err := o.Board.UpsertChallenge(blackboard.Challenge{
+			PID: ch.PID, Title: ch.Title, Type: ch.Type, Score: ch.Score,
+		}); err != nil {
+			return fmt.Errorf("bootstrap: upsert %s: %w", ch.PID, err)
+		}
 	}
 	started := time.Now()
 	sem := make(chan struct{}, concurrency)
@@ -117,11 +133,12 @@ func (o *Orchestrator) bootstrapOne(ctx context.Context, ch ChallengeInput) erro
 	}); err != nil {
 		return fmt.Errorf("bootstrap: upsert %s: %w", ch.PID, err)
 	}
-	if err := o.Budget.Reserve(ch.PID, o.reserveTokens()); err != nil {
+	maxTokens := o.bootstrapMaxTokens()
+	if err := o.Budget.Reserve(ch.PID, maxTokens); err != nil {
 		return err
 	}
 	block := o.challengeBlock(ch)
-	content, usage, err := o.chat(ctx, ch.PID, "bootstrap", o.systemPrompt(), o.userPrompt([]string{block}), o.MaxOutputTokens)
+	content, usage, err := o.chat(ctx, ch.PID, "bootstrap", o.systemPrompt(), o.userPrompt([]string{block}), maxTokens)
 	o.Budget.Commit(ch.PID, usage)
 	if err != nil && !errors.Is(err, gateway.ErrTruncated) {
 		return fmt.Errorf("bootstrap: model: %w", err)
@@ -145,7 +162,8 @@ func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
 	}); err != nil {
 		return fmt.Errorf("reason: upsert %s: %w", ch.PID, err)
 	}
-	if err := o.Budget.Reserve(ch.PID, o.reserveTokens()); err != nil {
+	maxTokens := o.reasonMaxTokens()
+	if err := o.Budget.Reserve(ch.PID, maxTokens); err != nil {
 		return err
 	}
 	facts, err := o.Board.ListFacts(ch.PID, 200)
@@ -160,7 +178,7 @@ func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
 		block += "\n## Known facts (oldest first, trimmed)\n" + foldFactsTokens(facts, contextFactsTokenLimit)
 	}
 
-	content, usage, err := o.chat(ctx, ch.PID, "reason", o.systemPrompt(), o.userPrompt([]string{block}), o.MaxOutputTokens)
+	content, usage, err := o.chat(ctx, ch.PID, "reason", o.systemPrompt(), o.userPrompt([]string{block}), maxTokens)
 	o.Budget.Commit(ch.PID, usage)
 	if err != nil && !errors.Is(err, gateway.ErrTruncated) {
 		return fmt.Errorf("reason: model: %w", err)
@@ -183,9 +201,12 @@ func (o *Orchestrator) RecoveryReason(ctx context.Context, ch ChallengeInput, fa
 	}); err != nil {
 		return fmt.Errorf("recovery: upsert %s: %w", ch.PID, err)
 	}
-	maxTokens := 4096
-	if o.MaxOutputTokens > maxTokens {
-		maxTokens = o.MaxOutputTokens
+	maxTokens := o.recoveryMaxTokens()
+	if remaining, ok := o.Budget.RecoveryRemaining(ch.PID); ok && maxTokens > remaining {
+		maxTokens = remaining
+	}
+	if maxTokens <= 0 {
+		maxTokens = 4096
 	}
 	if err := o.Budget.ReserveRecovery(ch.PID, maxTokens); err != nil {
 		return err
@@ -421,15 +442,46 @@ func (o *Orchestrator) challengeBlock(ch ChallengeInput) string {
 func (o *Orchestrator) chat(ctx context.Context, pid, phase, system, user string, maxTokens int) (string, gateway.Usage, error) {
 	started := time.Now()
 	user = trimPromptToTokenLimit(system, user, promptTokenSoftLimit)
+	maxTokens = o.clipMaxTokensForPrompt(system, user, maxTokens)
 	sum := sha256.Sum256([]byte(system + "\n\n" + user))
 	promptHash := hex.EncodeToString(sum[:])
 	if o.Session != nil {
 		_ = o.Session.Append("prompt/plan", pid, map[string]any{
 			"phase": phase, "prompt_sha256": promptHash,
 			"system_tokens": harness.EstimateTokens(system), "user_tokens": harness.EstimateTokens(user),
+			"max_tokens": maxTokens,
 		})
 	}
-	content, usage, err := o.Model.Chat(ctx, system, user, maxTokens)
+	var firstTokenMS int64
+	var chunks int
+	lastProgress := time.Now()
+	emit := func(ev gateway.StreamEvent) {
+		if o.Session == nil {
+			return
+		}
+		if ev.ContentDelta != "" || ev.ReasoningDelta != "" {
+			chunks++
+			if firstTokenMS == 0 {
+				firstTokenMS = time.Since(started).Milliseconds()
+				_ = o.Session.Append("model/first_token", pid, map[string]any{"phase": phase, "ttfb_ms": firstTokenMS})
+			}
+			if chunks%64 == 0 || time.Since(lastProgress) >= 500*time.Millisecond {
+				lastProgress = time.Now()
+				_ = o.Session.Append("model/progress", pid, map[string]any{"phase": phase, "chunks": chunks, "content_chars": len(ev.ContentDelta), "reasoning_chars": len(ev.ReasoningDelta), "elapsed_ms": time.Since(started).Milliseconds()})
+			}
+		}
+	}
+	if o.Session != nil {
+		_ = o.Session.Append("model/stream_start", pid, map[string]any{"phase": phase, "max_tokens": maxTokens})
+	}
+	var content string
+	var usage gateway.Usage
+	var err error
+	if streamer, ok := o.Model.(streamingModelClient); ok {
+		content, usage, err = streamer.ChatStream(ctx, system, user, maxTokens, emit)
+	} else {
+		content, usage, err = o.Model.Chat(ctx, system, user, maxTokens)
+	}
 	status := "ok"
 	if err != nil {
 		status = err.Error()
@@ -450,11 +502,60 @@ func (o *Orchestrator) chat(ctx context.Context, pid, phase, system, user string
 	if o.Session != nil {
 		_ = o.Session.Append("model/response", pid, map[string]any{
 			"phase": phase, "status": status, "usage": usage,
-			"duration_ms": time.Since(started).Milliseconds(), "response_sha256": harness.StableHash(content),
-			"response": content,
+			"duration_ms": time.Since(started).Milliseconds(), "ttfb_ms": firstTokenMS,
+			"response_sha256": harness.StableHash(content), "response": content,
 		})
 	}
 	return content, usage, err
+}
+
+func (o *Orchestrator) clipMaxTokensForPrompt(system, user string, maxTokens int) int {
+	if maxTokens <= 0 {
+		maxTokens = o.MaxOutputTokens
+	}
+	if maxTokens <= 0 {
+		maxTokens = 32768
+	}
+	if o.MaxOutputTokens > 0 && maxTokens > o.MaxOutputTokens {
+		maxTokens = o.MaxOutputTokens
+	}
+	available := modelContextTokenLimit - harness.EstimateTokens(system) - harness.EstimateTokens(user) - contextSafetyTokens
+	if available < 1024 {
+		available = 1024
+	}
+	if maxTokens > available {
+		maxTokens = available
+	}
+	return maxTokens
+}
+
+func (o *Orchestrator) bootstrapMaxTokens() int {
+	return o.phaseMaxTokens(o.BootstrapMaxOutputTokens, 32768)
+}
+
+func (o *Orchestrator) reasonMaxTokens() int {
+	return o.phaseMaxTokens(o.ReasonMaxOutputTokens, 24576)
+}
+
+func (o *Orchestrator) recoveryMaxTokens() int {
+	return o.phaseMaxTokens(o.RecoveryMaxOutputTokens, 16384)
+}
+
+func (o *Orchestrator) phaseMaxTokens(configured, fallback int) int {
+	if configured > 0 {
+		return o.capMaxTokens(configured)
+	}
+	if o.MaxOutputTokens > 0 {
+		return o.capMaxTokens(fallback)
+	}
+	return fallback
+}
+
+func (o *Orchestrator) capMaxTokens(n int) int {
+	if o.MaxOutputTokens > 0 && n > o.MaxOutputTokens {
+		return o.MaxOutputTokens
+	}
+	return n
 }
 
 func (o *Orchestrator) parsePlanWithRetry(ctx context.Context, pid, phase, system, user, content string, maxTokens int) (*gateway.ModelPlan, error) {

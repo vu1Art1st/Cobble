@@ -51,7 +51,7 @@ type Config struct {
 // ConfigFromEnv builds production defaults. AgentArgs are the already-parsed
 // CLI flags that make the child execute `cobble run`.
 func ConfigFromEnv(agentArgs []string) (Config, error) {
-	workdir := envOr("COBBLE_WORKDIR", ".")
+	workdir := envOr("COBBLE_WORKDIR", "var")
 	abs, err := filepath.Abs(workdir)
 	if err != nil {
 		return Config{}, err
