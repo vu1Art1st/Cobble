@@ -176,6 +176,7 @@ var/data/state.json
 var/data/logs/cobble.log
 var/data/model-calls/model-calls.jsonl
 var/data/selfheal/
+var/data/solution-notes/<challenge_pid>.md
 data/tool-logs/
 ```
 
@@ -553,6 +554,8 @@ candidate 必须：
 
 平台返回 `accepted` 后，challenge 才会被标记为 `solved`。模型的 `solved` verdict 只是候选，不是最终状态。
 
+每次执行 flag 提交并拿到平台结果后，Cobble 会同步刷新 `$COBBLE_WORKDIR/data/solution-notes/<challenge_pid>.md`，记录候选 flag、关键事实、执行时间线、工具审计、原始证据和提交台账，供人工回溯审计。
+
 ## 模型会话记录
 
 Cobble 会把每一次模型调用写入 JSONL 审计日志，便于完整复盘模型看到了什么、返回了什么、耗时多少、是否重试。
@@ -681,6 +684,7 @@ state.json
 cookies.json
 data/
   model-calls/model-calls.jsonl
+  solution-notes/<challenge_pid>.md
   tool-logs/*.stdout
   tool-logs/*.stderr
 logs/cobble.log

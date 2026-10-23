@@ -135,6 +135,19 @@ def _safe_filter(value: str) -> str:
     return value
 
 
+def _safe_r2_command(value: str) -> str:
+    # radare2 commands are passed as one -c argv element. Allow common seek
+    # (@), grep (~), and address syntax while rejecting shell/command execution.
+    if value.lstrip().startswith("!"):
+        raise ValueError("unsafe characters in r2 command")
+    blocked = set("$`\"'|&<>(){}\n\r")
+    if any(c in blocked for c in value):
+        raise ValueError("unsafe characters in r2 command")
+    if ".." in value or ("@" in value and "$" in value):
+        raise ValueError(f"unsafe r2 command: {value!r}")
+    return value
+
+
 def _output_limit(tool: dict) -> int:
     limit = int(tool.get("max_output_bytes") or 0)
     if limit <= 0:
@@ -202,6 +215,64 @@ def validate_params(tool: dict, params: Any) -> None:
     if not isinstance(params, dict):
         raise ValueError("params must be an object")
     _validate_value(params, schema, "")
+
+
+def _normalize_params(tool_name: str, params: Any) -> Any:
+    if not isinstance(params, dict):
+        return params
+    normalized = dict(params)
+    if tool_name == "radare2":
+        commands = normalized.get("commands")
+        if isinstance(commands, str):
+            normalized["commands"] = [part.strip() for part in commands.split(";") if part.strip()]
+    elif tool_name == "ghidra":
+        functions = normalized.get("functions")
+        if isinstance(functions, str):
+            normalized["functions"] = [part.strip() for part in functions.split(",") if part.strip()]
+        export = str(normalized.get("export") or "").lower()
+        if export in {"decompile", "c", "pseudo"}:
+            normalized["export"] = "pseudocode"
+    elif tool_name == "objdump":
+        mode = str(normalized.get("mode") or "").lower()
+        aliases = {
+            "-d": "disassemble",
+            "disasm": "disassemble",
+            "disassemble": "disassemble",
+            "-x": "headers",
+            "headers": "headers",
+            "-h": "section-headers",
+            "sections": "section-headers",
+            "section-headers": "section-headers",
+            "-p": "private-headers",
+            "private-headers": "private-headers",
+            "-s": "section-bytes",
+            "section-bytes": "section-bytes",
+        }
+        if mode in aliases:
+            normalized["mode"] = aliases[mode]
+    elif tool_name == "rabin2":
+        mode = str(normalized.get("mode") or "").lower()
+        aliases = {
+            "info": "info",
+            "metadata": "info",
+            "imports": "imports",
+            "exports": "exports",
+            "sections": "sections",
+            "symbols": "symbols",
+        }
+        if mode in aliases:
+            normalized["mode"] = aliases[mode]
+    elif tool_name == "tshark":
+        mode = str(normalized.get("mode") or "").lower()
+        if mode in {"read", "packets"}:
+            normalized["mode"] = "fields" if normalized.get("fields") else "display"
+        elif mode == "protocol_hierarchy":
+            normalized["mode"] = "protocol-hierarchy"
+        if normalized.get("limit") is not None:
+            normalized["limit"] = max(1, min(int(normalized["limit"]), 5000))
+        if isinstance(normalized.get("fields"), str):
+            normalized["fields"] = [part.strip() for part in re.split(r"[,\s]+", normalized["fields"]) if part.strip()]
+    return normalized
 
 
 def _run_capture(
@@ -375,15 +446,38 @@ def _argv_radare2(params: dict) -> list[str]:
             part = part.strip()
             if not part:
                 continue
-            _safe_text(part, "r2 command")
-            if ".." in part or ("@" in part and "$" in part):
-                raise ValueError(f"unsafe r2 command: {part!r}")
+            _safe_r2_command(part)
             parts.append(part)
     if not parts:
         raise ValueError("r2 commands must not be empty")
     if len(parts) > 16:
         raise ValueError("too many r2 commands")
     return ["-c", ";".join(parts), str(_safe_path(params["path"]))]
+
+
+def _argv_ghidra(params: dict) -> list[str]:
+    export = str(params.get("export") or "pseudocode")
+    if export not in {"pseudocode", "xrefs", "strings", "signatures"}:
+        raise ValueError(f"ghidra export not allowed: {export!r}")
+    functions = params.get("functions") or []
+    if isinstance(functions, str):
+        functions = [part.strip() for part in functions.split(",") if part.strip()]
+    if not isinstance(functions, list) or len(functions) > 10:
+        raise ValueError("ghidra functions must be an array of at most 10 selectors")
+    script_dir = _repo_root() / "tools" / "ghidra_scripts"
+    script = script_dir / "CobbleExport.java"
+    if not script.is_file():
+        raise ValueError(f"ghidra export script not found: {script}")
+    selectors = ",".join(str(item) for item in functions)
+    return [
+        str(_safe_path(params["path"])),
+        "-scriptPath",
+        str(script_dir),
+        "-postScript",
+        "CobbleExport.java",
+        export,
+        selectors,
+    ]
 
 
 def _tshark_frame_filter(raw: str) -> str:
@@ -689,6 +783,7 @@ BUILDERS: dict[str, Callable[[dict], list[str]]] = {
     "objdump": _argv_objdump,
     "rabin2": _argv_rabin2,
     "radare2": _argv_radare2,
+    "ghidra": _argv_ghidra,
     "tshark": _argv_tshark,
     "capinfos": _argv_capinfos,
     "upx": _argv_upx,
@@ -805,8 +900,40 @@ def _xor_single_byte_flags(text: str) -> list[str]:
     return found
 
 
+def _numbered_hex_fragments(text: str) -> list[str]:
+    matches = re.findall(r"(?i)(?<![0-9a-f])(\d{1,3})[._:-]([0-9a-f]{4,})(?![0-9a-f])", text)
+    if not matches:
+        return []
+    by_index: dict[int, set[str]] = {}
+    for index_text, fragment in matches:
+        try:
+            index = int(index_text)
+        except ValueError:
+            continue
+        if index <= 0 or len(fragment) % 2:
+            continue
+        by_index.setdefault(index, set()).add(fragment.lower())
+    if len(by_index) < 2:
+        return []
+    indices = sorted(by_index)
+    if indices[-1] - indices[0] + 1 != len(indices) or len(indices) > 128:
+        return []
+    parts: list[str] = []
+    for index in indices:
+        variants = by_index[index]
+        if len(variants) != 1:
+            return []
+        parts.append(next(iter(variants)))
+    try:
+        decoded = bytes.fromhex("".join(parts)).decode("utf-8", "ignore")
+    except ValueError:
+        return []
+    return find_flags(decoded)
+
+
 def _deobfuscate_text(text: str, depth: int = 0) -> tuple[list[str], list[str]]:
     flags = find_flags(text)
+    flags.extend(_numbered_hex_fragments(text))
     decoded_samples: list[str] = []
     base_decoded = _base64_texts(urllib.parse.unquote(text))
     candidates = [text]
@@ -892,13 +1019,17 @@ def run(tool_name: str, params: dict, manifest_path: str | None = None) -> dict:
         raise ValueError(f"tool not whitelisted: {tool_name!r}")
 
     mem_mb = int(tool.get("max_memory_mb", 100))
+    if tool_name == "ghidra":
+        # JDK 25 reserves a large virtual address range; the wrapper limits
+        # physical use with -Xmx and its own ulimit.
+        mem_mb = 4096
     cpu_s = int(tool.get("timeout_s", 30))
     timeout_s = cpu_s
     output_limit = _output_limit(tool)
     run_id = f"{int(time.time() * 1000)}-{tool_name}-{os.getpid()}"
 
     # Python in-process adapters need the same workdir-relative path policy.
-    params = dict(params)
+    params = _normalize_params(tool_name, dict(params))
     if _canonical_contracts() and "args" in params:
         raise ValueError(f"{tool_name} does not accept raw args; use canonical structured params")
     validate_params(tool, params)

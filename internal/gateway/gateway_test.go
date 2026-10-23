@@ -328,6 +328,28 @@ func TestParsePlanStrict(t *testing.T) {
 	}
 }
 
+func TestParsePlanNormalizesStringifiedCollections(t *testing.T) {
+	plan, err := ParsePlan([]byte(`{
+		"reasoning":"normalize",
+		"challenges":[{
+			"pid":"p1",
+			"verdict":"continue",
+			"candidate_flags":"flag{one}",
+			"new_intents":"[{\"id\":\"i1\",\"depends_on\":\"i0\",\"direction\":\"explore\",\"kind\":\"run_tool\",\"payload\":\"{\\\"tool\\\":\\\"file\\\",\\\"params\\\":{\\\"path\\\":\\\"x\\\"}}\",\"rationale\":\"inspect\"}]"
+		}]
+	}`))
+	if err != nil {
+		t.Fatalf("stringified collections rejected: %v", err)
+	}
+	cv := plan.Challenges[0]
+	if len(cv.CandidateFlags) != 1 || cv.CandidateFlags[0] != "flag{one}" {
+		t.Fatalf("candidate flags not normalized: %+v", cv.CandidateFlags)
+	}
+	if len(cv.NewIntents) != 1 || len(cv.NewIntents[0].DependsOn) != 1 || cv.NewIntents[0].DependsOn[0] != "i0" {
+		t.Fatalf("intents not normalized: %+v", cv.NewIntents)
+	}
+}
+
 func FuzzParsePlanNeverPanics(f *testing.F) {
 	for _, seed := range []string{
 		"",

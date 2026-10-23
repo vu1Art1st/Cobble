@@ -183,22 +183,21 @@ func TestBootstrapCreatesIntentsAndVerdicts(t *testing.T) {
 		t.Fatalf("model-only verdict must not mark solved: %+v", solved)
 	}
 	abandoned, _ := o.Board.ListChallengesByStatus("abandoned")
-	if len(abandoned) != 2 {
+	if len(abandoned) != 1 {
 		t.Fatalf("unexpected abandoned count: %+v", abandoned)
 	}
-	for _, c := range abandoned {
-		switch c.PID {
-		case "65711f4e2b1c3d4e5f607184":
-			if !strings.Contains(c.AbandonReason, "traffic too large") {
-				t.Fatalf("unexpected traffic abandon reason: %+v", c)
-			}
-		case "65711f4e2b1c3d4e5f607185":
-			if !strings.Contains(c.AbandonReason, "without a next action") {
-				t.Fatalf("unexpected empty-continue abandon reason: %+v", c)
-			}
-		default:
-			t.Fatalf("unexpected abandoned challenge: %+v", c)
+	if abandoned[0].PID != "65711f4e2b1c3d4e5f607184" || !strings.Contains(abandoned[0].AbandonReason, "traffic too large") {
+		t.Fatalf("unexpected abandoned challenge: %+v", abandoned[0])
+	}
+	active, _ := o.Board.ListChallengesByStatus("active")
+	foundEmptyContinue := false
+	for _, challenge := range active {
+		if challenge.PID == "65711f4e2b1c3d4e5f607185" {
+			foundEmptyContinue = true
 		}
+	}
+	if !foundEmptyContinue {
+		t.Fatalf("empty continue should remain active: %+v", active)
 	}
 	facts, _ := o.Board.ListFacts("65711f4e2b1c3d4e5f607183", 10)
 	if len(facts) == 0 {
@@ -703,7 +702,7 @@ func TestTryIdleReasonAbandonsAfterRetryLimit(t *testing.T) {
 	}
 }
 
-func TestContinueWithoutIntentsAbandonsInsteadOfStalling(t *testing.T) {
+func TestContinueWithoutIntentsRecordsReplanFact(t *testing.T) {
 	o := newTestOrchestrator(t, gateway.NewBudget(100000), &fakeModel{})
 	plan := `{"reasoning":"no action","challenges":[{"pid":"p1","verdict":"continue","new_intents":[]}]}`
 	parsed, err := gateway.ParsePlan([]byte(plan))
@@ -716,12 +715,25 @@ func TestContinueWithoutIntentsAbandonsInsteadOfStalling(t *testing.T) {
 	if err := o.applyPlan(parsed); err != nil {
 		t.Fatal(err)
 	}
-	abandoned, err := o.Board.ListChallengesByStatus("abandoned")
+	active, err := o.Board.ListChallengesByStatus("active")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(abandoned) != 1 || abandoned[0].PID != "p1" {
-		t.Fatalf("empty continue did not abandon: %+v", abandoned)
+	if len(active) != 1 || active[0].PID != "p1" {
+		t.Fatalf("empty continue should keep challenge active: %+v", active)
+	}
+	facts, err := o.Board.ListFacts("p1", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, fact := range facts {
+		if strings.Contains(fact.Content, "continue without an executable intent") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing replan fact: %+v", facts)
 	}
 }
 

@@ -67,6 +67,7 @@ type Machine struct {
 	Heartbeat          *Heartbeat
 	progressCounts     map[string]progressCounts
 	idleReasonAttempts map[string]int
+	rejectedCandidates map[string]bool
 	recoveryMu         sync.Mutex
 }
 
@@ -664,6 +665,7 @@ func (m *Machine) submitGrounded(ctx context.Context, details map[string]*platfo
 		for _, candidate := range m.candidates(facts) {
 			if err := grounding.GateWithPolicy(candidate.Flag, evidence, policy); err != nil {
 				m.Logger.Warn("candidate rejected by grounding", "pid", pid, "flag", candidate.Flag, "err", err)
+				m.recordCandidateRejection(pid, candidate.Flag, "grounding: "+err.Error())
 				continue
 			}
 			if artifactCount > 0 {
@@ -673,8 +675,18 @@ func (m *Machine) submitGrounded(ctx context.Context, details map[string]*platfo
 				}
 				if !linked {
 					m.Logger.Warn("candidate rejected: no raw evidence path", "pid", pid, "flag", candidate.Flag)
+					m.recordCandidateRejection(pid, candidate.Flag, "no raw artifact evidence path; run a tool or deterministic script that materializes this exact candidate in its raw output/summary before marking it solved again")
 					continue
 				}
+			}
+			circular, err := m.candidateEvidenceCircular(pid, candidate)
+			if err != nil {
+				return err
+			}
+			if circular {
+				m.Logger.Warn("candidate rejected: circular evidence", "pid", pid, "flag", candidate.Flag)
+				m.recordCandidateRejection(pid, candidate.Flag, "all raw evidence comes from a model-authored script containing the candidate literal; derive it independently from challenge data before submission")
+				continue
 			}
 			tried, err := m.Board.WasFlagSubmitted(pid, candidate.Flag)
 			if err != nil {
@@ -712,16 +724,84 @@ func (m *Machine) submitGrounded(ctx context.Context, details map[string]*platfo
 				m.Logger.Info("flag submitted", "pid", pid, "status", status, "score", score)
 			case "rejected":
 				m.Logger.Warn("flag submitted", "pid", pid, "status", status)
+				m.recordCandidateRejection(pid, candidate.Flag, "platform rejected this candidate; it is disproven, so do not resubmit it and derive a different value from the checker algorithm")
 			case "unknown":
 				m.Logger.Warn("flag submission outcome unknown", "pid", pid, "err", submitErr)
-				return submitErr
 			default:
 				m.Logger.Warn("flag submission error", "pid", pid, "err", submitErr)
-				return submitErr
+			}
+			notePath, noteErr := m.writeSolutionNote(pid, candidate, subID, status, score, submitErr)
+			if noteErr != nil {
+				m.Logger.Warn("solution note write failed", "pid", pid, "submission_id", subID, "err", noteErr)
+				if m.Session != nil {
+					_ = m.Session.Append("solution/note_failed", pid, map[string]any{
+						"submission_id": subID, "status": status, "error": noteErr.Error(),
+					})
+				}
+			} else if m.Session != nil {
+				_ = m.Session.Append("solution/note_written", pid, map[string]any{
+					"submission_id": subID, "status": status, "path": relativePath(m.Cfg.Workdir, notePath),
+				})
+			}
+			if status == "unknown" || status == "error" {
+				return errors.Join(submitErr, noteErr)
+			}
+			if noteErr != nil {
+				return fmt.Errorf("write solution note for %s: %w", pid, noteErr)
 			}
 		}
 	}
 	return nil
+}
+
+func (m *Machine) candidateEvidenceCircular(pid string, candidate candidateFlag) (bool, error) {
+	if m.Board == nil || candidate.ID <= 0 {
+		return false, nil
+	}
+	edges, err := m.Board.ListEvidenceEdges(pid, candidate.ID, 50)
+	if err != nil {
+		return false, err
+	}
+	if len(edges) == 0 {
+		return false, nil
+	}
+	intents, err := m.Board.ListIntents()
+	if err != nil {
+		return false, err
+	}
+	payloadByIntent := make(map[int64]string, len(intents))
+	for _, intent := range intents {
+		payloadByIntent[intent.ID] = intent.Payload
+	}
+	for _, edge := range edges {
+		artifact, err := m.Board.GetArtifact(edge.ArtifactID)
+		if err != nil {
+			continue
+		}
+		payload := payloadByIntent[artifact.IntentID]
+		if !strings.Contains(payload, candidate.Flag) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+func (m *Machine) recordCandidateRejection(pid, flag, detail string) {
+	if m.Board == nil || strings.TrimSpace(pid) == "" || strings.TrimSpace(flag) == "" {
+		return
+	}
+	if m.rejectedCandidates == nil {
+		m.rejectedCandidates = make(map[string]bool)
+	}
+	key := pid + "\x00" + flag + "\x00" + detail
+	if m.rejectedCandidates[key] {
+		return
+	}
+	m.rejectedCandidates[key] = true
+	content := "candidate flag rejected: " + flag + " - " + detail
+	if err := m.Board.AddFact(pid, content, "grounding", 1.0); err != nil {
+		m.Logger.Warn("record candidate rejection", "pid", pid, "flag", flag, "err", err)
+	}
 }
 
 func (m *Machine) submissionProvider() SubmissionProvider {
@@ -766,12 +846,29 @@ type candidateFlag struct {
 
 func (m *Machine) candidates(facts []blackboard.Fact) []candidateFlag {
 	seen := make(map[string]bool)
+	indexByFlag := make(map[string]int)
 	var out []candidateFlag
 	for _, f := range facts {
 		if strings.HasPrefix(f.Content, "candidate flag: ") {
 			flag := strings.TrimSpace(strings.TrimPrefix(f.Content, "candidate flag: "))
-			if flag != "" && !seen[flag] {
+			if flag == "" {
+				continue
+			}
+			if seen[flag] {
+				idx := indexByFlag[flag]
+				existing := out[idx]
+				existingLinked := false
+				newLinked := false
+				if m.Board != nil {
+					existingLinked, _ = m.Board.FactHasEvidence(existing.ID)
+					newLinked, _ = m.Board.FactHasEvidence(f.ID)
+				}
+				if newLinked || !existingLinked {
+					out[idx].ID = f.ID
+				}
+			} else {
 				seen[flag] = true
+				indexByFlag[flag] = len(out)
 				out = append(out, candidateFlag{ID: f.ID, Flag: flag})
 			}
 		}

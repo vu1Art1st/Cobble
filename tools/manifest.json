@@ -844,7 +844,7 @@
       "name": "ghidra",
       "category": "binary-fallback",
       "command": [
-        "tools/bin/ghidra-headless-capped"
+        "scripts/ghidra-headless-capped"
       ],
       "packages": [
         "temurin-jdk-25.0.5+8",

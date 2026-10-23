@@ -241,6 +241,12 @@ func (e *Executor) optsFor(it blackboard.Intent) execOpts {
 	o.memMB = int64(tool.MaxMemoryMB) + 100
 	o.cpuSec = int64(tool.TimeoutS)
 	o.timeout = time.Duration(tool.TimeoutS) * time.Second
+	if tool.Name == "ghidra" {
+		// Ghidra 12.2 runs on JDK 25, whose virtual-address reservation is much
+		// larger than its heap. The capped wrapper enforces physical memory;
+		// RLIMIT_AS must leave room for the JVM to start.
+		o.memMB = 4096
+	}
 	return o
 }
 
@@ -321,6 +327,76 @@ func (e *Executor) normalizeRunToolIntent(it blackboard.Intent) (blackboard.Inte
 			}
 		}
 	}
+	if outer.Tool == "radare2" {
+		if commands, ok := outer.Params["commands"].(string); ok {
+			parts := strings.Split(commands, ";")
+			cleaned := make([]any, 0, len(parts))
+			for _, part := range parts {
+				if part = strings.TrimSpace(part); part != "" {
+					cleaned = append(cleaned, part)
+				}
+			}
+			outer.Params["commands"] = cleaned
+		}
+	}
+	if outer.Tool == "ghidra" {
+		if functions, ok := outer.Params["functions"].(string); ok {
+			parts := strings.Split(functions, ",")
+			cleaned := make([]any, 0, len(parts))
+			for _, part := range parts {
+				if part = strings.TrimSpace(part); part != "" {
+					cleaned = append(cleaned, part)
+				}
+			}
+			outer.Params["functions"] = cleaned
+		}
+		if export, ok := outer.Params["export"].(string); ok {
+			switch strings.ToLower(strings.TrimSpace(export)) {
+			case "decompile", "c", "pseudo":
+				outer.Params["export"] = "pseudocode"
+			case "string", "strings":
+				outer.Params["export"] = "strings"
+			case "xref", "xrefs":
+				outer.Params["export"] = "xrefs"
+			case "signature", "signatures":
+				outer.Params["export"] = "signatures"
+			}
+		}
+	}
+	if outer.Tool == "rabin2" {
+		if mode, ok := outer.Params["mode"].(string); ok {
+			switch strings.ToLower(strings.TrimSpace(mode)) {
+			case "info", "metadata":
+				outer.Params["mode"] = "info"
+			case "imports":
+				outer.Params["mode"] = "imports"
+			case "exports":
+				outer.Params["mode"] = "exports"
+			case "sections":
+				outer.Params["mode"] = "sections"
+			case "symbols":
+				outer.Params["mode"] = "symbols"
+			case "strings":
+				outer.Params["mode"] = "-z"
+			}
+		}
+	}
+	if outer.Tool == "objdump" {
+		if mode, ok := outer.Params["mode"].(string); ok {
+			switch strings.ToLower(strings.TrimSpace(mode)) {
+			case "-d", "disasm", "disassemble":
+				outer.Params["mode"] = "disassemble"
+			case "-x", "headers":
+				outer.Params["mode"] = "headers"
+			case "-h", "section-headers", "sections":
+				outer.Params["mode"] = "section-headers"
+			case "-p", "private-headers":
+				outer.Params["mode"] = "private-headers"
+			case "-s", "section-bytes":
+				outer.Params["mode"] = "section-bytes"
+			}
+		}
+	}
 	if outer.Tool == "tshark" {
 		if v, ok := outer.Params["mode"]; !ok || fmt.Sprint(v) == "" {
 			if canonicalToolContracts() {
@@ -332,11 +408,38 @@ func (e *Executor) normalizeRunToolIntent(it blackboard.Intent) (blackboard.Inte
 				outer.Params["mode"] = "display"
 			}
 		}
+		if mode, ok := outer.Params["mode"].(string); ok {
+			switch strings.ToLower(strings.TrimSpace(mode)) {
+			case "protocol_hierarchy", "protocol":
+				outer.Params["mode"] = "protocol-hierarchy"
+			case "conversation", "conversations":
+				outer.Params["mode"] = "conversations"
+			case "object", "objects":
+				outer.Params["mode"] = "objects"
+			case "field", "fields":
+				outer.Params["mode"] = "fields"
+			case "display", "summary", "read", "packets":
+				outer.Params["mode"] = "display"
+			}
+		}
+		if fields, ok := outer.Params["fields"].(string); ok {
+			parts := strings.FieldsFunc(fields, func(r rune) bool { return r == ',' || r == ' ' || r == '\t' })
+			cleaned := make([]any, 0, len(parts))
+			for _, part := range parts {
+				if part = strings.TrimSpace(part); part != "" {
+					cleaned = append(cleaned, part)
+				}
+			}
+			outer.Params["fields"] = cleaned
+		}
 		if fmt.Sprint(outer.Params["mode"]) == "fields" {
 			fields, ok := outer.Params["fields"].([]any)
 			if !ok || len(fields) == 0 {
 				return it, fmt.Errorf("tool tshark mode=fields requires non-empty fields")
 			}
+		}
+		if limit, ok := outer.Params["limit"].(float64); ok && limit > 5000 {
+			outer.Params["limit"] = 5000
 		}
 	}
 	var schema struct {
@@ -529,7 +632,30 @@ func (e *Executor) executeReadEvidence(it blackboard.Intent) {
 		return
 	}
 	if it.ChallengeID != "" {
-		content := fmt.Sprintf("evidence read query=%q artifact=%q matches=%d", p.Query, p.ArtifactID, len(matches))
+		var b strings.Builder
+		fmt.Fprintf(&b, "evidence read query=%q artifact=%q matches=%d", p.Query, p.ArtifactID, len(matches))
+		const maxEvidenceFactBytes = 16000
+		for i, chunk := range chunks {
+			if b.Len() >= maxEvidenceFactBytes {
+				break
+			}
+			fmt.Fprintf(&b, "\n--- match[%d] artifact=%s ordinal=%d offset=%d-%d tags=%s ---\n",
+				i, chunk.ArtifactID, chunk.Ordinal, chunk.StartOffset, chunk.EndOffset, chunk.Tags)
+			text := chunk.Text
+			if p.ContextLines > 0 {
+				text = trimLines(text, p.ContextLines)
+			}
+			remaining := maxEvidenceFactBytes - b.Len()
+			if remaining <= 0 {
+				break
+			}
+			if len(text) > remaining {
+				text = text[:remaining] + "...[trimmed]"
+			}
+			b.WriteString(text)
+			b.WriteByte('\n')
+		}
+		content := b.String()
 		_ = e.Board.AddFact(it.ChallengeID, content, fmt.Sprintf("intent#%d", it.ID), 0.65)
 	}
 	if e.Session != nil {

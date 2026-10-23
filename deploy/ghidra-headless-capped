@@ -34,7 +34,7 @@ PROJ_DIR="$(mktemp -d /tmp/cobble-ghidra.XXXXXX)"
 trap 'rm -rf "$PROJ_DIR"' EXIT
 PROJ="$PROJ_DIR/cobble"
 
-RLIMIT_AS_MB=700
+RLIMIT_AS_MB=4096
 ulimit -v $((RLIMIT_AS_MB * 1024)) 2>/dev/null || true
 
 set +e

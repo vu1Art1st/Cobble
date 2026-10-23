@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 )
 
 // ModelPlan is the strict JSON schema every model call must return. It is
@@ -42,7 +43,11 @@ var validActionKinds = map[string]bool{"run_tool": true, "read_evidence": true, 
 // and invalid enum values are rejected so bad outputs never silently poison
 // the blackboard.
 func ParsePlan(data []byte) (*ModelPlan, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
+	normalized, err := normalizePlanJSON(data)
+	if err != nil {
+		return nil, fmt.Errorf("gateway: plan json: %w", err)
+	}
+	dec := json.NewDecoder(bytes.NewReader(normalized))
 	dec.DisallowUnknownFields()
 	var plan ModelPlan
 	if err := dec.Decode(&plan); err != nil {
@@ -111,6 +116,139 @@ func ParsePlan(data []byte) (*ModelPlan, error) {
 		}
 	}
 	return &plan, nil
+}
+
+func normalizePlanJSON(data []byte) ([]byte, error) {
+	text := strings.TrimSpace(string(data))
+	if strings.HasPrefix(text, "```") {
+		if end := strings.LastIndex(text, "```"); end > 3 {
+			text = strings.TrimSpace(text[3:end])
+			if nl := strings.IndexByte(text, '\n'); nl >= 0 {
+				text = strings.TrimSpace(text[nl+1:])
+			}
+		}
+	}
+	var raw any
+	if err := json.Unmarshal([]byte(text), &raw); err != nil {
+		return nil, err
+	}
+	normalizePlanValue(raw)
+	return json.Marshal(raw)
+}
+
+func normalizePlanValue(value any) {
+	switch v := value.(type) {
+	case map[string]any:
+		if challenges, ok := v["challenges"]; ok {
+			if obj, ok := challenges.(map[string]any); ok {
+				v["challenges"] = []any{obj}
+			} else {
+				v["challenges"] = normalizeJSONList(challenges)
+			}
+		}
+		for key, child := range v {
+			if key == "challenges" {
+				if list, ok := child.([]any); ok {
+					for _, item := range list {
+						normalizeChallengeValue(item)
+					}
+				}
+				continue
+			}
+			normalizePlanValue(child)
+		}
+	case []any:
+		for _, item := range v {
+			normalizePlanValue(item)
+		}
+	}
+}
+
+func normalizeChallengeValue(value any) {
+	cv, ok := value.(map[string]any)
+	if !ok {
+		return
+	}
+	if flags, ok := cv["candidate_flags"]; ok {
+		cv["candidate_flags"] = normalizeStringList(flags)
+	}
+	if intents, ok := cv["new_intents"]; ok {
+		normalized := normalizeJSONList(intents)
+		cv["new_intents"] = normalized
+		if list, ok := normalized.([]any); ok {
+			for _, item := range list {
+				normalizeIntentValue(item)
+			}
+		}
+	}
+}
+
+func normalizeIntentValue(value any) {
+	pi, ok := value.(map[string]any)
+	if !ok {
+		return
+	}
+	if deps, ok := pi["depends_on"]; ok {
+		pi["depends_on"] = normalizeStringList(deps)
+	}
+	if payload, ok := pi["payload"]; ok {
+		if text, ok := payload.(string); ok {
+			var decoded any
+			if err := json.Unmarshal([]byte(strings.TrimSpace(text)), &decoded); err == nil {
+				pi["payload"] = decoded
+			}
+		}
+	}
+}
+
+func normalizeJSONList(value any) any {
+	if text, ok := value.(string); ok {
+		var decoded any
+		if err := json.Unmarshal([]byte(strings.TrimSpace(text)), &decoded); err == nil {
+			value = decoded
+		}
+	}
+	switch v := value.(type) {
+	case []any:
+		return v
+	case map[string]any:
+		return []any{v}
+	default:
+		return value
+	}
+}
+
+func normalizeStringList(value any) any {
+	switch v := value.(type) {
+	case string:
+		text := strings.TrimSpace(v)
+		if strings.HasPrefix(text, "[") {
+			var decoded any
+			if err := json.Unmarshal([]byte(text), &decoded); err == nil {
+				return normalizeStringList(decoded)
+			}
+		}
+		parts := strings.Split(text, ",")
+		out := make([]any, 0, len(parts))
+		for _, part := range parts {
+			if part = strings.TrimSpace(part); part != "" {
+				out = append(out, part)
+			}
+		}
+		return out
+	case []any:
+		out := make([]any, 0, len(v))
+		for _, item := range v {
+			if text, ok := item.(string); ok {
+				if text = strings.TrimSpace(text); text != "" {
+					out = append(out, text)
+				}
+			}
+		}
+		return out
+	default:
+		return v
+	}
 }
 
 func validateActionPayload(kind string, raw json.RawMessage) error {

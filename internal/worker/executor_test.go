@@ -84,6 +84,68 @@ func TestCanonicalToolPreflight(t *testing.T) {
 	if err != nil {
 		t.Fatalf("valid canonical tshark intent rejected: %v", err)
 	}
+	normalized, err := e.normalizeRunToolIntent(blackboard.Intent{
+		Kind:    "run_tool",
+		Payload: `{"tool":"tshark","params":{"path":"x","mode":"protocol_hierarchy","fields":"frame.number,tcp.srcport"}}`,
+	})
+	if err != nil {
+		t.Fatalf("canonical tshark aliases rejected: %v", err)
+	}
+	var payload struct {
+		Params map[string]any `json:"params"`
+	}
+	if err := json.Unmarshal([]byte(normalized.Payload), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload.Params["mode"] != "protocol-hierarchy" {
+		t.Fatalf("mode alias not normalized: %+v", payload.Params)
+	}
+	if fields, ok := payload.Params["fields"].([]any); !ok || len(fields) != 2 {
+		t.Fatalf("fields string not normalized: %+v", payload.Params["fields"])
+	}
+
+	manifest := &tools.Manifest{Tools: []tools.Tool{
+		{
+			Name:        "radare2",
+			InputSchema: json.RawMessage(`{"type":"object","required":["path","commands"],"properties":{"path":{"type":"string"},"commands":{"type":"array"}}}`),
+		},
+		{
+			Name:        "ghidra",
+			InputSchema: json.RawMessage(`{"type":"object","required":["path","functions"],"properties":{"path":{"type":"string"},"functions":{"type":"array"},"export":{"type":"string"}}}`),
+		},
+	}}
+	e = &Executor{Opts: ExecutorOptions{Tools: manifest}}
+	normalized, err = e.normalizeRunToolIntent(blackboard.Intent{
+		Kind:    "run_tool",
+		Payload: `{"tool":"radare2","params":{"path":"x","commands":"aaa; axt @ str.Correct_Serial_"}}`,
+	})
+	if err != nil {
+		t.Fatalf("radare2 command string rejected: %v", err)
+	}
+	payload.Params = nil
+	if err := json.Unmarshal([]byte(normalized.Payload), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if commands, ok := payload.Params["commands"].([]any); !ok || len(commands) != 2 {
+		t.Fatalf("radare2 commands not normalized: %+v", payload.Params["commands"])
+	}
+	normalized, err = e.normalizeRunToolIntent(blackboard.Intent{
+		Kind:    "run_tool",
+		Payload: `{"tool":"ghidra","params":{"path":"x","functions":"main,0x401000","export":"decompile"}}`,
+	})
+	if err != nil {
+		t.Fatalf("ghidra aliases rejected: %v", err)
+	}
+	payload.Params = nil
+	if err := json.Unmarshal([]byte(normalized.Payload), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if functions, ok := payload.Params["functions"].([]any); !ok || len(functions) != 2 {
+		t.Fatalf("ghidra functions not normalized: %+v", payload.Params["functions"])
+	}
+	if payload.Params["export"] != "pseudocode" {
+		t.Fatalf("ghidra export alias not normalized: %+v", payload.Params["export"])
+	}
 }
 
 func TestProcessProviderRunsClaimedIntent(t *testing.T) {
@@ -139,5 +201,56 @@ func TestIndexFileStoresFullArtifactMetadata(t *testing.T) {
 	}
 	if !strings.Contains(artifact.Metadata, "preview_bytes") || !strings.Contains(artifact.Metadata, "total_bytes") {
 		t.Fatalf("artifact metadata missing preview info: %s", artifact.Metadata)
+	}
+}
+
+func TestReadEvidenceRecordsMatchedTextAsFact(t *testing.T) {
+	board, err := blackboard.Open(filepath.Join(t.TempDir(), "read-evidence.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer board.Close()
+	pid := "p1"
+	if err := board.UpsertChallenge(blackboard.Challenge{PID: pid, Title: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := board.AddArtifact(blackboard.Artifact{
+		ArtifactID: "artifact-1", ChallengeID: pid, IntentID: 1, Kind: "tool_stdout",
+		Path: "data/tool-logs/1.stdout",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := board.AddArtifactChunk(blackboard.ArtifactChunk{
+		ArtifactID: "artifact-1", ChallengeID: pid, Ordinal: 0,
+		Text: "loop: imul ecx, ecx, 0x17cfb; cmp edx, 0x133",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	intentID, err := board.AddChallengeIntent(pid, "reason", "read_evidence",
+		`{"artifact_id":"artifact-1","query":"imul","limit":5}`, "read loop")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intent, ok, err := board.ClaimPending()
+	if err != nil || !ok {
+		t.Fatalf("claim: ok=%v err=%v", ok, err)
+	}
+	if intent.ID != intentID {
+		t.Fatalf("claimed intent %d want %d", intent.ID, intentID)
+	}
+	executor := &Executor{Board: board, Logger: slog.New(slog.NewTextHandler(io.Discard, nil))}
+	executor.executeReadEvidence(intent)
+	facts, err := board.ListFacts(pid, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, fact := range facts {
+		if strings.Contains(fact.Content, "imul ecx, ecx, 0x17cfb") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("read_evidence did not publish matched text: %+v", facts)
 	}
 }

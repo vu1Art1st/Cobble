@@ -422,8 +422,12 @@ func recoverOrphanedAgent(statePath, binaryPath string, logger *slog.Logger) err
 		}
 	}
 	if !ours {
-		logger.Warn("heartbeat pid is alive but does not belong to this agent", "pid", st.Pid)
-		return nil
+		pgid, pgErr := syscall.Getpgid(st.Pid)
+		if pgErr != nil || pgid != st.Pid {
+			logger.Warn("heartbeat pid is alive but does not belong to this agent", "pid", st.Pid)
+			return nil
+		}
+		logger.Warn("heartbeat pid exec'd but still owns the agent process group", "pid", st.Pid)
 	}
 	logger.Warn("terminating orphaned agent process group", "pid", st.Pid, "phase", st.Phase)
 	_ = syscall.Kill(-st.Pid, syscall.SIGTERM)

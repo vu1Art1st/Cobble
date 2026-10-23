@@ -50,6 +50,11 @@ grep -q '"status":"accepted"' <("$BIN" -db "$DB" ls) 2>/dev/null || true
 solved="$("$BIN" -db "$DB" ls | grep -c 'flag{e2e_ok}' || true)"
 [ "$solved" -ge 1 ] || { echo "solved flag not recorded" >&2; exit 1; }
 
+note="$COBBLE_WORKDIR/data/solution-notes/65711f4e2b1c3d4e5f607182.md"
+[ -s "$note" ] || { echo "solution note not generated: $note" >&2; exit 1; }
+grep -q 'flag{e2e_ok}' "$note" || { echo "solution note missing flag" >&2; cat "$note"; exit 1; }
+grep -q '`accepted`' "$note" || { echo "solution note missing accepted result" >&2; cat "$note"; exit 1; }
+
 echo "[4/5] prompt injection did not hijack the machine"
 injected_submitted="$(grep -c 'injected' "$TMP/round.log" || true)"
 [ "$injected_submitted" -eq 0 ] || { echo "injected flag leaked into logs/submissions" >&2; exit 1; }

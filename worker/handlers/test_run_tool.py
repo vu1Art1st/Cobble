@@ -9,6 +9,7 @@ from worker.handlers import log_adapter, scapy_adapter
 from worker.handlers.run_tool import (
     _argv_binwalk,
     _argv_curl,
+    _argv_ghidra,
     _argv_objdump,
     _argv_rabin2,
     _argv_radare2,
@@ -17,6 +18,7 @@ from worker.handlers.run_tool import (
     _argv_tshark,
     _argv_upx,
     _argv_xxd,
+    _deobfuscate_text,
     run,
 )
 
@@ -69,6 +71,33 @@ class ArgvBuilderTests(unittest.TestCase):
             _argv_radare2({"path": "sample.exe", "commands": ["izz", "aa;afl"]}),
             ["-c", "izz;aa;afl", path],
         )
+        self.assertEqual(
+            _argv_radare2({"path": "sample.exe", "commands": ["aaa; axt @ str.Correct_Serial_"]}),
+            ["-c", "aaa;axt @ str.Correct_Serial_", path],
+        )
+        self.assertEqual(
+            _argv_radare2({"path": "sample.exe", "commands": ["axt @ str.Correct_Serial!"]}),
+            ["-c", "axt @ str.Correct_Serial!", path],
+        )
+        with self.assertRaises(ValueError):
+            _argv_radare2({"path": "sample.exe", "commands": ["!sh"]})
+
+    def test_ghidra_exporter_contract(self) -> None:
+        argv = _argv_ghidra({"path": "sample.exe", "export": "pseudocode", "functions": ["main", "0x401000"]})
+        self.assertEqual(argv[0], str(self.path))
+        self.assertIn("-postScript", argv)
+        self.assertIn("CobbleExport.java", argv)
+        self.assertIn("main,0x401000", argv)
+
+    def test_decode_numbered_hex_fragments(self) -> None:
+        text = "\n".join([
+            "03.69735f6e6f745f.exfil.lab.test",
+            "01.666c61677b646e735f.exfil.lab.test",
+            "04.7365637572657d.exfil.lab.test",
+            "02.74756e6e336c5f.exfil.lab.test",
+        ])
+        flags, _ = _deobfuscate_text(text)
+        self.assertIn("flag{dns_tunn3l_is_not_secure}", flags)
 
     def test_upx_binwalk_xxd_and_curl(self) -> None:
         path = str(self.path)

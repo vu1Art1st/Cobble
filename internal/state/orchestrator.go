@@ -291,10 +291,13 @@ func (o *Orchestrator) applyPlanFor(allowedPID string, plan *gateway.ModelPlan) 
 				if err := o.Board.LinkFactToMatchingArtifacts(cv.PID, factID, flag); err != nil {
 					return err
 				}
+				if err := o.Board.LinkFactToSupportingFacts(cv.PID, factID, candidateEvidenceNeedles(flag)); err != nil {
+					return err
+				}
 			}
 		case "continue":
 			if len(cv.NewIntents) == 0 {
-				o.abandon(cv.PID, "model verdict continue without a next action")
+				_ = o.Board.AddFact(cv.PID, "model returned continue without an executable intent; replan with a concrete tool or evidence action", "planner", 0.9)
 				continue
 			}
 			ordered, err := orderIntents(cv.NewIntents)
@@ -347,6 +350,25 @@ func (o *Orchestrator) applyPlanFor(allowedPID string, plan *gateway.ModelPlan) 
 		})
 	}
 	return nil
+}
+
+func candidateEvidenceNeedles(flag string) []string {
+	flag = strings.TrimSpace(flag)
+	if flag == "" {
+		return nil
+	}
+	needles := []string{flag}
+	if start := strings.IndexByte(flag, '{'); start >= 0 && strings.HasSuffix(flag, "}") {
+		if body := flag[start+1 : len(flag)-1]; strings.TrimSpace(body) != "" {
+			needles = append(needles, body)
+		}
+	}
+	if start := strings.Index(flag, "::"); start >= 0 {
+		if body := flag[start+2:]; strings.TrimSpace(body) != "" {
+			needles = append(needles, body)
+		}
+	}
+	return needles
 }
 
 func orderIntents(intents []gateway.PlannedIntent) ([]gateway.PlannedIntent, error) {
@@ -444,12 +466,17 @@ func (o *Orchestrator) systemPrompt() string {
 		"- If you can express the next step as a short deterministic Python script, call python_script immediately; do not keep varying another tool's parameters.",
 		"- python_script is a general compute primitive: use it for parsing, decoding, arithmetic, field transformation, and custom file formats.",
 		"- python_script exposes bundled tools through PATH, COBBLE_TOOL_ROOT, and `from cobble_runtime import tool_path`; use tool_path for subprocess calls.",
+		"- radare2 params are {path, commands}; commands may be a string or an array, and common seek/grep syntax such as `axt @ str.Name` is allowed.",
+		"- ghidra params are {path, functions:[...], export:\"pseudocode\"|\"xrefs\"|\"strings\"|\"signatures\"}; use it after radare2 metadata/strings are insufficient.",
 		"- tshark params are canonical structured params only: path, mode, display_filter, fields, frame_range, dest, limit. Raw args are rejected.",
 		"- If tshark succeeds but the result is empty or not useful, inspect the returned diagnostics/sample_rows and optimize the structured filter/fields yourself.",
 		"- Tool result status values are ok, empty_output, tool_error, or schema_error. empty_output means the command ran; it is not proof that the hypothesis is wrong.",
 		"- A missing specialized tool is not a reason to abandon; check whether python_script can solve the step first.",
 		"- After extracting an archive, use the extracted file path from the high-value evidence facts; never pass the original archive to a capture parser.",
 		"- Only propose candidate_flags after a flag-shaped value appears literally in observed tool evidence.",
+		"- Never verify a flag by printing a guessed candidate from a model-authored script. Circular evidence is rejected; the tool output must independently derive the candidate from challenge bytes.",
+		"- For serial/key checkers, recover the full transformation, including generated digits or per-character steps, and compute the expected input for the supplied name; partial constants are not enough.",
+		"- If the platform rejects a candidate, treat it as disproven and change the derivation method instead of resubmitting it.",
 		"- The challenge's explicit flag format is authoritative; otherwise known formats are flag{...} and poa::...",
 		"- Keep reasoning under 120 words; keep payloads small and precise.",
 	}

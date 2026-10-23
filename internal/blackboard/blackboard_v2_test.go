@@ -412,3 +412,40 @@ func TestEvidenceGraphLinksFactToRawChunk(t *testing.T) {
 		t.Fatalf("unexpected edges: %+v err=%v", edges, err)
 	}
 }
+
+func TestEvidenceGraphCopiesEdgesFromSupportingToolFact(t *testing.T) {
+	b, err := Open(filepath.Join(t.TempDir(), "evidence-copy.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	pid := "65711f4e2b1c3d4e5f607182"
+	if _, err := b.AddArtifact(Artifact{
+		ArtifactID: "artifact-tool", ChallengeID: pid, IntentID: 3, Kind: "tool_stdout",
+		Path: "data/tool-logs/3.stdout", SHA256: "def", Bytes: 128,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	toolFact, err := b.AddFactReturningID(pid, "tool python_script decoded flag-like strings: flag{derived}", "intent#3", 0.7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.LinkFactToArtifacts(pid, toolFact, 3); err != nil {
+		t.Fatal(err)
+	}
+	candidateFact, err := b.AddFactReturningID(pid, "candidate flag: flag{derived}", "model", 0.9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.LinkFactToSupportingFacts(pid, candidateFact, []string{"flag{derived}"}); err != nil {
+		t.Fatal(err)
+	}
+	linked, err := b.FactHasEvidence(candidateFact)
+	if err != nil || !linked {
+		t.Fatalf("candidate fact did not inherit evidence: linked=%v err=%v", linked, err)
+	}
+	edges, err := b.ListEvidenceEdges(pid, candidateFact, 10)
+	if err != nil || len(edges) != 1 || edges[0].ArtifactID != "artifact-tool" {
+		t.Fatalf("unexpected inherited edges: %+v err=%v", edges, err)
+	}
+}
