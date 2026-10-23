@@ -59,6 +59,24 @@ func (solvedPlatform) SubmitFlag(_ context.Context, _, _ string) (*platform.Subm
 	return nil, errors.New("unexpected submit")
 }
 
+type detailFailurePlatform struct{}
+
+func (detailFailurePlatform) ListChallenges(context.Context) ([]platform.Problem, error) {
+	return []platform.Problem{{PID: "65711f4e2b1c3d4e5f607182", Title: "detail failure", Score: 100}}, nil
+}
+
+func (detailFailurePlatform) ChallengeDetail(_ context.Context, _ string) (*platform.ChallengeDetail, error) {
+	return nil, errors.New("detail unavailable")
+}
+
+func (detailFailurePlatform) DownloadAttachment(_ context.Context, _, _ string) (string, error) {
+	return "", errors.New("unexpected download")
+}
+
+func (detailFailurePlatform) SubmitFlag(_ context.Context, _, _ string) (*platform.SubmitResult, error) {
+	return nil, errors.New("unexpected submit")
+}
+
 const goodPlan = `{"reasoning":"triage all four","challenges":[
  {"pid":"65711f4e2b1c3d4e5f607182","verdict":"continue","new_intents":[
    {"direction":"explore","kind":"run_tool","payload":{"tool":"file","params":{}},"rationale":"identify binary"}]},
@@ -499,6 +517,82 @@ func TestFetchRoundRestoresPlatformSolvedState(t *testing.T) {
 	}
 	if done, err := m.allSubmittableAccepted(details); err != nil || !done {
 		t.Fatalf("restored solved round not terminal: done=%v err=%v", done, err)
+	}
+}
+
+func TestFetchRoundPersistsDetailFailure(t *testing.T) {
+	b, err := blackboard.Open(filepath.Join(t.TempDir(), "bb.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	m := &Machine{
+		Platform: detailFailurePlatform{}, Board: b,
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Cfg:    MachineConfig{Workdir: t.TempDir()},
+	}
+
+	inputs, details, err := m.fetchRound(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	pid := "65711f4e2b1c3d4e5f607182"
+	if len(inputs) != 0 || len(details) != 0 {
+		t.Fatalf("failed detail leaked into active inputs: inputs=%d details=%d", len(inputs), len(details))
+	}
+	failed, err := b.ListChallengesByStatus("detail_failed")
+	if err != nil || len(failed) != 1 || failed[0].PID != pid || failed[0].AbandonReason != "detail unavailable" {
+		t.Fatalf("detail failure not persisted: failed=%+v err=%v", failed, err)
+	}
+}
+
+func TestBootstrapPersistsFailureState(t *testing.T) {
+	model := &fakeModel{err: errors.New("model unavailable")}
+	o := newTestOrchestrator(t, gateway.NewBudget(1000), model)
+	if err := o.Bootstrap(context.Background(), testChallenges[:1]); err == nil {
+		t.Fatal("bootstrap model error was swallowed")
+	}
+	failed, err := o.Board.ListChallengesByStatus("bootstrap_failed")
+	if err != nil || len(failed) != 1 || failed[0].PID != testChallenges[0].PID {
+		t.Fatalf("bootstrap failure not persisted: failed=%+v err=%v", failed, err)
+	}
+}
+
+func TestReasonParallelPrefersHigherScore(t *testing.T) {
+	var order []string
+	model := &fakeModel{planFunc: func(system, user string) string {
+		for _, input := range testChallenges[:2] {
+			if strings.Contains(user, input.Title) {
+				order = append(order, input.PID)
+				return `{"reasoning":"continue","challenges":[{"pid":"` + input.PID + `","verdict":"continue","new_intents":[]}]}`
+			}
+		}
+		return `{"reasoning":"none","challenges":[]}`
+	}}
+	o := newTestOrchestrator(t, gateway.NewBudget(1000), model)
+	low := testChallenges[0]
+	high := testChallenges[1]
+	high.Score = low.Score + 100
+	for _, input := range []ChallengeInput{low, high} {
+		if err := o.Board.UpsertChallenge(challengeRecord(input)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	inputs := map[string]ChallengeInput{low.PID: low, high.PID: high}
+	details := map[string]*platform.ChallengeDetail{
+		low.PID:  {PID: low.PID, EnableSubmitFlag: true},
+		high.PID: {PID: high.PID, EnableSubmitFlag: true},
+	}
+	m := &Machine{
+		Board: o.Board, Orch: o,
+		Cfg: MachineConfig{ParallelReasons: 1, MaxReasonPerRound: 2},
+	}
+	reasons := 0
+	if _, err := m.reasonParallel(context.Background(), inputs, details, &reasons, map[string]int{}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if len(order) != 2 || order[0] != high.PID || order[1] != low.PID {
+		t.Fatalf("reason order=%v; want high score first", order)
 	}
 }
 

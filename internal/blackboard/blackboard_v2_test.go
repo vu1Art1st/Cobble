@@ -265,6 +265,37 @@ func TestSubmissionDedupOnlyUsesDefinitiveOutcomes(t *testing.T) {
 	}
 }
 
+func TestChallengeStatusTransitions(t *testing.T) {
+	b, err := Open(filepath.Join(t.TempDir(), "transitions.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	pid := "65711f4e2b1c3d4e5f607182"
+	if err := b.UpsertChallenge(Challenge{PID: pid, Title: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.MarkChallenge(pid, "bootstrap_failed", "model error"); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.UpsertChallenge(Challenge{PID: pid, Title: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	c, ok, err := b.GetChallenge(pid)
+	if err != nil || !ok || c.Status != "active" {
+		t.Fatalf("recoverable failure did not reactivate: ok=%v challenge=%+v err=%v", ok, c, err)
+	}
+	if err := b.MarkChallenge(pid, "solved", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := b.MarkChallenge(pid, "abandoned", "late"); err == nil {
+		t.Fatal("solved challenge regressed to abandoned")
+	}
+	if err := b.MarkChallenge(pid, "invalid", ""); err == nil {
+		t.Fatal("invalid challenge status accepted")
+	}
+}
+
 func TestIntentDAGWaitsForDependencyAndSurvivesRestart(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dag.db")
 	b, err := Open(path)

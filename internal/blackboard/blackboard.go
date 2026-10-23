@@ -1052,6 +1052,7 @@ func (b *Blackboard) UpsertChallenge(c Challenge) error {
 		ON CONFLICT(pid) DO UPDATE SET
 			title=excluded.title, type=excluded.type, score=excluded.score,
 			secondary_types=excluded.secondary_types, type_confidence=excluded.type_confidence,
+			status=CASE WHEN challenges.status IN ('detail_failed','bootstrap_failed') THEN 'active' ELSE challenges.status END,
 			updated_at=excluded.updated_at`,
 		c.PID, c.Title, c.Type, c.Score, c.SecondaryTypes, c.TypeConfidence, now, now)
 	return err
@@ -1093,9 +1094,29 @@ func (b *Blackboard) GetChallenge(pid string) (Challenge, bool, error) {
 	return c, true, nil
 }
 
-// MarkChallenge updates a challenge status (solved/abandoned/expired).
+var challengeStatusTransitions = map[string]map[string]bool{
+	"active":           {"active": true, "solved": true, "abandoned": true, "expired": true, "detail_failed": true, "bootstrap_failed": true},
+	"detail_failed":    {"active": true, "expired": true},
+	"bootstrap_failed": {"active": true, "abandoned": true, "expired": true},
+	"solved":           {"solved": true},
+	"abandoned":        {"abandoned": true},
+	"expired":          {"expired": true},
+}
+
+// MarkChallenge moves a challenge through its bounded lifecycle.
 func (b *Blackboard) MarkChallenge(pid, status, reason string) error {
-	_, err := b.db.Exec(`UPDATE challenges SET status=?, abandon_reason=?, updated_at=? WHERE pid=?`, status, reason, time.Now().Unix(), pid)
+	if _, ok := challengeStatusTransitions[status]; !ok {
+		return fmt.Errorf("blackboard: invalid challenge status %q", status)
+	}
+	var current string
+	err := b.db.QueryRow(`SELECT status FROM challenges WHERE pid=?`, pid).Scan(&current)
+	if err != nil {
+		return err
+	}
+	if !challengeStatusTransitions[current][status] {
+		return fmt.Errorf("blackboard: invalid challenge transition %q -> %q for %s", current, status, pid)
+	}
+	_, err = b.db.Exec(`UPDATE challenges SET status=?, abandon_reason=?, updated_at=? WHERE pid=?`, status, reason, time.Now().Unix(), pid)
 	return err
 }
 

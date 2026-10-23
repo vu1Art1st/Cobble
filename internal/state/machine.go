@@ -324,6 +324,20 @@ func (m *Machine) fetchRound(ctx context.Context) (map[string]ChallengeInput, ma
 		detail, err := m.Platform.ChallengeDetail(ctx, p.PID)
 		if err != nil {
 			m.Logger.Warn("detail failed", "pid", p.PID, "err", err)
+			labels := classifyLabels(p.Tags, p.Title, "")
+			input := ChallengeInput{
+				PID: p.PID, Title: p.Title, Type: labels.Primary, Score: p.Score,
+				Tags: p.Tags, Summary: p.Title,
+			}
+			if err := m.Board.UpsertChallenge(challengeRecord(input)); err != nil {
+				return nil, nil, err
+			}
+			if err := m.Board.MarkChallenge(p.PID, "detail_failed", err.Error()); err != nil {
+				return nil, nil, err
+			}
+			if m.Session != nil {
+				_ = m.Session.Append("challenge/detail_failed", p.PID, map[string]any{"error": err.Error()})
+			}
 			continue
 		}
 		labels := classifyLabels(detail.Tags, detail.Title, detail.Description)
@@ -509,6 +523,12 @@ func (m *Machine) reasonParallel(ctx context.Context, inputs map[string]Challeng
 		}
 		candidates = append(candidates, input)
 	}
+	sort.Slice(candidates, func(i, j int) bool {
+		if candidates[i].Score != candidates[j].Score {
+			return candidates[i].Score > candidates[j].Score
+		}
+		return candidates[i].PID < candidates[j].PID
+	})
 	remaining := m.Cfg.MaxReasonPerRound - *reasons
 	if remaining <= 0 {
 		return false, nil
@@ -528,10 +548,10 @@ func (m *Machine) reasonParallel(ctx context.Context, inputs map[string]Challeng
 		mu.Lock()
 		*reasons++
 		mu.Unlock()
+		sem <- struct{}{}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			sem <- struct{}{}
 			defer func() { <-sem }()
 			m.beat("reason", 0)
 			if err := m.reasonWithRecovery(ctx, input, recoveryAttempts); err != nil {

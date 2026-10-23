@@ -109,6 +109,11 @@ func (o *Orchestrator) Bootstrap(ctx context.Context, challenges []ChallengeInpu
 				if o.Logger != nil {
 					o.Logger.Warn("bootstrap challenge failed", "pid", ch.PID, "err", err)
 				}
+				if !gateway.IsTotalBudgetExhausted(err) {
+					if markErr := o.Board.MarkChallenge(ch.PID, "bootstrap_failed", err.Error()); markErr != nil && o.Logger != nil {
+						o.Logger.Warn("bootstrap failure state not persisted", "pid", ch.PID, "err", markErr)
+					}
+				}
 				mu.Lock()
 				if firstErr == nil {
 					firstErr = err
