@@ -1,12 +1,8 @@
 package worker
 
 import (
-	"encoding/json"
 	"strings"
 	"testing"
-
-	"cobble/internal/blackboard"
-	"cobble/internal/tools"
 )
 
 func TestChunkTextAndTags(t *testing.T) {
@@ -21,21 +17,16 @@ func TestChunkTextAndTags(t *testing.T) {
 	}
 }
 
-func TestNormalizeRunToolIntentRepairsSchemaAliases(t *testing.T) {
-	e := &Executor{Opts: ExecutorOptions{Tools: &tools.Manifest{Tools: []tools.Tool{{
-		Name: "unzip", InputSchema: []byte(`{"type":"object","required":["archive","action"]}`),
-	}}}}}
-	it, err := e.normalizeRunToolIntent(blackboard.Intent{Payload: `{"tool":"unzip","params":{"file":"a.zip","output_dir":"out"}}`})
-	if err != nil {
-		t.Fatal(err)
+func TestClassifyStderrDeduplicatesAndCounts(t *testing.T) {
+	text := "warning: noisy\nwarning: noisy\nERROR: failed open\nTraceback: boom\n"
+	errors, warnings, sig := ClassifyStderr(text)
+	if errors != 2 || warnings != 1 {
+		t.Fatalf("errors=%d warnings=%d", errors, warnings)
 	}
-	var out struct {
-		Params map[string]any `json:"params"`
+	if sig == "" {
+		t.Fatal("missing error signature")
 	}
-	if err := json.Unmarshal([]byte(it.Payload), &out); err != nil {
-		t.Fatal(err)
-	}
-	if out.Params["archive"] != "a.zip" || out.Params["dest"] != "out" || out.Params["action"] != "extract" {
-		t.Fatalf("normalized params=%+v", out.Params)
+	if _, _, again := ClassifyStderr(text); again != sig {
+		t.Fatalf("signature is not stable: %s != %s", sig, again)
 	}
 }

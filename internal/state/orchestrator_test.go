@@ -265,6 +265,23 @@ func TestRoundClockPhases(t *testing.T) {
 	}
 }
 
+func TestRoundClockUsesFixedDeadlineAcrossRestart(t *testing.T) {
+	deadline := time.Now().Add(40 * time.Minute)
+	c := NewRoundClockUntil(deadline, 90*time.Minute, 5*time.Minute)
+	if !c.Deadline.Equal(deadline) {
+		t.Fatalf("deadline=%s want %s", c.Deadline, deadline)
+	}
+	if got := c.Remaining(deadline.Add(-10 * time.Minute)); got != 10*time.Minute {
+		t.Fatalf("remaining=%s want 10m", got)
+	}
+	if p := c.PhaseAt(deadline.Add(-4 * time.Minute)); p != PhaseWrapUp {
+		t.Fatalf("phase=%s want wrapup", p)
+	}
+	if p := c.PhaseAt(deadline); p != PhaseEnded {
+		t.Fatalf("phase=%s want ended", p)
+	}
+}
+
 func TestChallengeBlockIncludesExplicitFlagFormat(t *testing.T) {
 	o := newTestOrchestrator(t, gateway.NewBudget(1000), &fakeModel{})
 	ch := ChallengeInput{PID: "p1", Title: "poa", Type: "misc", Summary: "solve it", FlagRules: "Use exactly this submission format: poa::xxxx"}

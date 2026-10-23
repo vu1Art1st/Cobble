@@ -20,6 +20,7 @@ import (
 	"cobble/internal/harness"
 	"cobble/internal/mcp"
 	"cobble/internal/platform"
+	"cobble/internal/selfheal"
 	"cobble/internal/skills"
 	"cobble/internal/state"
 	"cobble/internal/tools"
@@ -279,6 +280,18 @@ func main() {
 				roundDuration = time.Duration(secs) * time.Second
 			}
 		}
+		roundDeadline := time.Time{}
+		if raw := strings.TrimSpace(os.Getenv("COBBLE_ROUND_DEADLINE")); raw != "" {
+			deadline, parseErr := time.Parse(time.RFC3339Nano, raw)
+			if parseErr != nil {
+				logger.Error("invalid round deadline", "err", parseErr)
+				os.Exit(2)
+			}
+			roundDeadline = deadline
+			if remaining := time.Until(deadline); remaining > 0 && remaining < roundDuration {
+				roundDuration = remaining
+			}
+		}
 		sessionID := fmt.Sprintf("round-%d", time.Now().UnixNano())
 		sessionLog, err := harness.OpenSessionLog(filepath.Join(workdir, "data", "sessions", sessionID, "events.jsonl"))
 		if err != nil {
@@ -287,6 +300,19 @@ func main() {
 		}
 		defer sessionLog.Close()
 		progress := harness.NewProgress()
+		hb := state.New(*statePath, version)
+		if roundDeadline.IsZero() {
+			roundDeadline = time.Now().Add(roundDuration)
+		}
+		if err := hb.SetRoundDeadline(roundDeadline); err != nil {
+			logger.Warn("set heartbeat deadline", "err", err)
+		}
+		if requeued, failed, err := bb.RecoverRunningIntents(*maxAttempts); err != nil {
+			logger.Error("recover running intents", "err", err)
+			os.Exit(1)
+		} else if requeued > 0 || failed > 0 {
+			logger.Warn("recovered stranded intents", "requeued", requeued, "failed", failed)
+		}
 		maxOutputTokens := 131072
 		if v := os.Getenv("COBBLE_MAX_OUTPUT_TOKENS"); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -297,14 +323,15 @@ func main() {
 			Platform: pc,
 			Board:    bb,
 			Orch: &state.Orchestrator{
-				Board:    bb,
-				Model:    gw,
-				Budget:   budget,
-				Skills:   skillManifest,
-				Tools:    toolManifest,
-				Logger:   logger,
-				Session:  sessionLog,
-				Progress: progress,
+				Board:     bb,
+				Model:     gw,
+				Budget:    budget,
+				Skills:    skillManifest,
+				Tools:     toolManifest,
+				Logger:    logger,
+				Session:   sessionLog,
+				Progress:  progress,
+				Heartbeat: hb,
 
 				MaxOutputTokens: maxOutputTokens,
 			},
@@ -319,16 +346,17 @@ func main() {
 				Logger:  logger,
 			},
 			Cfg: state.MachineConfig{
-				Workdir:              workdir,
-				RoundDuration:        roundDuration,
-				WrapUpLead:           5 * time.Minute,
-				PollInterval:         2 * time.Second,
-				MaxReasonPerRound:    64,
-				MaxIdleReasonRetries: 2,
+				Workdir:           workdir,
+				RoundDuration:     roundDuration,
+				RoundDeadline:     roundDeadline,
+				WrapUpLead:        5 * time.Minute,
+				PollInterval:      2 * time.Second,
+				MaxReasonPerRound: 64,
 			},
-			Logger:   logger,
-			Session:  sessionLog,
-			Progress: progress,
+			Logger:    logger,
+			Session:   sessionLog,
+			Progress:  progress,
+			Heartbeat: hb,
 		}
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
 		defer stop()
@@ -337,10 +365,59 @@ func main() {
 			os.Exit(1)
 		}
 
+	case "selfheal":
+		if fs.NArg() != 2 || fs.Arg(1) != "run" {
+			fmt.Fprintln(os.Stderr, "usage: cobble [-flags] selfheal run")
+			os.Exit(2)
+		}
+		agentArgs := []string{
+			"-db", *dbPath,
+			"-state", *statePath,
+			"-worker", *workerPath,
+			"-tools", *toolsPath,
+			"-skills", *skillsPath,
+			"-python", *interpreter,
+			"-poll", pollEvery.String(),
+			"-worker-timeout", wTimeout.String(),
+			"-mem-limit", fmt.Sprint(*memLimitMB),
+			"-cpu-limit", fmt.Sprint(*cpuSeconds),
+			"-max-attempts", fmt.Sprint(*maxAttempts),
+			"run",
+		}
+		cfg, err := selfheal.ConfigFromEnv(agentArgs)
+		if err != nil {
+			logger.Error("selfheal config", "err", err)
+			os.Exit(1)
+		}
+		cfg.DBPath = *dbPath
+		cfg.StatePath = *statePath
+		cfg.BinaryPath = selfExecutable()
+		cfg.Logger = logger
+		supervisor, err := selfheal.New(cfg)
+		if err != nil {
+			logger.Error("selfheal init", "err", err)
+			os.Exit(1)
+		}
+		defer supervisor.Close()
+		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+		defer stop()
+		if err := supervisor.Run(ctx); err != nil {
+			logger.Error("selfheal run", "err", err)
+			os.Exit(1)
+		}
+
 	default:
 		fmt.Fprintf(os.Stderr, "unknown subcommand %q\n", fs.Arg(0))
 		os.Exit(2)
 	}
+}
+
+func selfExecutable() string {
+	p, err := os.Executable()
+	if err != nil {
+		return os.Args[0]
+	}
+	return p
 }
 
 // skillsPathFlag returns the -skills flag value (defaults to skills/manifest.json).
@@ -478,6 +555,7 @@ func handleIntent(ctx context.Context, logger *slog.Logger, bb *blackboard.Black
 	case res.TimedOut:
 		msg := "worker timeout after " + o.workerWait.String()
 		logger.Warn("worker timed out", "id", it.ID, "attempt", it.Attempts, "stderr_tail", tail(res.Stderr, 400))
+		recordFailedToolRun(logger, bb, it, toolName, res, 124)
 		if it.Attempts >= o.maxAttempts {
 			if err := bb.FailIntent(it.ID, msg); err != nil {
 				logger.Error("fail intent", "id", it.ID, "err", err)
@@ -488,6 +566,7 @@ func handleIntent(ctx context.Context, logger *slog.Logger, bb *blackboard.Black
 
 	case res.Err != nil:
 		logger.Error("worker failed", "id", it.ID, "attempt", it.Attempts, "err", res.Err, "stderr_tail", tail(res.Stderr, 400))
+		recordFailedToolRun(logger, bb, it, toolName, res, 1)
 		if err := bb.FailIntent(it.ID, res.Err.Error()); err != nil {
 			logger.Error("fail intent", "id", it.ID, "err", err)
 		}
@@ -500,6 +579,19 @@ func handleIntent(ctx context.Context, logger *slog.Logger, bb *blackboard.Black
 		if it.Kind == "run_tool" {
 			recordToolRun(logger, bb, it, toolName, res)
 		}
+	}
+}
+
+func recordFailedToolRun(logger *slog.Logger, bb *blackboard.Blackboard, it blackboard.Intent, toolName string, res worker.RunResult, exitCode int) {
+	if it.Kind != "run_tool" {
+		return
+	}
+	if err := bb.RecordToolRun(blackboard.ToolRun{
+		ChallengeID: it.ChallengeID, IntentID: it.ID, Tool: toolName, ExitCode: exitCode,
+		StderrBytes: int64(len(res.Stderr)), StderrErrorCount: res.StderrErrors,
+		StderrWarningCount: res.StderrWarnings, ErrorSignature: res.ErrorSignature,
+	}); err != nil {
+		logger.Error("record failed tool run", "id", it.ID, "err", err)
 	}
 }
 
@@ -521,14 +613,17 @@ func recordToolRun(logger *slog.Logger, bb *blackboard.Blackboard, it blackboard
 		toolName = r.Tool
 	}
 	if err := bb.RecordToolRun(blackboard.ToolRun{
-		ChallengeID: it.ChallengeID,
-		IntentID:    it.ID,
-		Tool:        toolName,
-		ExitCode:    r.ExitCode,
-		StdoutBytes: r.StdoutBytes,
-		StderrBytes: r.StderrBytes,
-		RSSKB:       r.RSSKB,
-		DurationMS:  r.DurationMS,
+		ChallengeID:        it.ChallengeID,
+		IntentID:           it.ID,
+		Tool:               toolName,
+		ExitCode:           r.ExitCode,
+		StdoutBytes:        r.StdoutBytes,
+		StderrBytes:        r.StderrBytes,
+		StderrErrorCount:   res.StderrErrors,
+		StderrWarningCount: res.StderrWarnings,
+		ErrorSignature:     res.ErrorSignature,
+		RSSKB:              r.RSSKB,
+		DurationMS:         r.DurationMS,
 	}); err != nil {
 		logger.Error("record tool run", "id", it.ID, "err", err)
 	}

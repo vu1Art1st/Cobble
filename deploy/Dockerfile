@@ -20,8 +20,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && dpkg -i /tmp/r2.deb && rm /tmp/r2.deb
 
 COPY pyproject.toml /tmp/pyproject.toml
+# This container is the minimal build profile. The complete Python 3.12
+# offline pack is defined in tools/python-requirements.txt.
 RUN pip3 install --no-cache-dir --break-system-packages \
-        "scapy==2.6.1" "pycryptodome==3.21.0" "gmpy2==2.2.1" "beautifulsoup4==4.12.3" \
+        "scapy==2.8.0" "pycryptodome==4.1.0" "gmpy2==2.3.2" "beautifulsoup4==4.15.0" \
     && rm /tmp/pyproject.toml
 
 COPY --from=build /out/cobble /app/bin/cobble

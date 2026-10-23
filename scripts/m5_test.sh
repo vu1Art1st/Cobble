@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# M5 native: binary size, idle RSS, 10 consecutive rounds, daemon crash
-# recovery (kill -9 + supervisor restart + submission dedup), token usage.
+# M5 native: binary size, idle RSS, 10 consecutive rounds, self-heal crash
+# recovery (kill -9 + same-deadline restart + submission dedup), token usage.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
@@ -66,28 +66,29 @@ done
 echo "  peak control-plane RSS over 10 rounds: ${PEAK_RSS}KB"
 [ "$PEAK_RSS" -lt 102400 ] || { echo "control plane RSS drifted: ${PEAK_RSS}KB" >&2; exit 1; }
 
-echo "[5/6] daemon crash recovery (kill -9 mid-round, supervisor restarts)"
+echo "[5/6] self-heal crash recovery (kill -9 mid-round, same round restarts)"
 SUP_DB="$TMP/daemon.db"
 COBBLE_BIN="$BIN" COBBLE_DB="$SUP_DB" COBBLE_STATE="$TMP/daemon-state.json" \
-COBBLE_LOG="$TMP/supervisor.log" COBBLE_HEARTBEAT_TIMEOUT=120 \
+COBBLE_SELFHEAL_LOG_DIR="$TMP/selfheal" COBBLE_HEARTBEAT_TIMEOUT=120s \
+COBBLE_SELFHEAL_POLL_INTERVAL=100ms COBBLE_SELFHEAL_DIAGNOSE=0 \
   bash deploy/run-native.sh 2>"$TMP/supervisor.log" &
 SUP_PID=$!
 sleep 3
+SELFHEAL_RSS_KB="$(ps -o rss= -p "$SUP_PID" | tr -d ' ')"
+echo "  self-heal supervisor RSS: ${SELFHEAL_RSS_KB}KB"
+[ "${SELFHEAL_RSS_KB:-999999}" -lt 51200 ] || { echo "self-heal RSS too high: ${SELFHEAL_RSS_KB}KB" >&2; kill "$SUP_PID" 2>/dev/null || true; exit 1; }
 # kill -9 the supervised cobble process (crash simulation)
-AGENT_PID="$(pgrep -f "$BIN -db $SUP_DB" | head -1 || true)"
-if [ -z "$AGENT_PID" ]; then
-  AGENT_PID="$(pgrep -P "$SUP_PID" || true | head -1)"
-fi
+AGENT_PID="$(pgrep -P "$SUP_PID" 2>/dev/null | head -1 || true)"
 [ -n "$AGENT_PID" ] || { echo "supervised agent not found" >&2; kill "$SUP_PID"; exit 1; }
 kill -9 "$AGENT_PID"
-# wait for the supervisor to restart the agent and run more rounds
-sleep 30
-if ! grep -q "rc=137" "$TMP/supervisor.log"; then
-  echo "supervisor did not record the crash:"; cat "$TMP/supervisor.log"; kill "$SUP_PID"; exit 1
+# Wait for the self-heal supervisor to create an incident and restart.
+sleep 15
+if ! grep -q "selfheal incident detected" "$TMP/supervisor.log"; then
+  echo "self-heal did not record the crash:"; cat "$TMP/supervisor.log"; kill "$SUP_PID" 2>/dev/null || true; exit 1
 fi
-restarts_after_crash="$(awk '/rc=137/{seen=1; next} seen && /starting cobble round/{n++} END{print n+0}' "$TMP/supervisor.log")"
-if [ "${restarts_after_crash:-0}" -lt 1 ]; then
-  echo "supervisor did not restart the agent after crash:"; cat "$TMP/supervisor.log"; kill "$SUP_PID"; exit 1
+starts="$(grep -c "agent child started" "$TMP/supervisor.log" || true)"
+if [ "${starts:-0}" -lt 2 ]; then
+  echo "self-heal did not restart the agent after crash:"; cat "$TMP/supervisor.log"; kill "$SUP_PID" 2>/dev/null || true; exit 1
 fi
 kill -TERM "$SUP_PID" 2>/dev/null || true
 sleep 1

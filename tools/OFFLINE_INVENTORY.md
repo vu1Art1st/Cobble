@@ -36,13 +36,53 @@ tools/bin/go build -o bin/cobble ./cmd/cobble
 | ExifTool | 12.40 | `tools/rootfs/usr/bin/exiftool` |
 | ZBar | 0.23.92 | `tools/rootfs/usr/bin/zbarimg` |
 
-Python 额外包：
+### Python 3.12 离线库
 
-- `pycryptodome 4.1.0`
-- `gmpy2 2.3.2`
-- `scapy 2.8.0`
-- `beautifulsoup4 4.15.0`
-- `r2pipe 2.1.0`
+直接依赖定义在 [`python-requirements.txt`](python-requirements.txt)，完整精确锁在
+[`python-freeze.txt`](python-freeze.txt)。安装后的 `tools/python` 约 1.7 GB，
+正式比赛运行时不需要联网或执行 pip。
+
+| 分类 | 主要直接依赖 |
+| --- | --- |
+| 基础 / Web | `beautifulsoup4 4.15.0`、`soupsieve 3.0.4`、`requests 2.34.2`、`lxml 6.1.3`、`httpx 0.28.1`、`aiohttp 3.14.5`、`PyJWT 2.15.1`、`websocket-client 1.9.2`、`websockets 17.3`、`html5lib 1.1`、`tldextract 5.4.0`、`dnspython 2.9.0` |
+| PWN / REV | `scapy 2.8.0`、`r2pipe 2.1.0`、`pwntools 4.15.0`、`z3-solver 4.15.4.0`、`pyelftools 0.33`、`capstone 5.0.9`、`unicorn 2.1.2`、`ropper 1.13.13`、`ROPGadget 7.7`、`lief 1.0.0`、`keystone-engine 0.9.2`、`qiling 1.4.6`、`frida 17.24.3`、`androguard 4.1.4`、`pefile 2024.8.26`、`bitstring 5.0.0`、`construct 2.10.70` |
+| Crypto | `pycryptodome 4.1.0`、`gmpy2 2.3.2`、`cryptography 50.0.2`、`sympy 1.14.0`、`numpy 2.5.4`、`scipy 1.18.1`、`ecdsa 0.19.2`、`primefac 2.0.12`、`xortool 1.1.0`、`fpylll 0.6.4`、`cypari2 2.2.4` |
+| Forensics / Stego | `Pillow 13.0.0`、`opencv-python-headless 5.0.0.93`、`matplotlib 3.11.2`、`imageio 2.38.1`、`ExifRead 3.5.1`、`piexif 1.1.3`、`pypdf 6.21.2`、`PyMuPDF 2.0`、`python-magic 0.4.27`、`yara-python 4.5.4`、`pytsk3 20260715`、`oletools 0.60.2`、`qrcode 8.2`、`pyzbar 0.1.9` |
+| Python 字节码 | `xdis 6.1.8`、`uncompyle6 3.9.3`、`decompyle3 3.9.3` |
+
+当前明确不纳入基础镜像的能力：
+
+| 能力 | 未安装包 | 说明 |
+| --- | --- | --- |
+| 音频隐写 / 音频分析 | `librosa`、`numba`、`llvmlite`、`soundfile`、`pydub`、`mutagen` | 会额外引入约 200 MB 级依赖和 Numba JIT 内存峰值 |
+| 内存取证 | `volatility3` | 磁盘占用小，但处理大内存镜像时运行内存不可控 |
+| 符号执行 | `angr`、`claripy` | 依赖树大，且最新版对 `z3-solver` 版本有独立约束 |
+
+保留 `pytsk3` 用于磁盘镜像取证，保留 `z3-solver` 用于约束求解，但它们不等同于
+`volatility3` 或 `angr`。
+
+#### 兼容性决策
+
+- `capstone` 固定为 `5.0.9`，避免解析到预发布版本。
+- `Qiling 1.4.6` 本体及核心依赖可用；未安装 `python-fx`，因为它强制
+  `Pillow<11`，且只服务于 Qiling 的交互界面/示例。`pip check` 会提示该声明依赖
+  缺失，但这不影响当前核心运行路径。
+- `pyzbar` 通过 `tools/rootfs/usr/lib/x86_64-linux-gnu/libzbar.so` 符号链接定位
+  可重定位的 `libzbar`。
+- `ropper -> filebytes`、`xortool -> docopt`、`oletools -> pcodedmp` 的小型源码
+  依赖已在构建期完成 wheel 构建和安装。
+
+#### 重建与验证
+
+仅在构建/更新离线包时执行：
+
+```bash
+source tools/env.sh
+tools/install_python_packages.sh
+tools/bin/cobble-toolcheck
+```
+
+`install_python_packages.sh` 需要联网；正式运行和 `cobble-toolcheck` 不需要联网。
 
 ## 打包与部署
 

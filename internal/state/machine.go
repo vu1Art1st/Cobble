@@ -32,28 +32,28 @@ type PlatformClient interface {
 
 // MachineConfig configures the round machine.
 type MachineConfig struct {
-	Workdir              string
-	RoundDuration        time.Duration
-	WrapUpLead           time.Duration
-	PollInterval         time.Duration
-	MaxReasonPerRound    int
-	MaxIdleReasonRetries int
+	Workdir           string
+	RoundDuration     time.Duration
+	RoundDeadline     time.Time
+	WrapUpLead        time.Duration
+	PollInterval      time.Duration
+	MaxReasonPerRound int
 }
 
 // Machine runs one full round. All state lives in SQLite, so a kill -9 just
 // means starting a new Machine with the same database: challenges, intents,
 // facts, tool runs, and the submission ledger survive.
 type Machine struct {
-	Platform           PlatformClient
-	Board              *blackboard.Blackboard
-	Orch               *Orchestrator
-	Exec               *worker.Executor
-	Cfg                MachineConfig
-	Logger             *slog.Logger
-	Session            *harness.SessionLog
-	Progress           *harness.Progress
-	progressCounts     map[string]progressCounts
-	idleReasonAttempts map[string]int
+	Platform       PlatformClient
+	Board          *blackboard.Blackboard
+	Orch           *Orchestrator
+	Exec           *worker.Executor
+	Cfg            MachineConfig
+	Logger         *slog.Logger
+	Session        *harness.SessionLog
+	Progress       *harness.Progress
+	Heartbeat      *Heartbeat
+	progressCounts map[string]progressCounts
 }
 
 type progressCounts struct {
@@ -71,11 +71,20 @@ func (m *Machine) RunRound(ctx context.Context) error {
 	if max := m.Cfg.RoundDuration / 6; lead > max {
 		lead = max
 	}
-	clock := NewRoundClock(m.Cfg.RoundDuration, lead)
+	clock := NewRoundClockUntil(m.Cfg.RoundDeadline, m.Cfg.RoundDuration, lead)
+	if m.Heartbeat != nil {
+		_ = m.Heartbeat.SetRoundDeadline(clock.Deadline)
+		_ = m.Heartbeat.Beat(string(PhaseRunning), 0)
+	}
+	if clock.PhaseAt(time.Now()) == PhaseEnded {
+		return m.endRound()
+	}
 
 	// FETCH ROUND + DETAIL: register challenges, download attachments.
+	m.beat("fetch", 0)
 	inputs, details, err := m.fetchRound(ctx)
 	if err != nil {
+		m.recordPlatformError(err)
 		return fmt.Errorf("fetch round: %w", err)
 	}
 
@@ -88,6 +97,7 @@ func (m *Machine) RunRound(ctx context.Context) error {
 	for _, in := range inputs {
 		inputList = append(inputList, in)
 	}
+	m.beat("bootstrap", 0)
 	if err := m.Orch.Bootstrap(ctx, inputList); err != nil {
 		if gateway.IsTotalBudgetExhausted(err) {
 			m.Logger.Warn("hard total token limit exhausted; stopping round without abandoning challenges", "err", err)
@@ -112,7 +122,9 @@ func (m *Machine) RunRound(ctx context.Context) error {
 			return m.endRound()
 		case PhaseWrapUp:
 			// T-5min: no new tool work; only submit grounded candidates.
+			m.beat("wrapup", 0)
 			if err := m.submitGrounded(ctx, details); err != nil {
+				m.recordPlatformError(err)
 				m.Logger.Warn("submit grounded", "err", err)
 			} else if done, err := m.allSubmittableAccepted(details); err != nil {
 				return err
@@ -123,16 +135,16 @@ func (m *Machine) RunRound(ctx context.Context) error {
 			continue
 		}
 
+		m.beat("execute", 0)
 		it, ok, err := m.Exec.ExecuteOne(ctx)
 		if err != nil {
+			m.recordCounter(Counters{IntentsFailed: 1, LastError: err.Error()})
 			m.Logger.Warn("execute", "err", err)
 			time.Sleep(m.Cfg.PollInterval)
 			continue
 		}
 		if ok {
-			if m.idleReasonAttempts != nil {
-				m.idleReasonAttempts[it.ChallengeID] = 0
-			}
+			m.recordIntentOutcome(it.ID)
 			m.observeIntent(it)
 			// EXECUTE → REASON: drain an already-planned intent batch
 			// before asking the model for another plan. This avoids one
@@ -145,6 +157,7 @@ func (m *Machine) RunRound(ctx context.Context) error {
 			if !pending && it.ChallengeID != "" && reasons < m.Cfg.MaxReasonPerRound {
 				reasons++
 				if input, found := inputs[it.ChallengeID]; found {
+					m.beat("reason", it.ID)
 					if err := m.reasonWithRecovery(ctx, input, recoveryAttempts); err != nil {
 						m.Logger.Warn("reason", "pid", it.ChallengeID, "err", err)
 						if gateway.IsTotalBudgetExhausted(err) {
@@ -174,6 +187,7 @@ func (m *Machine) RunRound(ctx context.Context) error {
 							continue
 						}
 						reasons++
+						m.beat("reason", it.ID)
 						if err := m.reasonWithRecovery(ctx, input, recoveryAttempts); err != nil {
 							m.Logger.Warn("reason", "pid", pid, "err", err)
 							if gateway.IsTotalBudgetExhausted(err) {
@@ -191,7 +205,9 @@ func (m *Machine) RunRound(ctx context.Context) error {
 				}
 			}
 			// SUBMIT: grounded candidates only.
+			m.beat("submit", it.ID)
 			if err := m.submitGrounded(ctx, details); err != nil {
+				m.recordPlatformError(err)
 				m.Logger.Warn("submit grounded", "err", err)
 			} else if done, err := m.allSubmittableAccepted(details); err != nil {
 				return err
@@ -206,13 +222,11 @@ func (m *Machine) RunRound(ctx context.Context) error {
 		if terminal, err := m.noActiveChallenges(); err != nil {
 			return err
 		} else if terminal {
+			if m.Heartbeat != nil {
+				_ = m.Heartbeat.SetWork(false)
+			}
 			m.Logger.Info("no active challenges; stopping round early")
 			return m.endRound()
-		}
-		if !ok && m.Cfg.MaxIdleReasonRetries > 0 {
-			if m.tryIdleReason(ctx, inputs, details, &reasons, recoveryAttempts) {
-				continue
-			}
 		}
 		time.Sleep(m.Cfg.PollInterval)
 	}
@@ -294,37 +308,6 @@ func (m *Machine) noActiveChallenges() (bool, error) {
 		return false, err
 	}
 	return len(active) == 0, nil
-}
-
-func (m *Machine) tryIdleReason(ctx context.Context, inputs map[string]ChallengeInput, details map[string]*platform.ChallengeDetail, reasons *int, recoveryAttempts map[string]int) bool {
-	if m.idleReasonAttempts == nil {
-		m.idleReasonAttempts = make(map[string]int)
-	}
-	for pid, input := range inputs {
-		if *reasons >= m.Cfg.MaxReasonPerRound {
-			return false
-		}
-		accepted, err := m.Board.HasAcceptedSubmission(pid)
-		if err != nil || accepted {
-			continue
-		}
-		if d := details[pid]; d == nil || !d.EnableSubmitFlag {
-			continue
-		}
-		if m.idleReasonAttempts[pid] >= m.Cfg.MaxIdleReasonRetries {
-			continue
-		}
-		m.idleReasonAttempts[pid]++
-		*reasons++
-		if err := m.reasonWithRecovery(ctx, input, recoveryAttempts); err != nil {
-			m.Logger.Warn("idle reason", "pid", pid, "attempt", m.idleReasonAttempts[pid], "err", err)
-			continue
-		}
-		if pending, err := m.Board.HasPendingIntents(); err == nil && pending {
-			return true
-		}
-	}
-	return false
 }
 
 // reasonWithRecovery runs a normal reason pass. If only that challenge's
@@ -525,7 +508,7 @@ func (m *Machine) observeIntent(it blackboard.Intent) {
 	})
 	if m.Session != nil {
 		_ = m.Session.Append("tool/result", it.ChallengeID, map[string]any{
-			"intent_id": it.ID, "kind": it.Kind, "status": "finished",
+			"intent_id": it.ID, "kind": it.Kind, "status": it.Status,
 			"yielded": yielded, "new_facts": facts - before.facts, "new_artifacts": arts - before.artifacts,
 		})
 	}
@@ -540,6 +523,10 @@ func boolInt(v bool) int {
 
 // endRound is the ROUND END state: expire everything unfinished.
 func (m *Machine) endRound() error {
+	m.beat("ended", 0)
+	if m.Heartbeat != nil {
+		_ = m.Heartbeat.SetWork(false)
+	}
 	if err := m.Board.ExpireRound(); err != nil {
 		return err
 	}
@@ -552,6 +539,63 @@ func (m *Machine) endRound() error {
 	}
 	m.Logger.Info("round ended", "expired", len(active))
 	return nil
+}
+
+func (m *Machine) beat(phase string, intentID int64) {
+	if m.Heartbeat == nil {
+		return
+	}
+	if err := m.Heartbeat.Beat(phase, intentID); err != nil {
+		m.Logger.Warn("heartbeat write failed", "phase", phase, "err", err)
+	}
+}
+
+func (m *Machine) recordCounter(delta Counters) {
+	if m.Heartbeat == nil {
+		return
+	}
+	if err := m.Heartbeat.AddCounters(delta); err != nil {
+		m.Logger.Warn("heartbeat counters failed", "err", err)
+	}
+}
+
+func (m *Machine) recordPlatformError(err error) {
+	if err != nil {
+		m.recordCounter(Counters{PlatformErrors: 1, LastError: err.Error()})
+	}
+}
+
+// recordIntentOutcome updates liveness counters after the executor has stored
+// the terminal intent state. The worker package remains free of state imports.
+func (m *Machine) recordIntentOutcome(intentID int64) {
+	intents, err := m.Board.ListIntents()
+	if err != nil {
+		return
+	}
+	for _, it := range intents {
+		if it.ID != intentID {
+			continue
+		}
+		switch it.Status {
+		case "done":
+			m.recordCounter(Counters{IntentsDone: 1})
+		case "failed":
+			m.recordCounter(Counters{IntentsFailed: 1, LastError: it.Error})
+		}
+		if runs, runErr := m.Board.ListToolRuns(20); runErr == nil {
+			for _, run := range runs {
+				if run.IntentID != intentID {
+					continue
+				}
+				m.recordCounter(Counters{
+					ToolErrors: int64(run.StderrErrorCount), ToolWarnings: int64(run.StderrWarningCount),
+					LastError: run.ErrorSignature,
+				})
+				break
+			}
+		}
+		return
+	}
 }
 
 // classify maps tags/title/description to the scheduling type.

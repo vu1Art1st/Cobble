@@ -53,6 +53,7 @@ type Orchestrator struct {
 	Logger          *slog.Logger
 	Session         *harness.SessionLog
 	Progress        *harness.Progress
+	Heartbeat       *Heartbeat
 	MaxOutputTokens int
 }
 
@@ -95,6 +96,7 @@ func (o *Orchestrator) bootstrapOne(ctx context.Context, ch ChallengeInput) erro
 	}
 	plan, err := gateway.ParsePlan([]byte(content))
 	if err != nil {
+		o.recordModelError(err)
 		return fmt.Errorf("bootstrap: %w", err)
 	}
 	if len(plan.Challenges) != 1 || plan.Challenges[0].PID != ch.PID {
@@ -133,6 +135,7 @@ func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
 	}
 	plan, err := gateway.ParsePlan([]byte(content))
 	if err != nil {
+		o.recordModelError(err)
 		return fmt.Errorf("reason: %w", err)
 	}
 	return o.applyPlan(plan)
@@ -176,6 +179,7 @@ func (o *Orchestrator) RecoveryReason(ctx context.Context, ch ChallengeInput, fa
 	}
 	plan, err := gateway.ParsePlan([]byte(content))
 	if err != nil {
+		o.recordModelError(err)
 		return fmt.Errorf("recovery: %w", err)
 	}
 	if err := o.Board.AddFact(ch.PID, "recovery analysis: "+failure, "model", 0.9); err != nil {
@@ -323,7 +327,7 @@ func (o *Orchestrator) systemPrompt() string {
 		"- python_script is a general compute primitive: use it for parsing, decoding, arithmetic, field transformation, and custom file formats.",
 		"- A missing specialized tool is not a reason to abandon; check whether python_script can solve the step first.",
 		"- After extracting an archive, use the extracted file path from the high-value evidence facts; never pass the original archive to a capture parser.",
-		"- A candidate_flag may be a literal flag or a derived flag. For derived flags, the wrapper must match the authoritative format and the literal body inside it must appear verbatim in observed evidence.",
+		"- Only propose candidate_flags after a flag-shaped value appears literally in observed tool evidence.",
 		"- The challenge's explicit flag format is authoritative; otherwise known formats are flag{...} and poa::...",
 		"- Keep reasoning under 120 words; keep payloads small and precise.",
 	}
@@ -386,6 +390,7 @@ func (o *Orchestrator) chat(ctx context.Context, pid, phase, system, user string
 	status := "ok"
 	if err != nil {
 		status = err.Error()
+		o.recordModelError(err)
 	}
 	if o.Board != nil {
 		_ = o.Board.AddModelCall(blackboard.ModelCall{
@@ -403,6 +408,13 @@ func (o *Orchestrator) chat(ctx context.Context, pid, phase, system, user string
 		})
 	}
 	return content, usage, err
+}
+
+func (o *Orchestrator) recordModelError(err error) {
+	if o.Heartbeat == nil || err == nil {
+		return
+	}
+	_ = o.Heartbeat.AddCounters(Counters{ModelErrors: 1, LastError: err.Error()})
 }
 
 func (o *Orchestrator) sessionID() string {

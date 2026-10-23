@@ -7,11 +7,24 @@ type RoundClock struct {
 	Start      time.Time
 	Duration   time.Duration // 90 minutes in production
 	WrapUpLead time.Duration // 5 minutes in production
+	Deadline   time.Time     // optional fixed deadline preserved across restarts
 }
 
 // NewRoundClock builds a clock starting now with the given duration.
 func NewRoundClock(duration, wrapUpLead time.Duration) *RoundClock {
-	return &RoundClock{Start: time.Now(), Duration: duration, WrapUpLead: wrapUpLead}
+	return NewRoundClockUntil(time.Now().Add(duration), duration, wrapUpLead)
+}
+
+// NewRoundClockUntil builds a clock with a fixed deadline. The deadline is
+// authoritative so supervisor restarts cannot extend the contest round.
+func NewRoundClockUntil(deadline time.Time, duration, wrapUpLead time.Duration) *RoundClock {
+	if deadline.IsZero() {
+		deadline = time.Now().Add(duration)
+	}
+	return &RoundClock{
+		Start: deadline.Add(-duration), Duration: duration,
+		WrapUpLead: wrapUpLead, Deadline: deadline,
+	}
 }
 
 // Phase is the coarse scheduling phase of the round.
@@ -25,11 +38,14 @@ const (
 
 // PhaseAt reports the phase at time now.
 func (c *RoundClock) PhaseAt(now time.Time) Phase {
-	elapsed := now.Sub(c.Start)
+	end := c.Deadline
+	if end.IsZero() {
+		end = c.Start.Add(c.Duration)
+	}
 	switch {
-	case elapsed >= c.Duration:
+	case !now.Before(end):
 		return PhaseEnded
-	case elapsed >= c.Duration-c.WrapUpLead:
+	case !now.Before(end.Add(-c.WrapUpLead)):
 		return PhaseWrapUp
 	default:
 		return PhaseRunning
@@ -38,7 +54,11 @@ func (c *RoundClock) PhaseAt(now time.Time) Phase {
 
 // Remaining reports the time left until the round ends.
 func (c *RoundClock) Remaining(now time.Time) time.Duration {
-	r := c.Duration - now.Sub(c.Start)
+	end := c.Deadline
+	if end.IsZero() {
+		end = c.Start.Add(c.Duration)
+	}
+	r := end.Sub(now)
 	if r < 0 {
 		return 0
 	}

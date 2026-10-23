@@ -4,9 +4,12 @@ package worker
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os/exec"
+	"regexp"
+	"sort"
 	"strings"
 	"syscall"
 	"time"
@@ -28,11 +31,14 @@ type Options struct {
 
 // RunResult is the outcome of one worker execution.
 type RunResult struct {
-	Result   json.RawMessage // raw JSON-RPC "result" field on success
-	Stdout   string
-	Stderr   string
-	TimedOut bool
-	Err      error
+	Result         json.RawMessage // raw JSON-RPC "result" field on success
+	Stdout         string
+	Stderr         string
+	StderrErrors   int
+	StderrWarnings int
+	ErrorSignature string
+	TimedOut       bool
+	Err            error
 }
 
 type rpcResponse struct {
@@ -94,14 +100,18 @@ func Run(ctx context.Context, o Options, intent blackboard.Intent) RunResult {
 	cmd.WaitDelay = 3 * time.Second
 
 	runErr := cmd.Run()
+	errors, warnings, signature := ClassifyStderr(errb.String())
 	if timedOut {
-		return RunResult{Stdout: out.String(), Stderr: errb.String(), TimedOut: true}
+		return RunResult{
+			Stdout: out.String(), Stderr: errb.String(), StderrErrors: errors,
+			StderrWarnings: warnings, ErrorSignature: signature, TimedOut: true,
+		}
 	}
 	if runErr != nil {
 		return RunResult{
-			Stdout: out.String(),
-			Stderr: errb.String(),
-			Err:    fmt.Errorf("worker exited: %w; stderr: %s", runErr, tail(errb.String(), 400)),
+			Stdout: out.String(), Stderr: errb.String(), StderrErrors: errors,
+			StderrWarnings: warnings, ErrorSignature: signature,
+			Err: fmt.Errorf("worker exited: %w; stderr: %s", runErr, tail(errb.String(), 400)),
 		}
 	}
 
@@ -111,16 +121,71 @@ func Run(ctx context.Context, o Options, intent blackboard.Intent) RunResult {
 		line = strings.TrimSpace(line[i+1:])
 	}
 	if line == "" {
-		return RunResult{Stdout: out.String(), Stderr: errb.String(), Err: fmt.Errorf("worker produced no response")}
+		return RunResult{
+			Stdout: out.String(), Stderr: errb.String(), StderrErrors: errors,
+			StderrWarnings: warnings, ErrorSignature: signature,
+			Err: fmt.Errorf("worker produced no response"),
+		}
 	}
 	var resp rpcResponse
 	if err := json.Unmarshal([]byte(line), &resp); err != nil {
-		return RunResult{Stdout: out.String(), Stderr: errb.String(), Err: fmt.Errorf("bad response: %w; stdout: %s", err, tail(out.String(), 200))}
+		return RunResult{
+			Stdout: out.String(), Stderr: errb.String(), StderrErrors: errors,
+			StderrWarnings: warnings, ErrorSignature: signature,
+			Err: fmt.Errorf("bad response: %w; stdout: %s", err, tail(out.String(), 200)),
+		}
 	}
 	if resp.Error != nil {
-		return RunResult{Stdout: out.String(), Stderr: errb.String(), Err: fmt.Errorf("rpc error %d: %s", resp.Error.Code, resp.Error.Message)}
+		return RunResult{
+			Stdout: out.String(), Stderr: errb.String(), StderrErrors: errors,
+			StderrWarnings: warnings, ErrorSignature: signature,
+			Err: fmt.Errorf("rpc error %d: %s", resp.Error.Code, resp.Error.Message),
+		}
 	}
-	return RunResult{Result: resp.Result, Stdout: out.String(), Stderr: errb.String()}
+	return RunResult{
+		Result: resp.Result, Stdout: out.String(), Stderr: errb.String(),
+		StderrErrors: errors, StderrWarnings: warnings, ErrorSignature: signature,
+	}
+}
+
+var (
+	errorLinePattern   = regexp.MustCompile(`(?i)\b(error|exception|traceback|fatal|panic|failed)\b`)
+	warningLinePattern = regexp.MustCompile(`(?i)\b(warn|warning)\b`)
+)
+
+// ClassifyStderr counts deduplicated issue lines and derives a stable
+// signature from the first normalized error line.
+func ClassifyStderr(text string) (errors, warnings int, signature string) {
+	seen := make(map[string]bool)
+	var signatures []string
+	for _, raw := range strings.Split(text, "\n") {
+		line := strings.TrimSpace(raw)
+		if line == "" {
+			continue
+		}
+		normalized := strings.Join(strings.Fields(line), " ")
+		if len(normalized) > 300 {
+			normalized = normalized[:300]
+		}
+		key := strings.ToLower(normalized)
+		if seen[key] {
+			continue
+		}
+		seen[key] = true
+		switch {
+		case errorLinePattern.MatchString(normalized):
+			errors++
+			signatures = append(signatures, normalized)
+		case warningLinePattern.MatchString(normalized):
+			warnings++
+		}
+	}
+	if len(signatures) == 0 {
+		return errors, warnings, ""
+	}
+	sort.Strings(signatures)
+	sum := sha256.Sum256([]byte(strings.Join(signatures, "\n")))
+	return errors, warnings, fmt.Sprintf("%x", sum[:8])
 }
 
 // truncBuffer keeps at most cap bytes of output but always reports full write

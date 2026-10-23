@@ -12,10 +12,11 @@ cobble.env
 .gopath/
 .cache/
 m2-sync.tar.gz
-
-# Local test runs and Python bytecode
+task/
+.gocache/
 runs/
+data/selfheal/
 __pycache__/
-
-# Runtime attachments, tool output, and model audit logs
-data/
+*.pyc
+*.tar
+tmp_pathcheck/

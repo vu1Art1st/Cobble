@@ -2,17 +2,19 @@
 Description=Cobble autonomous CTF agent
 After=network-online.target
 Wants=network-online.target
+StartLimitIntervalSec=300
+StartLimitBurst=3
 
 [Service]
 Type=simple
 User=cobble
 WorkingDirectory=/opt/cobble
 EnvironmentFile=/etc/cobble/env
-ExecStart=/opt/cobble/bin/cobble -db /var/lib/cobble/cobble.db -state /var/lib/cobble/state.json run
+ExecStart=/opt/cobble/bin/cobble -db /var/lib/cobble/cobble.db -state /var/lib/cobble/state.json selfheal run
 ExecStartPost=/bin/sh -c 'for i in $(seq 1 30); do test -f /var/lib/cobble/state.json && exit 0; sleep 1; done; exit 1'
-# Health check: heartbeat must be refreshed at least every 60s.
-WatchdogSec=90
-Restart=always
+# Self-heal owns heartbeat and restart inside the round. systemd only retries
+# supervisor-level failures; a clean round exit must not start a new round.
+Restart=on-failure
 RestartSec=5
 # Hard resource ceilings for the whole agent tree.
 MemoryMax=700M

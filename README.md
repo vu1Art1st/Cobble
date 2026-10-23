@@ -76,7 +76,7 @@ Cobble 由五层组成：
 需要：
 
 - Go 1.26+
-- Python 3.10+
+- Python 3.12（离线包内置 `tools/python`）
 - SQLite
 - 比赛环境可用的分析工具（见 `tools/manifest.json`）
 
@@ -86,6 +86,11 @@ Cobble 由五层组成：
 tools/bin/go
 tools/bin/python
 ```
+
+Python 3.12 的完整离线包清单见
+[`tools/python-requirements.txt`](tools/python-requirements.txt)，精确锁定结果见
+[`tools/python-freeze.txt`](tools/python-freeze.txt)。安装后的运行时位于
+`tools/python`，包含 PWN/REV、Crypto、Web、Forensics/Stego 和 Python 字节码分析库。
 
 ### 2. 配置环境变量
 
@@ -180,8 +185,17 @@ tools/bin/go vet ./...
 ### Python worker 语法检查
 
 ```bash
-python3 -m compileall worker
+tools/bin/python -m compileall -q worker
 ```
+
+### 离线工具自检
+
+```bash
+source tools/env.sh
+tools/bin/cobble-toolcheck
+```
+
+该检查会验证 Python 包清单、核心 CTF 模块、原生 `libzbar`、Go 工具链和 Go 离线测试。
 
 ### 里程碑测试
 
@@ -206,7 +220,7 @@ bin/cobble ... run
 
 ### Supervisor 运行
 
-生产环境推荐：
+调试阶段结束后，为当前比赛轮次启动全托管自修复模式：
 
 ```bash
 ./deploy/run-native.sh
@@ -214,10 +228,20 @@ bin/cobble ... run
 
 特点：
 
-- 进程异常退出后自动重启；
-- 使用 `state.json` heartbeat 检测 stale 进程；
-- 复用同一个 SQLite 数据库；
+- 进程异常退出、心跳停滞、连续工具失败、error/warning 洪水和模型调用异常会创建 incident；
+- 收集 agent/session/model audit、SQLite 错误记录和相关源码，发送给现有模型通道诊断；
+- 模型只能返回受限 unified diff，不能执行 shell 命令；
+- patch 在远程经过路径白名单、dry-run、targeted test、`go vet`、worker 编译、全量测试和 candidate smoke 后才会原子替换二进制；
+- 单 incident 最多 3 轮补丁，失败自动回滚并保守重启；
+- 重启复用同一个 SQLite 状态和 `COBBLE_ROUND_DEADLINE`，不会重置 90 分钟；
 - 已 accepted 的 flag 不会重复提交。
+
+正常修复记录位于 `data/selfheal/`，incident 和 patch 验证结果同时写入 SQLite 的
+`selfheal_incidents` 与 `selfheal_repairs` 表。
+
+监控只读取 bounded 日志尾部，不把全量日志常驻内存。m5 压测中 self-heal
+supervisor RSS 约 13MB；代码修复前会先停止 agent/worker，candidate build
+额外限制为 512MB，可用内存低于 200MB 时只执行保守重启。
 
 ### systemd 运行
 
@@ -256,6 +280,7 @@ deploy/cobble.service
 | `COBBLE_TOKEN_BUDGET` | `0` | 可选软成本监控阈值，达到后只提示，不触发 abandon |
 | `COBBLE_TOTAL_TOKEN_HARD_LIMIT` | 空 | 可选全局硬上限，仅成本/速率保护需要时设置 |
 | `COBBLE_MODEL_AUDIT_PATH` | `$COBBLE_WORKDIR/data/model-calls/model-calls.jsonl` | 模型完整会话审计日志 |
+| `COBBLE_MAX_OUTPUT_TOKENS` | `131072` | 解题规划模型的单次最大输出 token |
 
 ### 轮次配置
 
@@ -265,6 +290,24 @@ deploy/cobble.service
 | `COBBLE_ROUND_SECONDS` | 空 | 如果设置，则覆盖分钟配置，便于测试 |
 | `COBBLE_WORKDIR` | 当前目录 | 附件、工具输出、审计日志的根目录 |
 | `COBBLE_PYTHON` | `python3` | Worker Python 解释器 |
+
+### Self-Heal 配置
+
+| 变量 | 默认值 | 说明 |
+|---|---:|---|
+| `COBBLE_HEARTBEAT_TIMEOUT` | `120s` | 心跳过期时间 |
+| `COBBLE_SELFHEAL_STALL_TIMEOUT` | `180s` | 有工作量但无进展的停滞阈值 |
+| `COBBLE_SELFHEAL_ERROR_WINDOW` | `10m` | 错误统计窗口 |
+| `COBBLE_SELFHEAL_ERROR_THRESHOLD` | `20` | 去重后的 error/warning 洪水阈值 |
+| `COBBLE_SELFHEAL_CONSECUTIVE_FAILURES` | `5` | 连续失败 intent 阈值 |
+| `COBBLE_SELFHEAL_MAX_INCIDENTS` | `6` | 单轮最多 incident 数 |
+| `COBBLE_SELFHEAL_MAX_PATCH_ROUNDS` | `3` | 单 incident 最多补丁轮次 |
+| `COBBLE_SELFHEAL_TOKEN_BUDGET` | `120000` | 自修复软 token 预算 |
+| `COBBLE_SELFHEAL_TOKEN_HARD_LIMIT` | `150000` | 自修复硬 token 上限 |
+| `COBBLE_SELFHEAL_INCIDENT_TOKEN_LIMIT` | `32000` | 单 incident token 上限 |
+| `COBBLE_SELFHEAL_CONTEXT_BYTES` | `16384` | 诊断上下文上限 |
+| `COBBLE_SELFHEAL_BUILD_MEMORY_KB` | `524288` | candidate build 内存上限 |
+| `COBBLE_SELFHEAL_DIAGNOSE` | `1` | 是否启用模型诊断和代码修复 |
 
 ## 状态机与数据流
 

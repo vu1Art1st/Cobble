@@ -52,15 +52,18 @@ type Fact struct {
 
 // ToolRun records one worker/tool execution for audit and scheduling.
 type ToolRun struct {
-	ID          int64  `json:"id"`
-	ChallengeID string `json:"challenge_id"`
-	IntentID    int64  `json:"intent_id"`
-	Tool        string `json:"tool"`
-	ExitCode    int    `json:"exit_code"`
-	StdoutBytes int64  `json:"stdout_bytes"`
-	StderrBytes int64  `json:"stderr_bytes"`
-	RSSKB       int64  `json:"rss_kb"`
-	DurationMS  int64  `json:"duration_ms"`
+	ID                 int64  `json:"id"`
+	ChallengeID        string `json:"challenge_id"`
+	IntentID           int64  `json:"intent_id"`
+	Tool               string `json:"tool"`
+	ExitCode           int    `json:"exit_code"`
+	StdoutBytes        int64  `json:"stdout_bytes"`
+	StderrBytes        int64  `json:"stderr_bytes"`
+	StderrErrorCount   int    `json:"stderr_error_count"`
+	StderrWarningCount int    `json:"stderr_warning_count"`
+	ErrorSignature     string `json:"error_signature"`
+	RSSKB              int64  `json:"rss_kb"`
+	DurationMS         int64  `json:"duration_ms"`
 }
 
 // Artifact is immutable raw evidence produced by a tool or control action.
@@ -114,6 +117,32 @@ type ToolMetric struct {
 	Yielded          int    `json:"yielded"`
 	NewFactCount     int    `json:"new_fact_count"`
 	NewArtifactCount int    `json:"new_artifact_count"`
+	CreatedAt        int64  `json:"created_at"`
+}
+
+// SelfHealIncident is one deduplicated runtime failure investigation.
+type SelfHealIncident struct {
+	ID            int64  `json:"id"`
+	RoundID       string `json:"round_id"`
+	Kind          string `json:"kind"`
+	Signature     string `json:"signature"`
+	Status        string `json:"status"`
+	Trigger       string `json:"trigger"`
+	ContextJSON   string `json:"context_json"`
+	DiagnosisJSON string `json:"diagnosis_json"`
+	CreatedAt     int64  `json:"created_at"`
+	UpdatedAt     int64  `json:"updated_at"`
+}
+
+// SelfHealRepair records one bounded patch/validation attempt.
+type SelfHealRepair struct {
+	ID               int64  `json:"id"`
+	IncidentID       int64  `json:"incident_id"`
+	Attempt          int    `json:"attempt"`
+	PatchPath        string `json:"patch_path"`
+	BackupPath       string `json:"backup_path"`
+	ValidationStatus string `json:"validation_status"`
+	ValidationLog    string `json:"validation_log"`
 	CreatedAt        int64  `json:"created_at"`
 }
 
@@ -174,7 +203,10 @@ func (b *Blackboard) migrate() error {
 		return err
 	}
 	if version >= "3" {
-		return b.migrateV5()
+		if err := b.migrateV5(); err != nil {
+			return err
+		}
+		return b.migrateV6()
 	}
 
 	// Bring the DB to v1 shape (no-op for existing v1 databases).
@@ -246,7 +278,10 @@ func (b *Blackboard) migrate() error {
 			return fmt.Errorf("migrate to v3: %w", err)
 		}
 	}
-	return b.migrateV5()
+	if err := b.migrateV5(); err != nil {
+		return err
+	}
+	return b.migrateV6()
 }
 
 func (b *Blackboard) migrateV5() error {
@@ -287,6 +322,97 @@ func (b *Blackboard) migrateV5() error {
 		}
 	}
 	return nil
+}
+
+func (b *Blackboard) migrateV6() error {
+	if _, err := b.db.Exec(`CREATE TABLE IF NOT EXISTS tool_runs (
+		id           INTEGER PRIMARY KEY AUTOINCREMENT,
+		challenge_id TEXT NOT NULL,
+		intent_id    INTEGER NOT NULL,
+		tool         TEXT NOT NULL,
+		exit_code    INTEGER NOT NULL DEFAULT 0,
+		stdout_bytes INTEGER NOT NULL DEFAULT 0,
+		stderr_bytes INTEGER NOT NULL DEFAULT 0,
+		rss_kb       INTEGER NOT NULL DEFAULT 0,
+		duration_ms  INTEGER NOT NULL DEFAULT 0,
+		created_at   INTEGER NOT NULL
+	)`); err != nil {
+		return fmt.Errorf("migrate tool_runs table: %w", err)
+	}
+	if err := b.ensureColumn("tool_runs", "stderr_error_count", `INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return fmt.Errorf("migrate tool_runs error count: %w", err)
+	}
+	if err := b.ensureColumn("tool_runs", "stderr_warning_count", `INTEGER NOT NULL DEFAULT 0`); err != nil {
+		return fmt.Errorf("migrate tool_runs warning count: %w", err)
+	}
+	if err := b.ensureColumn("tool_runs", "error_signature", `TEXT NOT NULL DEFAULT ''`); err != nil {
+		return fmt.Errorf("migrate tool_runs signature: %w", err)
+	}
+	stmts := []string{
+		`CREATE TABLE IF NOT EXISTS selfheal_incidents (
+			id             INTEGER PRIMARY KEY AUTOINCREMENT,
+			round_id       TEXT NOT NULL DEFAULT '',
+			kind           TEXT NOT NULL,
+			signature      TEXT NOT NULL,
+			status         TEXT NOT NULL DEFAULT 'open',
+			trigger        TEXT NOT NULL DEFAULT '',
+			context_json   TEXT NOT NULL DEFAULT '{}',
+			diagnosis_json TEXT NOT NULL DEFAULT '{}',
+			created_at     INTEGER NOT NULL,
+			updated_at     INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_selfheal_incidents_signature ON selfheal_incidents(signature, created_at)`,
+		`CREATE TABLE IF NOT EXISTS selfheal_repairs (
+			id                INTEGER PRIMARY KEY AUTOINCREMENT,
+			incident_id       INTEGER NOT NULL,
+			attempt           INTEGER NOT NULL,
+			patch_path        TEXT NOT NULL DEFAULT '',
+			backup_path       TEXT NOT NULL DEFAULT '',
+			validation_status TEXT NOT NULL DEFAULT '',
+			validation_log    TEXT NOT NULL DEFAULT '',
+			created_at        INTEGER NOT NULL
+		)`,
+		`CREATE INDEX IF NOT EXISTS idx_selfheal_repairs_incident ON selfheal_repairs(incident_id, attempt)`,
+		`CREATE INDEX IF NOT EXISTS idx_intents_status_updated ON intents(status, updated_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_tool_runs_created ON tool_runs(created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_model_calls_created ON model_calls(created_at)`,
+		`UPDATE meta SET value='6' WHERE key='schema_version'`,
+	}
+	for _, stmt := range stmts {
+		if _, err := b.db.Exec(stmt); err != nil {
+			return fmt.Errorf("migrate to v6: %w", err)
+		}
+	}
+	return nil
+}
+
+func (b *Blackboard) ensureColumn(table, column, definition string) error {
+	rows, err := b.db.Query(`PRAGMA table_info(` + table + `)`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	found := false
+	for rows.Next() {
+		var cid int
+		var name, typ string
+		var notNull, pk int
+		var defaultValue any
+		if err := rows.Scan(&cid, &name, &typ, &notNull, &defaultValue, &pk); err != nil {
+			return err
+		}
+		if name == column {
+			found = true
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	if found {
+		return nil
+	}
+	_, err = b.db.Exec(`ALTER TABLE ` + table + ` ADD COLUMN ` + column + ` ` + definition)
+	return err
 }
 
 func (b *Blackboard) migrateV4() error {
@@ -441,6 +567,48 @@ func (b *Blackboard) RequeueIntent(id int64) error {
 	return err
 }
 
+// RecoverRunningIntents repairs intents stranded by a killed process. It is
+// called at the start of every full round before new work is claimed.
+func (b *Blackboard) RecoverRunningIntents(maxAttempts int) (int, int, error) {
+	if maxAttempts <= 0 {
+		maxAttempts = 3
+	}
+	rows, err := b.db.Query(`SELECT id, attempts FROM intents WHERE status='running' ORDER BY id`)
+	if err != nil {
+		return 0, 0, err
+	}
+	defer rows.Close()
+	requeue := []int64{}
+	fail := []int64{}
+	for rows.Next() {
+		var id int64
+		var attempts int
+		if err := rows.Scan(&id, &attempts); err != nil {
+			return 0, 0, err
+		}
+		if attempts < maxAttempts {
+			requeue = append(requeue, id)
+		} else {
+			fail = append(fail, id)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return 0, 0, err
+	}
+	now := time.Now().Unix()
+	for _, id := range requeue {
+		if _, err := b.db.Exec(`UPDATE intents SET status='pending', updated_at=? WHERE id=? AND status='running'`, now, id); err != nil {
+			return 0, 0, err
+		}
+	}
+	for _, id := range fail {
+		if _, err := b.db.Exec(`UPDATE intents SET status='failed', error=?, updated_at=? WHERE id=? AND status='running'`, "recovered stranded intent after max attempts", now, id); err != nil {
+			return 0, 0, err
+		}
+	}
+	return len(requeue), len(fail), nil
+}
+
 // FailIntent marks an intent permanently failed with a message.
 func (b *Blackboard) FailIntent(id int64, msg string) error {
 	_, err := b.db.Exec(`UPDATE intents SET status='failed', error=?, updated_at=? WHERE id=?`, msg, time.Now().Unix(), id)
@@ -562,7 +730,7 @@ func (b *Blackboard) ListToolRuns(limit int) ([]ToolRun, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := b.db.Query(`SELECT id, challenge_id, intent_id, tool, exit_code, stdout_bytes, stderr_bytes, rss_kb, duration_ms FROM tool_runs ORDER BY id DESC LIMIT ?`, limit)
+	rows, err := b.db.Query(`SELECT id, challenge_id, intent_id, tool, exit_code, stdout_bytes, stderr_bytes, stderr_error_count, stderr_warning_count, error_signature, rss_kb, duration_ms FROM tool_runs ORDER BY id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -570,7 +738,7 @@ func (b *Blackboard) ListToolRuns(limit int) ([]ToolRun, error) {
 	var out []ToolRun
 	for rows.Next() {
 		var r ToolRun
-		if err := rows.Scan(&r.ID, &r.ChallengeID, &r.IntentID, &r.Tool, &r.ExitCode, &r.StdoutBytes, &r.StderrBytes, &r.RSSKB, &r.DurationMS); err != nil {
+		if err := rows.Scan(&r.ID, &r.ChallengeID, &r.IntentID, &r.Tool, &r.ExitCode, &r.StdoutBytes, &r.StderrBytes, &r.StderrErrorCount, &r.StderrWarningCount, &r.ErrorSignature, &r.RSSKB, &r.DurationMS); err != nil {
 			return nil, err
 		}
 		out = append(out, r)
@@ -583,9 +751,180 @@ func (b *Blackboard) ListToolRuns(limit int) ([]ToolRun, error) {
 // RecordToolRun persists one execution audit row.
 func (b *Blackboard) RecordToolRun(r ToolRun) error {
 	_, err := b.db.Exec(`
-		INSERT INTO tool_runs(challenge_id, intent_id, tool, exit_code, stdout_bytes, stderr_bytes, rss_kb, duration_ms, created_at)
-		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-		r.ChallengeID, r.IntentID, r.Tool, r.ExitCode, r.StdoutBytes, r.StderrBytes, r.RSSKB, r.DurationMS, time.Now().Unix())
+		INSERT INTO tool_runs(challenge_id, intent_id, tool, exit_code, stdout_bytes, stderr_bytes,
+			stderr_error_count, stderr_warning_count, error_signature, rss_kb, duration_ms, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+		r.ChallengeID, r.IntentID, r.Tool, r.ExitCode, r.StdoutBytes, r.StderrBytes,
+		r.StderrErrorCount, r.StderrWarningCount, r.ErrorSignature, r.RSSKB, r.DurationMS, time.Now().Unix())
+	return err
+}
+
+// ListRecentFailedIntents returns failed intents in a bounded time window.
+func (b *Blackboard) ListRecentFailedIntents(since time.Time, limit int) ([]Intent, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := b.db.Query(`
+		SELECT id, challenge_id, direction, kind, payload, status, attempts, result, error, lease_until, created_at, updated_at
+		FROM intents WHERE status='failed' AND updated_at>=? ORDER BY updated_at DESC LIMIT ?`,
+		since.Unix(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	return scanIntents(rows)
+}
+
+// ListRecentToolErrors returns non-zero exits and classified stderr errors.
+func (b *Blackboard) ListRecentToolErrors(since time.Time, limit int) ([]ToolRun, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	rows, err := b.db.Query(`
+		SELECT id, challenge_id, intent_id, tool, exit_code, stdout_bytes, stderr_bytes,
+			stderr_error_count, stderr_warning_count, error_signature, rss_kb, duration_ms
+		FROM tool_runs
+		WHERE created_at>=? AND (exit_code<>0 OR stderr_error_count>0)
+		ORDER BY id DESC LIMIT ?`, since.Unix(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ToolRun
+	for rows.Next() {
+		var r ToolRun
+		if err := rows.Scan(&r.ID, &r.ChallengeID, &r.IntentID, &r.Tool, &r.ExitCode,
+			&r.StdoutBytes, &r.StderrBytes, &r.StderrErrorCount, &r.StderrWarningCount,
+			&r.ErrorSignature, &r.RSSKB, &r.DurationMS); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// CountLogIssues returns classified stderr issue totals in a time window.
+func (b *Blackboard) CountLogIssues(since time.Time) (errors, warnings int, err error) {
+	err = b.db.QueryRow(`
+		SELECT COALESCE(SUM(stderr_error_count), 0), COALESCE(SUM(stderr_warning_count), 0)
+		FROM tool_runs WHERE created_at>=?`, since.Unix()).Scan(&errors, &warnings)
+	return errors, warnings, err
+}
+
+// ListRecentModelErrors returns failed model calls in a bounded window.
+func (b *Blackboard) ListRecentModelErrors(since time.Time, limit int) ([]ModelCall, error) {
+	if limit <= 0 {
+		limit = 20
+	}
+	rows, err := b.db.Query(`
+		SELECT call_id, session_id, challenge_id, phase, prompt_sha256,
+			prompt_tokens, completion_tokens, total_tokens, duration_ms,
+			attempts, status, created_at
+		FROM model_calls
+		WHERE created_at>=? AND status<>'ok'
+		ORDER BY created_at DESC LIMIT ?`, since.Unix(), limit)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []ModelCall
+	for rows.Next() {
+		var call ModelCall
+		if err := rows.Scan(&call.CallID, &call.SessionID, &call.ChallengeID,
+			&call.Phase, &call.PromptSHA256, &call.PromptTokens,
+			&call.CompletionTokens, &call.TotalTokens, &call.DurationMS,
+			&call.Attempts, &call.Status, &call.CreatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, call)
+	}
+	return out, rows.Err()
+}
+
+func scanIntents(rows *sql.Rows) ([]Intent, error) {
+	var out []Intent
+	for rows.Next() {
+		var it Intent
+		if err := rows.Scan(&it.ID, &it.ChallengeID, &it.Direction, &it.Kind, &it.Payload,
+			&it.Status, &it.Attempts, &it.Result, &it.Error, &it.LeaseUntil,
+			&it.CreatedAt, &it.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, it)
+	}
+	return out, rows.Err()
+}
+
+// UpsertSelfHealIncident deduplicates incidents sharing a signature inside the
+// configured window and otherwise inserts a new audit row.
+func (b *Blackboard) UpsertSelfHealIncident(inc SelfHealIncident, dedupeWindow time.Duration) (int64, bool, error) {
+	now := time.Now()
+	if dedupeWindow > 0 {
+		var id int64
+		err := b.db.QueryRow(`
+			SELECT id FROM selfheal_incidents
+			WHERE signature=? AND created_at>=?
+			ORDER BY id DESC LIMIT 1`, inc.Signature, now.Add(-dedupeWindow).Unix()).Scan(&id)
+		if err == nil {
+			_, updateErr := b.db.Exec(`
+				UPDATE selfheal_incidents
+				SET trigger=?, context_json=?, updated_at=?
+				WHERE id=?`, inc.Trigger, inc.ContextJSON, now.Unix(), id)
+			return id, true, updateErr
+		}
+		if !errors.Is(err, sql.ErrNoRows) {
+			return 0, false, err
+		}
+	}
+	if inc.Status == "" {
+		inc.Status = "open"
+	}
+	res, err := b.db.Exec(`
+		INSERT INTO selfheal_incidents(round_id, kind, signature, status, trigger, context_json, diagnosis_json, created_at, updated_at)
+		VALUES(?, ?, ?, ?, ?, ?, '{}', ?, ?)`,
+		inc.RoundID, inc.Kind, inc.Signature, inc.Status, inc.Trigger, inc.ContextJSON, now.Unix(), now.Unix())
+	if err != nil {
+		return 0, false, err
+	}
+	id, err := res.LastInsertId()
+	return id, false, err
+}
+
+// UpdateSelfHealIncident persists the latest status and diagnosis.
+func (b *Blackboard) UpdateSelfHealIncident(id int64, status, diagnosisJSON, contextJSON string) error {
+	_, err := b.db.Exec(`
+		UPDATE selfheal_incidents
+		SET status=?, diagnosis_json=?, context_json=?, updated_at=?
+		WHERE id=?`, status, diagnosisJSON, contextJSON, time.Now().Unix(), id)
+	return err
+}
+
+// AddSelfHealRepair records one patch attempt.
+func (b *Blackboard) AddSelfHealRepair(r SelfHealRepair) (int64, error) {
+	res, err := b.db.Exec(`
+		INSERT INTO selfheal_repairs(incident_id, attempt, patch_path, backup_path, validation_status, validation_log, created_at)
+		VALUES(?, ?, ?, ?, ?, ?, ?)`,
+		r.IncidentID, r.Attempt, r.PatchPath, r.BackupPath, r.ValidationStatus, r.ValidationLog, time.Now().Unix())
+	if err != nil {
+		return 0, err
+	}
+	return res.LastInsertId()
+}
+
+// UpdateSelfHealRepair stores the result of a patch validation.
+func (b *Blackboard) UpdateSelfHealRepair(id int64, status, validationLog string) error {
+	_, err := b.db.Exec(`
+		UPDATE selfheal_repairs SET validation_status=?, validation_log=? WHERE id=?`,
+		status, validationLog, id)
+	return err
+}
+
+// UpdateSelfHealRepairArtifacts records where the diff and original-file
+// backup were written after patch preparation.
+func (b *Blackboard) UpdateSelfHealRepairArtifacts(id int64, patchPath, backupPath string) error {
+	_, err := b.db.Exec(`
+		UPDATE selfheal_repairs SET patch_path=?, backup_path=? WHERE id=?`,
+		patchPath, backupPath, id)
 	return err
 }
 
@@ -883,28 +1222,4 @@ func (b *Blackboard) MetricsSummary() (MetricsSummary, error) {
 	}
 	m.TotalActions = m.ToolMetrics
 	return m, nil
-}
-
-// ListArtifactChunks returns chunks for one artifact in ordinal order.
-func (b *Blackboard) ListArtifactChunks(artifactID string, limit, offset int) ([]ArtifactChunk, error) {
-	if limit <= 0 {
-		limit = 20
-	}
-	if offset < 0 {
-		offset = 0
-	}
-	rows, err := b.db.Query(`SELECT id, artifact_id, challenge_id, ordinal, start_offset, end_offset, text, tags FROM artifact_chunks WHERE artifact_id=? ORDER BY ordinal LIMIT ? OFFSET ?`, artifactID, limit, offset)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var out []ArtifactChunk
-	for rows.Next() {
-		var c ArtifactChunk
-		if err := rows.Scan(&c.ID, &c.ArtifactID, &c.ChallengeID, &c.Ordinal, &c.StartOffset, &c.EndOffset, &c.Text, &c.Tags); err != nil {
-			return nil, err
-		}
-		out = append(out, c)
-	}
-	return out, rows.Err()
 }

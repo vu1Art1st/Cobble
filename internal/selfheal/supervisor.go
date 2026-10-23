@@ -1,0 +1,521 @@
+package selfheal
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"cobble/internal/blackboard"
+	"cobble/internal/gateway"
+	"cobble/internal/state"
+)
+
+// Supervisor owns exactly one contest round. It restarts and repairs the child
+// without extending the fixed round deadline.
+type Supervisor struct {
+	cfg      Config
+	board    *blackboard.Blackboard
+	model    *gateway.Client
+	budget   *tokenBudget
+	logger   *slog.Logger
+	deadline time.Time
+	roundID  string
+}
+
+type childOutcome struct {
+	Kind      string
+	Trigger   string
+	Signature string
+	ExitCode  int
+	Heartbeat state.State
+	AgentLog  string
+	Killed    bool
+}
+
+// New validates paths and prepares the supervisor. The blackboard is opened
+// before any child starts so stale intents can be recovered safely.
+func New(cfg Config) (*Supervisor, error) {
+	if err := cfg.Validate(); err != nil {
+		return nil, err
+	}
+	logger := cfg.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	deadline, err := resolveDeadline(cfg.RoundDuration, cfg.StatePath)
+	if err != nil {
+		return nil, err
+	}
+	if err := recoverOrphanedAgent(cfg.StatePath, cfg.BinaryPath, logger); err != nil {
+		return nil, err
+	}
+	bb, err := blackboard.Open(cfg.DBPath)
+	if err != nil {
+		return nil, fmt.Errorf("selfheal: open database: %w", err)
+	}
+	s := &Supervisor{
+		cfg: cfg, board: bb, logger: logger, deadline: deadline,
+		roundID: "round-" + time.Now().UTC().Format("20060102T150405Z"),
+		budget:  newTokenBudget(cfg.TokenBudget, cfg.TokenHardLimit, cfg.IncidentTokenLimit),
+	}
+	if cfg.DiagnoseEnabled && strings.TrimSpace(os.Getenv("COBBLE_MODEL_API_KEY")) != "" {
+		model, err := gateway.New(gateway.Config{
+			APIKey:    os.Getenv("COBBLE_MODEL_API_KEY"),
+			BaseURL:   os.Getenv("COBBLE_MODEL_BASE_URL"),
+			Model:     os.Getenv("COBBLE_MODEL"),
+			AuditPath: filepath.Join(cfg.LogDir, "model-calls.jsonl"),
+		})
+		if err != nil {
+			bb.Close()
+			return nil, fmt.Errorf("selfheal: model gateway: %w", err)
+		}
+		s.model = model
+	}
+	return s, nil
+}
+
+// Close releases the incident database.
+func (s *Supervisor) Close() error {
+	if s.board != nil {
+		return s.board.Close()
+	}
+	return nil
+}
+
+// Run supervises the child until the round completes, the deadline expires,
+// or the incident/repair budget is exhausted.
+func (s *Supervisor) Run(ctx context.Context) error {
+	requeued, failed, err := s.board.RecoverRunningIntents(3)
+	if err != nil {
+		return fmt.Errorf("selfheal: recover running intents: %w", err)
+	}
+	if requeued > 0 || failed > 0 {
+		s.logger.Warn("recovered stranded intents", "requeued", requeued, "failed", failed)
+	}
+
+	incidents := 0
+	backoff := time.Second
+	for {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if !time.Now().Before(s.deadline) {
+			s.logger.Warn("round deadline reached; selfheal stopping", "deadline", s.deadline)
+			return nil
+		}
+		out, err := s.runChildOnce(ctx)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			s.logger.Error("agent child failed", "err", err)
+		}
+		if out.Kind == "" {
+			if err == nil {
+				return nil
+			}
+			return err
+		}
+		if out.Kind == "normal" {
+			s.logger.Info("agent round completed normally", "exit_code", out.ExitCode)
+			return nil
+		}
+
+		incidents++
+		if incidents > s.cfg.MaxIncidents {
+			return fmt.Errorf("selfheal: incident budget exhausted after %d incidents", s.cfg.MaxIncidents)
+		}
+		s.logger.Warn("selfheal incident detected",
+			"kind", out.Kind, "exit_code", out.ExitCode,
+			"trigger", out.Trigger, "signature", out.Signature)
+		if err := s.handleIncident(ctx, out); err != nil {
+			s.logger.Error("selfheal repair pipeline failed; falling back to restart", "err", err)
+		}
+		if !time.Now().Before(s.deadline) {
+			return nil
+		}
+		if time.Until(s.deadline) < 5*time.Minute {
+			// Do not sleep through the last five minutes.
+			continue
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(backoff):
+		}
+		backoff *= 2
+		if backoff > 30*time.Second {
+			backoff = 30 * time.Second
+		}
+	}
+}
+
+func (s *Supervisor) runChildOnce(ctx context.Context) (childOutcome, error) {
+	roundDir := filepath.Join(s.cfg.LogDir, "rounds", s.roundID)
+	if err := os.MkdirAll(roundDir, 0o700); err != nil {
+		return childOutcome{}, err
+	}
+	logPath := filepath.Join(roundDir, fmt.Sprintf("agent-%d.log", time.Now().UnixNano()))
+	logFile, err := os.OpenFile(logPath, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0o600)
+	if err != nil {
+		return childOutcome{}, err
+	}
+	defer logFile.Close()
+
+	cmd := exec.Command(s.cfg.BinaryPath, s.cfg.AgentArgs...)
+	cmd.Dir = s.cfg.Workdir
+	cmd.Stdout = logFile
+	cmd.Stderr = logFile
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	cmd.Env = append(os.Environ(),
+		"COBBLE_WORKDIR="+s.cfg.Workdir,
+		"COBBLE_ROUND_DEADLINE="+s.deadline.UTC().Format(time.RFC3339Nano),
+	)
+	if err := cmd.Start(); err != nil {
+		return childOutcome{}, fmt.Errorf("start agent: %w", err)
+	}
+	s.logger.Info("agent child started", "pid", cmd.Process.Pid, "deadline", s.deadline, "log", logPath)
+
+	waitCh := make(chan error, 1)
+	go func() { waitCh <- cmd.Wait() }()
+
+	started := time.Now()
+	var lastHB state.State
+	lastHBAt := time.Time{}
+	prev := state.Counters{}
+	ticker := time.NewTicker(s.cfg.PollInterval)
+	defer ticker.Stop()
+
+	for {
+		select {
+		case <-ctx.Done():
+			terminateGroup(cmd, time.Second)
+			<-waitCh
+			return childOutcome{}, ctx.Err()
+		case err := <-waitCh:
+			out := exitOutcome(cmd, err, lastHB, logPath)
+			return out, nil
+		case <-ticker.C:
+			st, readAt, ok := s.readHeartbeat(cmd.Process.Pid)
+			if ok {
+				lastHB, lastHBAt = st, readAt
+			}
+			if !ok && time.Since(started) > minDuration(15*time.Second, s.cfg.HeartbeatTimeout) {
+				terminateGroup(cmd, 2*time.Second)
+				waitErr := <-waitCh
+				out := exitOutcome(cmd, waitErr, lastHB, logPath)
+				out.Killed = true
+				out.Kind = "stall"
+				out.Trigger = "heartbeat file was not refreshed by the child"
+				out.Signature = stableSignature("stall", out.Trigger)
+				return out, nil
+			}
+			if ok {
+				now := time.Now()
+				if now.Sub(lastHBAt) > s.cfg.HeartbeatTimeout {
+					terminateGroup(cmd, 2*time.Second)
+					waitErr := <-waitCh
+					out := exitOutcome(cmd, waitErr, lastHB, logPath)
+					out.Killed = true
+					out.Kind = "stall"
+					out.Trigger = fmt.Sprintf("heartbeat stale for %s", now.Sub(lastHBAt).Round(time.Second))
+					out.Signature = stableSignature("stall", lastHB.Phase)
+					return out, nil
+				}
+				if lastHB.HasWork && progressAge(lastHB, now) > s.cfg.StallTimeout {
+					terminateGroup(cmd, 2*time.Second)
+					waitErr := <-waitCh
+					out := exitOutcome(cmd, waitErr, lastHB, logPath)
+					out.Killed = true
+					out.Kind = "stall"
+					out.Trigger = fmt.Sprintf("no progress for %s in phase %s", progressAge(lastHB, now).Round(time.Second), lastHB.Phase)
+					out.Signature = stableSignature("stall", lastHB.Phase, itoa(lastHB.IntentID))
+					return out, nil
+				}
+				if out, triggered := s.counterOutcome(cmd, waitCh, lastHB, prev, logPath); triggered {
+					return out, nil
+				}
+				prev = lastHB.Counters
+			}
+		}
+	}
+}
+
+func (s *Supervisor) counterOutcome(cmd *exec.Cmd, waitCh <-chan error, hb state.State, prev state.Counters, logPath string) (childOutcome, bool) {
+	trigger := ""
+	kind := ""
+	switch {
+	case hb.Counters.IntentsFailed >= int64(s.cfg.ConsecutiveFailures):
+		kind, trigger = "worker_error", fmt.Sprintf("%d failed intents", hb.Counters.IntentsFailed)
+	case hb.Counters.ToolErrors+hb.Counters.ToolWarnings >= int64(s.cfg.ErrorThreshold):
+		kind, trigger = "log_flood", fmt.Sprintf("%d classified tool log issues", hb.Counters.ToolErrors+hb.Counters.ToolWarnings)
+	case hb.Counters.ModelErrors >= 3:
+		kind, trigger = "model_error", fmt.Sprintf("%d model failures", hb.Counters.ModelErrors)
+	case hb.Counters.PlatformErrors >= 3:
+		kind, trigger = "platform_error", fmt.Sprintf("%d platform failures", hb.Counters.PlatformErrors)
+	}
+	if trigger == "" {
+		return childOutcome{}, false
+	}
+	terminateGroup(cmd, 2*time.Second)
+	waitErr := <-waitCh
+	out := exitOutcome(cmd, waitErr, hb, logPath)
+	out.Killed = true
+	out.Kind = kind
+	out.Trigger = trigger
+	out.Signature = stableSignature(kind, hb.Counters.LastError, trigger)
+	return out, true
+}
+
+func (s *Supervisor) readHeartbeat(childPID int) (state.State, time.Time, bool) {
+	data, err := os.ReadFile(s.cfg.StatePath)
+	if err != nil {
+		return state.State{}, time.Time{}, false
+	}
+	var st state.State
+	if err := json.Unmarshal(data, &st); err != nil || st.Pid != childPID {
+		return state.State{}, time.Time{}, false
+	}
+	updated, err := time.Parse(time.RFC3339Nano, st.UpdatedAt)
+	if err != nil {
+		return state.State{}, time.Time{}, false
+	}
+	return st, updated, true
+}
+
+func (s *Supervisor) handleIncident(ctx context.Context, out childOutcome) error {
+	contextText := s.collectContext(ctx, out)
+	contextJSON, _ := json.Marshal(map[string]any{
+		"kind": out.Kind, "trigger": out.Trigger, "signature": out.Signature,
+		"exit_code": out.ExitCode, "heartbeat": out.Heartbeat, "context": contextText,
+	})
+	inc := blackboard.SelfHealIncident{
+		RoundID: s.roundID, Kind: out.Kind, Signature: out.Signature,
+		Status: "diagnosing", Trigger: out.Trigger, ContextJSON: string(contextJSON),
+	}
+	id, duplicate, err := s.board.UpsertSelfHealIncident(inc, s.cfg.DedupeWindow)
+	if err != nil {
+		return err
+	}
+	if duplicate {
+		_ = s.board.UpdateSelfHealIncident(id, "duplicate", "{}", string(contextJSON))
+		s.logger.Warn("duplicate incident suppressed", "incident_id", id, "signature", out.Signature)
+		return nil
+	}
+	if s.model == nil || !s.cfg.DiagnoseEnabled {
+		_ = s.board.UpdateSelfHealIncident(id, "unrepaired", "{}", string(contextJSON))
+		return fmt.Errorf("selfheal diagnosis disabled or model unavailable")
+	}
+	patchRounds := s.cfg.MaxPatchRounds
+	remaining := time.Until(s.deadline)
+	if remaining < 5*time.Minute {
+		patchRounds = 0
+	} else if remaining < 15*time.Minute && patchRounds > 1 {
+		patchRounds = 1
+	}
+	lastFailure := ""
+	for attempt := 1; attempt <= patchRounds; attempt++ {
+		diagnosis, usage, err := s.diagnose(ctx, id, contextText, lastFailure)
+		s.budget.commit(usage, id)
+		if err != nil {
+			_ = s.board.UpdateSelfHealIncident(id, "diagnosis_failed", "{}", string(contextJSON))
+			return err
+		}
+		diagJSON, _ := json.Marshal(diagnosis)
+		_ = s.board.UpdateSelfHealIncident(id, "repairing", string(diagJSON), string(contextJSON))
+		if len(diagnosis.Patch) == 0 {
+			_ = s.board.UpdateSelfHealIncident(id, "restart_only", string(diagJSON), string(contextJSON))
+			return nil
+		}
+		repairID, err := s.board.AddSelfHealRepair(blackboard.SelfHealRepair{
+			IncidentID: id, Attempt: attempt, ValidationStatus: "validating",
+		})
+		if err != nil {
+			return err
+		}
+		validation, patchPath, backupPath, applyErr := s.applyAndValidate(ctx, id, attempt, diagnosis.Patch)
+		_ = s.board.UpdateSelfHealRepairArtifacts(repairID, patchPath, backupPath)
+		_ = s.board.UpdateSelfHealRepair(repairID, statusFor(applyErr), validation)
+		if applyErr == nil {
+			_ = s.board.UpdateSelfHealIncident(id, "repaired", string(diagJSON), string(contextJSON))
+			s.logger.Info("selfheal patch validated and promoted", "incident_id", id, "attempt", attempt)
+			return nil
+		}
+		lastFailure = validation + "\n" + applyErr.Error()
+		s.logger.Warn("selfheal patch attempt failed", "incident_id", id, "attempt", attempt, "err", applyErr)
+	}
+	_ = s.board.UpdateSelfHealIncident(id, "unrepaired", "{}", string(contextJSON))
+	return fmt.Errorf("selfheal patch rounds exhausted")
+}
+
+func exitOutcome(cmd *exec.Cmd, waitErr error, hb state.State, logPath string) childOutcome {
+	code := 0
+	if waitErr != nil {
+		code = 1
+		var exitErr *exec.ExitError
+		if errors.As(waitErr, &exitErr) {
+			code = exitErr.ExitCode()
+		}
+	}
+	out := childOutcome{ExitCode: code, Heartbeat: hb, AgentLog: logPath}
+	if code == 0 {
+		out.Kind = "normal"
+		out.Signature = "normal"
+		return out
+	}
+	out.Kind = "crash"
+	out.Trigger = fmt.Sprintf("agent exited with code %d", code)
+	if cmd.ProcessState != nil {
+		out.Trigger = cmd.ProcessState.String()
+	}
+	out.Signature = stableSignature("crash", itoa(int64(code)), hb.Counters.LastError)
+	return out
+}
+
+func terminateGroup(cmd *exec.Cmd, grace time.Duration) {
+	if cmd == nil || cmd.Process == nil {
+		return
+	}
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGTERM)
+	time.Sleep(grace)
+	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
+}
+
+func recoverOrphanedAgent(statePath, binaryPath string, logger *slog.Logger) error {
+	data, err := os.ReadFile(statePath)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil
+		}
+		return fmt.Errorf("read previous heartbeat: %w", err)
+	}
+	var st state.State
+	if err := json.Unmarshal(data, &st); err != nil || st.Pid <= 1 || st.Phase == "ended" {
+		return nil
+	}
+	if err := syscall.Kill(st.Pid, 0); err != nil {
+		return nil // stale pid from a dead process
+	}
+	cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", st.Pid))
+	if err != nil {
+		return nil
+	}
+	args := strings.Split(string(cmdline), "\x00")
+	ours := false
+	for _, arg := range args {
+		if arg == binaryPath {
+			ours = true
+			break
+		}
+	}
+	if !ours {
+		logger.Warn("heartbeat pid is alive but does not belong to this agent", "pid", st.Pid)
+		return nil
+	}
+	logger.Warn("terminating orphaned agent process group", "pid", st.Pid, "phase", st.Phase)
+	_ = syscall.Kill(-st.Pid, syscall.SIGTERM)
+	time.Sleep(2 * time.Second)
+	_ = syscall.Kill(-st.Pid, syscall.SIGKILL)
+	return nil
+}
+
+func resolveDeadline(duration time.Duration, statePath string) (time.Time, error) {
+	if raw := strings.TrimSpace(os.Getenv("COBBLE_ROUND_DEADLINE")); raw != "" {
+		t, err := time.Parse(time.RFC3339Nano, raw)
+		if err != nil {
+			return time.Time{}, fmt.Errorf("selfheal: invalid COBBLE_ROUND_DEADLINE: %w", err)
+		}
+		return t, nil
+	}
+	if data, err := os.ReadFile(statePath); err == nil {
+		var st state.State
+		if json.Unmarshal(data, &st) == nil && st.Phase != "ended" {
+			if deadline, parseErr := time.Parse(time.RFC3339Nano, st.RoundDeadline); parseErr == nil && time.Now().Before(deadline) {
+				return deadline, nil
+			}
+		}
+	}
+	if raw := strings.TrimSpace(os.Getenv("COBBLE_ROUND_SECONDS")); raw != "" {
+		if secs, err := time.ParseDuration(raw + "s"); err == nil && secs > 0 {
+			duration = secs
+		}
+	}
+	return time.Now().Add(duration), nil
+}
+
+func progressAge(st state.State, now time.Time) time.Duration {
+	raw := st.ProgressAt
+	if raw == "" {
+		raw = st.UpdatedAt
+	}
+	t, err := time.Parse(time.RFC3339Nano, raw)
+	if err != nil {
+		return 0
+	}
+	return now.Sub(t)
+}
+
+func minDuration(a, b time.Duration) time.Duration {
+	if a < b {
+		return a
+	}
+	return b
+}
+
+func statusFor(err error) string {
+	if err == nil {
+		return "passed"
+	}
+	return "failed"
+}
+
+// tokenBudget is process-local and incident-scoped. It is deliberately
+// independent from the solve budget tracked by gateway.Budget.
+type tokenBudget struct {
+	mu          sync.Mutex
+	soft        int
+	hard        int
+	incidentCap int
+	total       int
+	incidents   map[int64]int
+}
+
+func newTokenBudget(soft, hard, incidentCap int) *tokenBudget {
+	return &tokenBudget{soft: soft, hard: hard, incidentCap: incidentCap, incidents: make(map[int64]int)}
+}
+
+func (b *tokenBudget) reserve(incidentID int64, minTokens int) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if b.hard > 0 && b.total+minTokens > b.hard {
+		return fmt.Errorf("selfheal token hard limit reached: %d/%d", b.total, b.hard)
+	}
+	if b.incidentCap > 0 && b.incidents[incidentID]+minTokens > b.incidentCap {
+		return fmt.Errorf("selfheal incident token limit reached: %d/%d", b.incidents[incidentID], b.incidentCap)
+	}
+	return nil
+}
+
+func (b *tokenBudget) commit(usage gateway.Usage, incidentID int64) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.total += usage.TotalTokens
+	b.incidents[incidentID] += usage.TotalTokens
+}
+
+func stableSignature(parts ...string) string {
+	sum := sha256.Sum256([]byte(strings.Join(parts, "\n")))
+	return fmt.Sprintf("%x", sum[:8])
+}
+
+func itoa(v int64) string {
+	return strconv.FormatInt(v, 10)
+}

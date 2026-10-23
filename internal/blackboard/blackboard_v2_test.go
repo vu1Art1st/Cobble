@@ -4,6 +4,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestChallengeFactIntentLifecycle(t *testing.T) {
@@ -81,5 +82,69 @@ func TestExpireRoundStopsPendingIntents(t *testing.T) {
 		if it.Status != "expired" {
 			t.Fatalf("intent %d status=%s want expired", it.ID, it.Status)
 		}
+	}
+}
+
+func TestRecoverRunningIntents(t *testing.T) {
+	b, err := Open(filepath.Join(t.TempDir(), "recover.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+
+	first, err := b.AddIntent("run_tool", `{"tool":"file"}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 3; i++ {
+		if _, ok, err := b.ClaimPending(); err != nil || !ok {
+			t.Fatalf("claim first %d: ok=%v err=%v", i, ok, err)
+		}
+		if i < 2 {
+			if err := b.RequeueIntent(first); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	if _, err := b.AddIntent("run_tool", `{"tool":"strings"}`); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok, err := b.ClaimPending(); err != nil || !ok {
+		t.Fatalf("claim second: ok=%v err=%v", ok, err)
+	}
+
+	requeued, failed, err := b.RecoverRunningIntents(3)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if requeued != 1 || failed != 1 {
+		t.Fatalf("requeued=%d failed=%d", requeued, failed)
+	}
+	intents, err := b.ListIntents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if intents[0].Status != "failed" || intents[1].Status != "pending" {
+		t.Fatalf("unexpected statuses: %+v", intents)
+	}
+}
+
+func TestSelfHealIncidentDedup(t *testing.T) {
+	b, err := Open(filepath.Join(t.TempDir(), "incident.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	inc := SelfHealIncident{
+		RoundID: "round-1", Kind: "worker_error", Signature: "sig",
+		Status: "open", Trigger: "failed", ContextJSON: "{}",
+	}
+	first, duplicate, err := b.UpsertSelfHealIncident(inc, 10*time.Minute)
+	if err != nil || duplicate {
+		t.Fatalf("insert id=%d duplicate=%v err=%v", first, duplicate, err)
+	}
+	second, duplicate, err := b.UpsertSelfHealIncident(inc, 10*time.Minute)
+	if err != nil || !duplicate || second != first {
+		t.Fatalf("dedup id=%d duplicate=%v err=%v", second, duplicate, err)
 	}
 }

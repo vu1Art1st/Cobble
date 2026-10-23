@@ -4,18 +4,35 @@ package state
 import (
 	"encoding/json"
 	"os"
+	"path/filepath"
 	"sync"
 	"time"
 )
 
+// Counters is the bounded runtime signal set exposed to the self-heal
+// supervisor. They are intentionally cheap to read from state.json.
+type Counters struct {
+	IntentsDone    int64  `json:"intents_done"`
+	IntentsFailed  int64  `json:"intents_failed"`
+	ToolErrors     int64  `json:"tool_errors"`
+	ToolWarnings   int64  `json:"tool_warnings"`
+	ModelErrors    int64  `json:"model_errors"`
+	PlatformErrors int64  `json:"platform_errors"`
+	LastError      string `json:"last_error,omitempty"`
+}
+
 // State is the heartbeat document written atomically on every phase change.
 type State struct {
-	Version   string `json:"version"`
-	Pid       int    `json:"pid"`
-	StartedAt string `json:"started_at"`
-	UpdatedAt string `json:"updated_at"`
-	Phase     string `json:"phase"` // idle | running
-	IntentID  int64  `json:"intent_id,omitempty"`
+	Version       string   `json:"version"`
+	Pid           int      `json:"pid"`
+	StartedAt     string   `json:"started_at"`
+	UpdatedAt     string   `json:"updated_at"`
+	ProgressAt    string   `json:"progress_at,omitempty"`
+	Phase         string   `json:"phase"` // starting | fetch | bootstrap | execute | reason | submit | wrapup | ended
+	IntentID      int64    `json:"intent_id,omitempty"`
+	RoundDeadline string   `json:"round_deadline,omitempty"`
+	HasWork       bool     `json:"has_work"`
+	Counters      Counters `json:"counters"`
 }
 
 // Heartbeat serializes state.json writes.
@@ -27,13 +44,16 @@ type Heartbeat struct {
 
 // New creates a heartbeat writer for the given file path.
 func New(path, version string) *Heartbeat {
+	now := time.Now().UTC().Format(time.RFC3339Nano)
 	return &Heartbeat{
 		path: path,
 		st: State{
-			Version:   version,
-			Pid:       os.Getpid(),
-			StartedAt: time.Now().UTC().Format(time.RFC3339),
-			Phase:     "starting",
+			Version:    version,
+			Pid:        os.Getpid(),
+			StartedAt:  now,
+			ProgressAt: now,
+			Phase:      "starting",
+			HasWork:    true,
 		},
 	}
 }
@@ -42,15 +62,68 @@ func New(path, version string) *Heartbeat {
 func (h *Heartbeat) Beat(phase string, intentID int64) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
+	changed := h.st.Phase != phase || h.st.IntentID != intentID
 	h.st.Phase = phase
 	h.st.IntentID = intentID
-	h.st.UpdatedAt = time.Now().UTC().Format(time.RFC3339)
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	h.st.UpdatedAt = now
+	if changed {
+		h.st.ProgressAt = now
+	}
 	return writeAtomic(h.path, h.st)
+}
+
+// SetRoundDeadline pins the current round's hard deadline.
+func (h *Heartbeat) SetRoundDeadline(deadline time.Time) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.st.RoundDeadline = deadline.UTC().Format(time.RFC3339Nano)
+	h.st.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	return writeAtomic(h.path, h.st)
+}
+
+// SetWork reports whether the machine still has actionable work. It is used
+// by the stall detector to avoid treating an idle/solved round as a hang.
+func (h *Heartbeat) SetWork(hasWork bool) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.st.HasWork = hasWork
+	h.st.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	return writeAtomic(h.path, h.st)
+}
+
+// AddCounters atomically adds runtime counters and records the latest error.
+func (h *Heartbeat) AddCounters(delta Counters) error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.st.Counters.IntentsDone += delta.IntentsDone
+	h.st.Counters.IntentsFailed += delta.IntentsFailed
+	h.st.Counters.ToolErrors += delta.ToolErrors
+	h.st.Counters.ToolWarnings += delta.ToolWarnings
+	h.st.Counters.ModelErrors += delta.ModelErrors
+	h.st.Counters.PlatformErrors += delta.PlatformErrors
+	if delta.LastError != "" {
+		h.st.Counters.LastError = delta.LastError
+	}
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	h.st.UpdatedAt = now
+	h.st.ProgressAt = now
+	return writeAtomic(h.path, h.st)
+}
+
+// Snapshot returns a copy of the current heartbeat state.
+func (h *Heartbeat) Snapshot() State {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.st
 }
 
 func writeAtomic(path string, v any) error {
 	b, err := json.MarshalIndent(v, "", "  ")
 	if err != nil {
+		return err
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return err
 	}
 	tmp := path + ".tmp"

@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 )
 
 func TestBeatWritesAtomicState(t *testing.T) {
@@ -16,6 +17,12 @@ func TestBeatWritesAtomicState(t *testing.T) {
 	if err := hb.Beat("running", 42); err != nil {
 		t.Fatalf("beat: %v", err)
 	}
+	if err := hb.SetRoundDeadline(time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)); err != nil {
+		t.Fatalf("deadline: %v", err)
+	}
+	if err := hb.AddCounters(Counters{IntentsFailed: 2, ToolErrors: 3, LastError: "boom"}); err != nil {
+		t.Fatalf("counters: %v", err)
+	}
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("read: %v", err)
@@ -24,7 +31,10 @@ func TestBeatWritesAtomicState(t *testing.T) {
 	if err := json.Unmarshal(b, &st); err != nil {
 		t.Fatalf("unmarshal: %v", err)
 	}
-	if st.Phase != "running" || st.IntentID != 42 || st.Pid <= 0 {
+	if st.Phase != "running" || st.IntentID != 42 || st.Pid <= 0 ||
+		st.RoundDeadline != "2030-01-01T00:00:00Z" ||
+		st.Counters.IntentsFailed != 2 || st.Counters.ToolErrors != 3 ||
+		st.Counters.LastError != "boom" {
 		t.Fatalf("unexpected state: %+v", st)
 	}
 	if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {

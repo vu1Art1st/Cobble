@@ -21,7 +21,7 @@ docker run --rm \
   --env-file "${COBBLE_ENV_FILE:-/etc/cobble/env}" \
   -v "$DATA":/app/data \
   "$IMAGE" \
-  -db /app/data/cobble.db -state /app/data/state.json run
+  -db /app/data/cobble.db -state /app/data/state.json selfheal run
 
 # Network policy notes (applied by the ops playbook on the contest host):
 #   iptables -I DOCKER-USER -s 172.16.0.0/12 -d 169.254.0.0/16 -j DROP
