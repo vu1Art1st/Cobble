@@ -306,27 +306,33 @@ func (o *Orchestrator) applyPlanFor(allowedPID string, plan *gateway.ModelPlan) 
 				_ = o.Board.AddFact(cv.PID, "model returned continue without an executable intent; replan with a concrete tool or evidence action", "planner", 0.9)
 				continue
 			}
-			ordered, err := orderIntents(cv.NewIntents)
-			if err != nil {
-				return err
-			}
-			if o.StepwiseTools && len(ordered) > 1 {
+			intents := cv.NewIntents
+			if o.StepwiseTools {
 				limit := o.stepwiseMaxActions()
-				for _, pi := range ordered {
+				for _, pi := range intents {
 					if len(pi.DependsOn) > 0 {
 						limit = 1
 						break
 					}
 				}
-				if limit > len(ordered) {
-					limit = len(ordered)
+				if limit > len(intents) {
+					limit = len(intents)
 				}
-				deferred := len(ordered) - limit
-				ordered = ordered[:limit]
-				_ = o.Board.AddFact(cv.PID, fmt.Sprintf("stepwise mode deferred %d additional planned intent(s) until after the next tool observation", deferred), "planner", 1.0)
-				if o.Session != nil {
-					_ = o.Session.Append("plan/stepwise_deferred", cv.PID, map[string]any{"deferred": deferred})
+				deferred := len(intents) - limit
+				if deferred > 0 {
+					_ = o.Board.AddFact(cv.PID, fmt.Sprintf("stepwise mode deferred %d additional planned intent(s) until after the next tool observation", deferred), "planner", 1.0)
+					if o.Session != nil {
+						_ = o.Session.Append("plan/stepwise_deferred", cv.PID, map[string]any{"deferred": deferred})
+					}
 				}
+				intents = intents[:limit]
+				for i := range intents {
+					intents[i].DependsOn = nil
+				}
+			}
+			ordered, err := orderIntents(intents)
+			if err != nil {
+				return err
 			}
 			queued := make(map[string]int64)
 			for _, pi := range ordered {

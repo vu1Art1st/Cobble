@@ -301,6 +301,28 @@ func TestStepwisePlanSerializesDependentActions(t *testing.T) {
 	}
 }
 
+func TestStepwisePlanIgnoresUnknownDependencies(t *testing.T) {
+	o := newTestOrchestrator(t, gateway.NewBudget(100000), &fakeModel{})
+	o.StepwiseTools = true
+	if err := o.Board.UpsertChallenge(blackboard.Challenge{PID: "p1", Title: "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := gateway.ParsePlan([]byte(`{"reasoning":"cross-turn dependency label","challenges":[{"pid":"p1","verdict":"continue","new_intents":[{"id":"b","depends_on":["a-from-prior-turn"],"kind":"read_evidence","payload":{"query":"flag"}}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.applyPlanFor("p1", plan); err != nil {
+		t.Fatal(err)
+	}
+	intents, err := o.Board.ListIntents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(intents) != 1 {
+		t.Fatalf("stepwise unknown dependency queued %d intents, want 1: %+v", len(intents), intents)
+	}
+}
+
 func TestBudgetBlockReportsChallengeUsage(t *testing.T) {
 	o := newTestOrchestrator(t, gateway.NewBudget(100000), &fakeModel{})
 	o.Budget.SetChallengeLimit("p1", 1000)
