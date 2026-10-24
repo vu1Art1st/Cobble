@@ -78,6 +78,32 @@ func (detailFailurePlatform) SubmitFlag(_ context.Context, _, _ string) (*platfo
 	return nil, errors.New("unexpected submit")
 }
 
+type stagedChallengePlatform struct {
+	calls      int
+	emptyPolls int
+	problems   []platform.Problem
+}
+
+func (p *stagedChallengePlatform) ListChallenges(context.Context) ([]platform.Problem, error) {
+	p.calls++
+	if p.calls <= p.emptyPolls {
+		return nil, nil
+	}
+	return p.problems, nil
+}
+
+func (p *stagedChallengePlatform) ChallengeDetail(context.Context, string) (*platform.ChallengeDetail, error) {
+	return nil, errors.New("unexpected detail")
+}
+
+func (p *stagedChallengePlatform) DownloadAttachment(context.Context, string, string) (string, error) {
+	return "", errors.New("unexpected download")
+}
+
+func (p *stagedChallengePlatform) SubmitFlag(context.Context, string, string) (*platform.SubmitResult, error) {
+	return nil, errors.New("unexpected submit")
+}
+
 const goodPlan = `{"reasoning":"triage all four","challenges":[
  {"pid":"65711f4e2b1c3d4e5f607182","verdict":"continue","new_intents":[
    {"direction":"explore","kind":"run_tool","payload":{"tool":"file","params":{}},"rationale":"identify binary"}]},
@@ -738,6 +764,9 @@ func TestFetchRoundRestoresPlatformSolvedState(t *testing.T) {
 	if done, err := m.allSubmittableAccepted(details); err != nil || !done {
 		t.Fatalf("restored solved round not terminal: done=%v err=%v", done, err)
 	}
+	if !m.lastFetchStats.complete() {
+		t.Fatalf("complete fetch not recorded: %+v", m.lastFetchStats)
+	}
 }
 
 func TestFetchRoundPersistsDetailFailure(t *testing.T) {
@@ -763,6 +792,57 @@ func TestFetchRoundPersistsDetailFailure(t *testing.T) {
 	failed, err := b.ListChallengesByStatus("detail_failed")
 	if err != nil || len(failed) != 1 || failed[0].PID != pid || failed[0].AbandonReason != "detail unavailable" {
 		t.Fatalf("detail failure not persisted: failed=%+v err=%v", failed, err)
+	}
+	if m.lastFetchStats.complete() {
+		t.Fatalf("failed detail marked fetch complete: %+v", m.lastFetchStats)
+	}
+}
+
+func TestWaitForInitialChallengesArmsAfterListPublishes(t *testing.T) {
+	platformClient := &stagedChallengePlatform{
+		emptyPolls: 2,
+		problems:   []platform.Problem{{PID: "65711f4e2b1c3d4e5f607182", Title: "first", Score: 100}},
+	}
+	m := &Machine{
+		Platform: platformClient,
+		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Cfg: MachineConfig{
+			RoundDuration:         10 * time.Minute,
+			WaitForChallenges:     true,
+			ChallengePollInterval: time.Millisecond,
+			ChallengeWaitTimeout:  time.Second,
+		},
+	}
+	armed, err := m.waitForInitialChallenges(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !armed {
+		t.Fatal("empty challenge list was treated as a terminal round")
+	}
+	if platformClient.calls != 3 {
+		t.Fatalf("list calls=%d want 3", platformClient.calls)
+	}
+	if m.Cfg.RoundDeadline.IsZero() {
+		t.Fatal("round deadline was not armed after challenges appeared")
+	}
+}
+
+func TestChallengeDiscoveryStopsAfterTwoCompleteFourChallengePolls(t *testing.T) {
+	m := &Machine{Cfg: MachineConfig{ExpectedChallenges: 4, ChallengeConfirmPolls: 2}}
+	complete := roundFetchStats{listed: 4, detailed: 4}
+	m.observeChallengeFetch(complete, true)
+	if m.challengeConfirms != 1 || m.challengeDiscoveryComplete() {
+		t.Fatalf("first complete poll confirms=%d complete=%v", m.challengeConfirms, m.challengeDiscoveryComplete())
+	}
+	m.observeChallengeFetch(roundFetchStats{listed: 4, detailed: 3, detailFailures: 1}, true)
+	if m.challengeConfirms != 0 || m.challengeDiscoveryComplete() {
+		t.Fatalf("incomplete poll did not reset confirmation: confirms=%d complete=%v", m.challengeConfirms, m.challengeDiscoveryComplete())
+	}
+	m.observeChallengeFetch(complete, true)
+	m.observeChallengeFetch(complete, true)
+	if m.challengeConfirms != 2 || !m.challengeDiscoveryComplete() {
+		t.Fatalf("second complete poll did not stop refresh: confirms=%d complete=%v", m.challengeConfirms, m.challengeDiscoveryComplete())
 	}
 }
 

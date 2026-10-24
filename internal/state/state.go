@@ -28,9 +28,10 @@ type State struct {
 	StartedAt     string   `json:"started_at"`
 	UpdatedAt     string   `json:"updated_at"`
 	ProgressAt    string   `json:"progress_at,omitempty"`
-	Phase         string   `json:"phase"` // starting | fetch | bootstrap | execute | reason | submit | wrapup | ended
+	Phase         string   `json:"phase"` // starting | waiting_challenges | fetch | bootstrap | execute | reason | submit | wrapup | ended
 	IntentID      int64    `json:"intent_id,omitempty"`
 	RoundDeadline string   `json:"round_deadline,omitempty"`
+	Armed         bool     `json:"armed"`
 	HasWork       bool     `json:"has_work"`
 	Counters      Counters `json:"counters"`
 }
@@ -53,6 +54,7 @@ func New(path, version string) *Heartbeat {
 			StartedAt:  now,
 			ProgressAt: now,
 			Phase:      "starting",
+			Armed:      false,
 			HasWork:    true,
 		},
 	}
@@ -78,6 +80,19 @@ func (h *Heartbeat) SetRoundDeadline(deadline time.Time) error {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	h.st.RoundDeadline = deadline.UTC().Format(time.RFC3339Nano)
+	h.st.Armed = true
+	h.st.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
+	return writeAtomic(h.path, h.st)
+}
+
+// ClearRoundDeadline marks the process as waiting for the contest platform to
+// publish challenges. It intentionally removes any stale deadline from a
+// previous run so the supervisor does not stop while the agent is unarmed.
+func (h *Heartbeat) ClearRoundDeadline() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	h.st.RoundDeadline = ""
+	h.st.Armed = false
 	h.st.UpdatedAt = time.Now().UTC().Format(time.RFC3339Nano)
 	return writeAtomic(h.path, h.st)
 }

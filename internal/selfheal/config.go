@@ -15,15 +15,16 @@ import (
 // Config controls the recovery supervisor. The model configuration is kept
 // separate from the agent's solve budget and audit stream.
 type Config struct {
-	Workdir       string
-	BinaryPath    string
-	DBPath        string
-	StatePath     string
-	LogDir        string
-	SessionDir    string
-	ModelAudit    string
-	RoundID       string
-	RoundDuration time.Duration
+	Workdir           string
+	BinaryPath        string
+	DBPath            string
+	StatePath         string
+	LogDir            string
+	SessionDir        string
+	ModelAudit        string
+	RoundID           string
+	RoundDuration     time.Duration
+	WaitForChallenges bool
 
 	HeartbeatTimeout    time.Duration
 	StallTimeout        time.Duration
@@ -69,6 +70,7 @@ func ConfigFromEnv(agentArgs []string) (Config, error) {
 		SessionDir:          filepath.Join(abs, "data", "sessions"),
 		ModelAudit:          envOr("COBBLE_MODEL_AUDIT_PATH", filepath.Join(abs, "data", "model-calls", "model-calls.jsonl")),
 		RoundDuration:       minutesEnv("COBBLE_ROUND_MINUTES", 90*time.Minute),
+		WaitForChallenges:   boolEnv("COBBLE_WAIT_FOR_CHALLENGES", true),
 		HeartbeatTimeout:    durationEnv("COBBLE_HEARTBEAT_TIMEOUT", 120*time.Second),
 		StallTimeout:        durationEnv("COBBLE_SELFHEAL_STALL_TIMEOUT", 180*time.Second),
 		PollInterval:        durationEnv("COBBLE_SELFHEAL_POLL_INTERVAL", 2*time.Second),

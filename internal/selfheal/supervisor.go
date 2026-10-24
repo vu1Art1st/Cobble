@@ -53,7 +53,7 @@ func New(cfg Config) (*Supervisor, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	deadline, err := resolveDeadline(cfg.RoundDuration, cfg.StatePath)
+	deadline, err := resolveDeadlineForMode(cfg.RoundDuration, cfg.StatePath, cfg.WaitForChallenges)
 	if err != nil {
 		return nil, err
 	}
@@ -115,7 +115,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		if !time.Now().Before(s.deadline) {
+		if !s.deadline.IsZero() && !time.Now().Before(s.deadline) {
 			s.logger.Warn("round deadline reached; selfheal stopping", "deadline", s.deadline)
 			return nil
 		}
@@ -133,6 +133,7 @@ func (s *Supervisor) Run(ctx context.Context) error {
 			s.logger.Info("agent round completed normally", "exit_code", out.ExitCode)
 			return nil
 		}
+		s.adoptHeartbeatDeadline(out.Heartbeat)
 
 		incidents++
 		if incidents > s.cfg.MaxIncidents {
@@ -144,10 +145,10 @@ func (s *Supervisor) Run(ctx context.Context) error {
 		if err := s.handleIncident(ctx, out); err != nil {
 			s.logger.Error("selfheal repair pipeline failed; falling back to restart", "err", err)
 		}
-		if !time.Now().Before(s.deadline) {
+		if !s.deadline.IsZero() && !time.Now().Before(s.deadline) {
 			return nil
 		}
-		if time.Until(s.deadline) < 5*time.Minute {
+		if !s.deadline.IsZero() && time.Until(s.deadline) < 5*time.Minute {
 			// Do not sleep through the last five minutes.
 			continue
 		}
@@ -180,10 +181,10 @@ func (s *Supervisor) runChildOnce(ctx context.Context) (childOutcome, error) {
 	cmd.Stdout = logFile
 	cmd.Stderr = logFile
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Env = append(os.Environ(),
-		"COBBLE_WORKDIR="+s.cfg.Workdir,
-		"COBBLE_ROUND_DEADLINE="+s.deadline.UTC().Format(time.RFC3339Nano),
-	)
+	cmd.Env = append(os.Environ(), "COBBLE_WORKDIR="+s.cfg.Workdir)
+	if !s.deadline.IsZero() {
+		cmd.Env = append(cmd.Env, "COBBLE_ROUND_DEADLINE="+s.deadline.UTC().Format(time.RFC3339Nano))
+	}
 	if err := cmd.Start(); err != nil {
 		return childOutcome{}, fmt.Errorf("start agent: %w", err)
 	}
@@ -212,6 +213,7 @@ func (s *Supervisor) runChildOnce(ctx context.Context) (childOutcome, error) {
 			st, readAt, ok := s.readHeartbeat(cmd.Process.Pid)
 			if ok {
 				lastHB, lastHBAt = st, readAt
+				s.adoptHeartbeatDeadline(st)
 			}
 			if !ok && time.Since(started) > minDuration(15*time.Second, s.cfg.HeartbeatTimeout) {
 				terminateGroup(cmd, 2*time.Second)
@@ -294,6 +296,21 @@ func (s *Supervisor) readHeartbeat(childPID int) (state.State, time.Time, bool) 
 		return state.State{}, time.Time{}, false
 	}
 	return st, updated, true
+}
+
+func (s *Supervisor) adoptHeartbeatDeadline(st state.State) {
+	if !s.deadline.IsZero() || st.RoundDeadline == "" {
+		return
+	}
+	if !st.Armed && st.Phase == "waiting_challenges" {
+		return
+	}
+	deadline, err := time.Parse(time.RFC3339Nano, st.RoundDeadline)
+	if err != nil {
+		return
+	}
+	s.deadline = deadline
+	s.logger.Info("agent armed round deadline", "deadline", deadline)
 }
 
 func (s *Supervisor) handleIncident(ctx context.Context, out childOutcome) error {
@@ -437,6 +454,10 @@ func recoverOrphanedAgent(statePath, binaryPath string, logger *slog.Logger) err
 }
 
 func resolveDeadline(duration time.Duration, statePath string) (time.Time, error) {
+	return resolveDeadlineForMode(duration, statePath, false)
+}
+
+func resolveDeadlineForMode(duration time.Duration, statePath string, waitForChallenges bool) (time.Time, error) {
 	if raw := strings.TrimSpace(os.Getenv("COBBLE_ROUND_DEADLINE")); raw != "" {
 		t, err := time.Parse(time.RFC3339Nano, raw)
 		if err != nil {
@@ -447,10 +468,14 @@ func resolveDeadline(duration time.Duration, statePath string) (time.Time, error
 	if data, err := os.ReadFile(statePath); err == nil {
 		var st state.State
 		if json.Unmarshal(data, &st) == nil && st.Phase != "ended" {
-			if deadline, parseErr := time.Parse(time.RFC3339Nano, st.RoundDeadline); parseErr == nil && time.Now().Before(deadline) {
+			if deadline, parseErr := time.Parse(time.RFC3339Nano, st.RoundDeadline); parseErr == nil && time.Now().Before(deadline) &&
+				(st.Armed || st.Phase != "waiting_challenges") {
 				return deadline, nil
 			}
 		}
+	}
+	if waitForChallenges {
+		return time.Time{}, nil
 	}
 	if raw := strings.TrimSpace(os.Getenv("COBBLE_ROUND_SECONDS")); raw != "" {
 		if secs, err := time.ParseDuration(raw + "s"); err == nil && secs > 0 {

@@ -286,7 +286,19 @@ func main() {
 				roundDuration = time.Duration(secs) * time.Second
 			}
 		}
+		waitForChallenges := true
+		if v := strings.TrimSpace(os.Getenv("COBBLE_WAIT_FOR_CHALLENGES")); v != "" {
+			if b, err := strconv.ParseBool(v); err == nil {
+				waitForChallenges = b
+			}
+		}
+		challengePollInterval := durationEnvOr("COBBLE_CHALLENGE_POLL_INTERVAL", 10*time.Second)
+		challengeWaitTimeout := durationEnvOr("COBBLE_CHALLENGE_WAIT_TIMEOUT", 2*time.Hour)
+		challengeRefreshInterval := durationEnvOr("COBBLE_CHALLENGE_REFRESH_INTERVAL", 60*time.Second)
+		expectedChallenges := intEnvOr("COBBLE_EXPECTED_CHALLENGES", 4)
+		challengeConfirmPolls := intEnvOr("COBBLE_CHALLENGE_CONFIRM_POLLS", 2)
 		roundDeadline := time.Time{}
+		roundDeadlineSet := false
 		if raw := strings.TrimSpace(os.Getenv("COBBLE_ROUND_DEADLINE")); raw != "" {
 			deadline, parseErr := time.Parse(time.RFC3339Nano, raw)
 			if parseErr != nil {
@@ -294,6 +306,7 @@ func main() {
 				os.Exit(2)
 			}
 			roundDeadline = deadline
+			roundDeadlineSet = true
 			if remaining := time.Until(deadline); remaining > 0 && remaining < roundDuration {
 				roundDuration = remaining
 			}
@@ -308,11 +321,15 @@ func main() {
 		progress := harness.NewProgress()
 		progress.SetStore(&state.ProgressStore{Board: bb})
 		hb := state.New(*statePath, version)
-		if roundDeadline.IsZero() {
+		if roundDeadline.IsZero() && !waitForChallenges {
 			roundDeadline = time.Now().Add(roundDuration)
 		}
-		if err := hb.SetRoundDeadline(roundDeadline); err != nil {
-			logger.Warn("set heartbeat deadline", "err", err)
+		if roundDeadlineSet || !roundDeadline.IsZero() {
+			if err := hb.SetRoundDeadline(roundDeadline); err != nil {
+				logger.Warn("set heartbeat deadline", "err", err)
+			}
+		} else if err := hb.ClearRoundDeadline(); err != nil {
+			logger.Warn("clear heartbeat deadline", "err", err)
 		}
 		if requeued, failed, err := bb.RecoverRunningIntents(*maxAttempts); err != nil {
 			logger.Error("recover running intents", "err", err)
@@ -407,15 +424,21 @@ func main() {
 				Logger:  logger,
 			},
 			Cfg: state.MachineConfig{
-				Workdir:              workdir,
-				RoundDuration:        roundDuration,
-				RoundDeadline:        roundDeadline,
-				WrapUpLead:           5 * time.Minute,
-				PollInterval:         2 * time.Second,
-				MaxReasonPerRound:    1024,
-				MaxIdleReasonRetries: 360,
-				ParallelReasons:      parallelReasons,
-				ParallelTools:        parallelTools,
+				Workdir:                  workdir,
+				RoundDuration:            roundDuration,
+				RoundDeadline:            roundDeadline,
+				WrapUpLead:               5 * time.Minute,
+				PollInterval:             2 * time.Second,
+				MaxReasonPerRound:        1024,
+				MaxIdleReasonRetries:     360,
+				ParallelReasons:          parallelReasons,
+				ParallelTools:            parallelTools,
+				WaitForChallenges:        waitForChallenges,
+				ChallengePollInterval:    challengePollInterval,
+				ChallengeWaitTimeout:     challengeWaitTimeout,
+				ChallengeRefreshInterval: challengeRefreshInterval,
+				ExpectedChallenges:       expectedChallenges,
+				ChallengeConfirmPolls:    challengeConfirmPolls,
 			},
 			Logger:    logger,
 			Session:   sessionLog,
@@ -532,6 +555,28 @@ func resolveWorkdir() string {
 func envOr(key, def string) string {
 	if v := os.Getenv(key); v != "" {
 		return v
+	}
+	return def
+}
+
+func durationEnvOr(key string, def time.Duration) time.Duration {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	if d, err := time.ParseDuration(v); err == nil && d > 0 {
+		return d
+	}
+	return def
+}
+
+func intEnvOr(key string, def int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		return n
 	}
 	return def
 }
