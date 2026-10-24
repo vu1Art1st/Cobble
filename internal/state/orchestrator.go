@@ -186,6 +186,7 @@ func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
 	block := o.challengeBlock(ch)
 	block += compactBlock
 	block += o.evidenceAndProgressBlock(ch.PID)
+	block += o.recentObservationBlock(ch.PID)
 	if len(facts) > 0 {
 		block += "\n## Known facts (oldest first, trimmed)\n" + foldFactsTokens(facts, contextFactsTokenLimit)
 	}
@@ -236,6 +237,7 @@ func (o *Orchestrator) RecoveryReason(ctx context.Context, ch ChallengeInput, fa
 	block := o.challengeBlock(ch)
 	block += compactBlock
 	block += o.evidenceAndProgressBlock(ch.PID)
+	block += o.recentObservationBlock(ch.PID)
 	block += "\n## Normal budget failure\n" + failure
 	block += "\n## Recovery task\nAnalyze why the previous strategy failed. Do not repeat the same tool-parameter search. If a short deterministic Python transformation can use existing evidence or workdir files, return a python_script intent. If a required field is genuinely missing, request a different extraction. Only abandon if no concrete recovery action exists.\n"
 	if len(facts) > 0 {
@@ -805,6 +807,44 @@ func (o *Orchestrator) evidenceAndProgressBlock(pid string) string {
 		if summary := o.Progress.Summary(pid); summary != "" {
 			b.WriteString("\n## Progress warning\n" + summary + "\n")
 		}
+	}
+	return b.String()
+}
+
+func (o *Orchestrator) recentObservationBlock(pid string) string {
+	if o.Board == nil || pid == "" {
+		return ""
+	}
+	intents, err := o.Board.ListIntents()
+	if err != nil {
+		return ""
+	}
+	var b strings.Builder
+	shown := 0
+	for i := len(intents) - 1; i >= 0 && shown < 3; i-- {
+		it := intents[i]
+		if it.ChallengeID != pid {
+			continue
+		}
+		if it.Status != "done" && it.Status != "failed" {
+			continue
+		}
+		detail := strings.TrimSpace(it.Result)
+		if detail == "" {
+			detail = strings.TrimSpace(it.Error)
+		}
+		detail = strings.Join(strings.Fields(detail), " ")
+		if len(detail) > 700 {
+			detail = detail[:700] + "...[trimmed]"
+		}
+		if detail == "" {
+			detail = "(no result payload)"
+		}
+		if shown == 0 {
+			b.WriteString("\n## Recent tool observations\n")
+		}
+		fmt.Fprintf(&b, "- intent#%d kind=%s status=%s result=%s\n", it.ID, it.Kind, it.Status, detail)
+		shown++
 	}
 	return b.String()
 }

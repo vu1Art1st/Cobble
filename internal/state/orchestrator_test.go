@@ -185,6 +185,38 @@ func TestSystemPromptStepwiseModeRequiresSingleAction(t *testing.T) {
 	}
 }
 
+func TestRecentObservationBlockIncludesLatestToolResult(t *testing.T) {
+	o := newTestOrchestrator(t, gateway.NewBudget(100000), &fakeModel{})
+	if err := o.Board.UpsertChallenge(blackboard.Challenge{PID: "p1", Title: "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := o.Board.AddChallengeIntent("p1", "explore", "run_tool", `{"tool":"file","params":{"path":"x"}}`, "identify")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err := o.Board.ClaimPending()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !ok || claimed.ID != id {
+		t.Fatalf("claim pending = %+v ok=%v, want id=%d", claimed, ok, id)
+	}
+	if err := o.Board.FinishIntent(id, `{"tool":"file","status":"ok","summary":["flag{obs}"]}`); err != nil {
+		t.Fatal(err)
+	}
+	block := o.recentObservationBlock("p1")
+	for _, want := range []string{
+		"## Recent tool observations",
+		"intent#",
+		"kind=run_tool status=done",
+		"flag{obs}",
+	} {
+		if !strings.Contains(block, want) {
+			t.Fatalf("observation block missing %q:\n%s", want, block)
+		}
+	}
+}
+
 func TestStepwisePlanDefersAdditionalIntents(t *testing.T) {
 	o := newTestOrchestrator(t, gateway.NewBudget(100000), &fakeModel{})
 	o.StepwiseTools = true
