@@ -24,9 +24,9 @@
       "gui": false
     },
     "skill_storage": {
-      "decision_cards": 45,
-      "reference_documents": 637,
-      "reference_bytes": 1429194,
+      "decision_cards": 51,
+      "reference_documents": 713,
+      "reference_bytes": 3141473,
       "runtime_metadata_only": true
     }
   },

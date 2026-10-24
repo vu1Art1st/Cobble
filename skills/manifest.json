@@ -639,12 +639,121 @@
       "path": "cards/linux-cli-toolbox.md",
       "max_chars": 3200,
       "sha256": "1cf6f9ecccf71311e57806aad306027a9022581d8bb36002e41f82f4b286a739"
+    },
+    {
+      "id": "ctf-crypto",
+      "title": "CTF crypto deep playbook",
+      "tags": [
+        "crypto",
+        "rsa",
+        "aes",
+        "ecc",
+        "lattice",
+        "lwe",
+        "prng",
+        "zkp",
+        "math"
+      ],
+      "priority": 86,
+      "path": "cards/ctf-crypto.md",
+      "max_chars": 8000,
+      "sha256": "971cac439c0c63c30d3011ed829018f28e98c232239379d33f815037dbceddfd"
+    },
+    {
+      "id": "ctf-malware",
+      "title": "CTF malware analysis playbook",
+      "tags": [
+        "malware",
+        "windows",
+        "pe",
+        "dotnet",
+        "c2",
+        "obfuscation",
+        "forensics",
+        "reverse"
+      ],
+      "priority": 82,
+      "path": "cards/ctf-malware.md",
+      "max_chars": 8000,
+      "sha256": "0903840ca4346af0f9d960cf85b40e3474977c223272f8cc3cf9208a04b1eb6b"
+    },
+    {
+      "id": "ctf-misc",
+      "title": "CTF misc and sandbox playbook",
+      "tags": [
+        "misc",
+        "encoding",
+        "pyjail",
+        "bashjail",
+        "dns",
+        "games",
+        "vm",
+        "rf",
+        "linux",
+        "sandbox"
+      ],
+      "priority": 78,
+      "path": "cards/ctf-misc.md",
+      "max_chars": 8000,
+      "sha256": "2d8a41242d71ce99a6c4573148f475e1a9ca9334d58423147ad6e50c5815ee4f"
+    },
+    {
+      "id": "ctf-pwn",
+      "title": "CTF pwn deep playbook",
+      "tags": [
+        "pwn",
+        "binary",
+        "exploit",
+        "rop",
+        "heap",
+        "kernel",
+        "seccomp",
+        "sandbox",
+        "pwntools"
+      ],
+      "priority": 90,
+      "path": "cards/ctf-pwn.md",
+      "max_chars": 8000,
+      "sha256": "21f20b46fddd1ec171c17fa6a2558b8852bf0d59faec9bd24beccac2f3bd17fc"
+    },
+    {
+      "id": "ctf-reverse",
+      "title": "CTF reverse engineering playbook",
+      "tags": [
+        "reverse",
+        "binary",
+        "android",
+        "firmware",
+        "emulation",
+        "obfuscation",
+        "vm",
+        "anti-analysis"
+      ],
+      "priority": 88,
+      "path": "cards/ctf-reverse.md",
+      "max_chars": 8000,
+      "sha256": "a4c6b35b70ef9de64c9330ef614c79e5c965b304332244c20bd7f3f55c1489b9"
+    },
+    {
+      "id": "ctf-writeup",
+      "title": "CTF writeup generator",
+      "tags": [
+        "writeup",
+        "documentation",
+        "reporting",
+        "submission",
+        "flag"
+      ],
+      "priority": 80,
+      "path": "cards/ctf-writeup.md",
+      "max_chars": 8000,
+      "sha256": "76bf5163d793c13cc7ef634890c9021a015246d85820243327afd768d70b7e87"
     }
   ],
   "summary": {
-    "decision_cards": 45,
-    "reference_documents": 637,
-    "reference_bytes": 1429194,
+    "decision_cards": 51,
+    "reference_documents": 713,
+    "reference_bytes": 3141473,
     "runtime_metadata_only": true
   }
 }
