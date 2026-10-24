@@ -362,6 +362,12 @@ func main() {
 				stepwiseTools = b
 			}
 		}
+		stepwiseMaxActions := 1
+		if v := os.Getenv("COBBLE_STEPWISE_MAX_ACTIONS"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				stepwiseMaxActions = n
+			}
+		}
 		bootstrapConcurrency := 6
 		if v := os.Getenv("COBBLE_BOOTSTRAP_CONCURRENCY"); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -383,6 +389,7 @@ func main() {
 				Heartbeat: hb,
 
 				StepwiseTools:            stepwiseTools,
+				StepwiseMaxActions:       stepwiseMaxActions,
 				BootstrapConcurrency:     bootstrapConcurrency,
 				MaxOutputTokens:          maxOutputTokens,
 				BootstrapMaxOutputTokens: bootstrapMaxOutputTokens,

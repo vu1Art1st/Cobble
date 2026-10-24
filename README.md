@@ -381,6 +381,7 @@ ExecStart=/opt/cobble/start.sh --no-build
 | `COBBLE_PARALLEL_REASONS` | `4` | 题目级并行 reason 数 |
 | `COBBLE_PARALLEL_TOOLS` | `1` | 并行 worker 数；1 vCPU 环境建议保持 1 |
 | `COBBLE_STEPWISE_TOOLS` | `true` | 每次模型响应至多执行一个动作，并把工具结果回传后再规划；设为 `false` 回退批量计划模式 |
+| `COBBLE_STEPWISE_MAX_ACTIONS` | `1` | stepwise 模式下单个响应允许的独立动作数；存在依赖时仍强制为 1 |
 | `COBBLE_TOKEN_BUDGET` | `0` | 可选软成本监控阈值，达到后只提示，不触发 abandon |
 | `COBBLE_TOTAL_TOKEN_HARD_LIMIT` | 空 | 可选全局硬上限，仅在成本保护需要时设置 |
 | `COBBLE_MODEL_AUDIT_PATH` | `$COBBLE_WORKDIR/data/model-calls/model-calls.jsonl` | 模型完整会话审计日志 |

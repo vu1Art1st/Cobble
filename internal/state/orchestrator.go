@@ -72,6 +72,7 @@ type Orchestrator struct {
 	ReasonMaxOutputTokens    int
 	RecoveryMaxOutputTokens  int
 	StepwiseTools            bool
+	StepwiseMaxActions       int
 }
 
 // Bootstrap registers all challenges and performs one isolated model call per
@@ -185,6 +186,7 @@ func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
 	defer o.Budget.ReleaseReservation(reservation)
 	block := o.challengeBlock(ch)
 	block += compactBlock
+	block += o.budgetBlock(ch.PID)
 	block += o.evidenceAndProgressBlock(ch.PID)
 	block += o.recentObservationBlock(ch.PID)
 	if len(facts) > 0 {
@@ -236,6 +238,7 @@ func (o *Orchestrator) RecoveryReason(ctx context.Context, ch ChallengeInput, fa
 	facts, compactBlock := o.compactFacts(ch.PID, facts)
 	block := o.challengeBlock(ch)
 	block += compactBlock
+	block += o.budgetBlock(ch.PID)
 	block += o.evidenceAndProgressBlock(ch.PID)
 	block += o.recentObservationBlock(ch.PID)
 	block += "\n## Normal budget failure\n" + failure
@@ -308,8 +311,18 @@ func (o *Orchestrator) applyPlanFor(allowedPID string, plan *gateway.ModelPlan) 
 				return err
 			}
 			if o.StepwiseTools && len(ordered) > 1 {
-				deferred := len(ordered) - 1
-				ordered = ordered[:1]
+				limit := o.stepwiseMaxActions()
+				for _, pi := range ordered {
+					if len(pi.DependsOn) > 0 {
+						limit = 1
+						break
+					}
+				}
+				if limit > len(ordered) {
+					limit = len(ordered)
+				}
+				deferred := len(ordered) - limit
+				ordered = ordered[:limit]
 				_ = o.Board.AddFact(cv.PID, fmt.Sprintf("stepwise mode deferred %d additional planned intent(s) until after the next tool observation", deferred), "planner", 1.0)
 				if o.Session != nil {
 					_ = o.Session.Append("plan/stepwise_deferred", cv.PID, map[string]any{"deferred": deferred})
@@ -489,9 +502,9 @@ func (o *Orchestrator) systemPrompt() string {
 	}
 	if o.StepwiseTools {
 		rules = append(rules,
-			"Stepwise mode: return at most one executable new_intent per challenge in each response.",
-			"Cobble executes that action and returns the observation before the next decision; choose the next action only after seeing it.",
-			"If the provider configuration explicitly allows parallel tool calls, independent intents may be returned in one response, but dependent work must wait for its observation.",
+			fmt.Sprintf("Stepwise mode: return at most %d executable new_intent(s) per challenge in each response.", o.stepwiseMaxActions()),
+			"Cobble executes those actions and returns the observation before the next decision; choose the next action only after seeing it.",
+			"A batch is independent only when no intent depends on another intent's result; if any dependency exists, return only the first step.",
 		)
 	} else {
 		rules = append(rules, "- For multi-step work, set id on each intent and depends_on to earlier intent ids; execution is ordered by the plan array.")
@@ -519,6 +532,13 @@ func (o *Orchestrator) toolCatalog() string {
 		b.WriteByte('\n')
 	}
 	return b.String()
+}
+
+func (o *Orchestrator) stepwiseMaxActions() int {
+	if o.StepwiseMaxActions > 0 {
+		return o.StepwiseMaxActions
+	}
+	return 1
 }
 
 func (o *Orchestrator) userPrompt(blocks []string) string {
@@ -807,6 +827,22 @@ func (o *Orchestrator) evidenceAndProgressBlock(pid string) string {
 		if summary := o.Progress.Summary(pid); summary != "" {
 			b.WriteString("\n## Progress warning\n" + summary + "\n")
 		}
+	}
+	return b.String()
+}
+
+func (o *Orchestrator) budgetBlock(pid string) string {
+	if o.Budget == nil {
+		return ""
+	}
+	totalSpent, totalLimit := o.Budget.Snapshot()
+	spent, limit := o.Budget.ChallengeSnapshot(pid)
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n## Runtime budget\n- total tokens spent=%d soft_limit=%d\n", totalSpent, totalLimit)
+	if limit > 0 {
+		fmt.Fprintf(&b, "- challenge tokens spent=%d soft_limit=%d\n", spent, limit)
+	} else {
+		fmt.Fprintf(&b, "- challenge tokens spent=%d\n", spent)
 	}
 	return b.String()
 }

@@ -241,3 +241,10 @@ func (b *Budget) Snapshot() (spent, limit int) {
 	defer b.mu.Unlock()
 	return b.totalSpent, b.softTotalLimit
 }
+
+// ChallengeSnapshot returns (spent, softLimit) for one challenge.
+func (b *Budget) ChallengeSnapshot(challengeID string) (spent, softLimit int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.challenge[challengeID], b.softChallengeLimit[challengeID]
+}

@@ -176,7 +176,7 @@ func TestSystemPromptStepwiseModeRequiresSingleAction(t *testing.T) {
 	prompt := o.systemPrompt()
 	for _, want := range []string{
 		"Stepwise mode",
-		"at most one executable new_intent",
+		"at most 1 executable new_intent(s)",
 		"returns the observation before the next decision",
 	} {
 		if !strings.Contains(prompt, want) {
@@ -249,6 +249,72 @@ func TestStepwisePlanDefersAdditionalIntents(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("missing stepwise deferral fact: %+v", facts)
+	}
+}
+
+func TestStepwisePlanAllowsIndependentActionsWithinLimit(t *testing.T) {
+	o := newTestOrchestrator(t, gateway.NewBudget(100000), &fakeModel{})
+	o.StepwiseTools = true
+	o.StepwiseMaxActions = 2
+	if err := o.Board.UpsertChallenge(blackboard.Challenge{PID: "p1", Title: "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := gateway.ParsePlan([]byte(`{"reasoning":"independent","challenges":[{"pid":"p1","verdict":"continue","new_intents":[{"id":"a","kind":"run_tool","payload":{"tool":"file","params":{"path":"x"}}},{"id":"b","kind":"read_evidence","payload":{"query":"flag"}}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.applyPlanFor("p1", plan); err != nil {
+		t.Fatal(err)
+	}
+	intents, err := o.Board.ListIntents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(intents) != 2 {
+		t.Fatalf("stepwise mode queued %d intents, want 2: %+v", len(intents), intents)
+	}
+	if prompt := o.systemPrompt(); !strings.Contains(prompt, "at most 2 executable new_intent(s)") {
+		t.Fatalf("prompt does not expose stepwise limit:\n%s", prompt)
+	}
+}
+
+func TestStepwisePlanSerializesDependentActions(t *testing.T) {
+	o := newTestOrchestrator(t, gateway.NewBudget(100000), &fakeModel{})
+	o.StepwiseTools = true
+	o.StepwiseMaxActions = 2
+	if err := o.Board.UpsertChallenge(blackboard.Challenge{PID: "p1", Title: "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := gateway.ParsePlan([]byte(`{"reasoning":"dependent","challenges":[{"pid":"p1","verdict":"continue","new_intents":[{"id":"a","kind":"run_tool","payload":{"tool":"file","params":{"path":"x"}}},{"id":"b","depends_on":["a"],"kind":"read_evidence","payload":{"query":"flag"}}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.applyPlanFor("p1", plan); err != nil {
+		t.Fatal(err)
+	}
+	intents, err := o.Board.ListIntents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(intents) != 1 {
+		t.Fatalf("dependent stepwise plan queued %d intents, want 1: %+v", len(intents), intents)
+	}
+}
+
+func TestBudgetBlockReportsChallengeUsage(t *testing.T) {
+	o := newTestOrchestrator(t, gateway.NewBudget(100000), &fakeModel{})
+	o.Budget.SetChallengeLimit("p1", 1000)
+	o.Budget.Commit("p1", gateway.Usage{TotalTokens: 345})
+	block := o.budgetBlock("p1")
+	for _, want := range []string{
+		"## Runtime budget",
+		"total tokens spent=345",
+		"challenge tokens spent=345",
+		"soft_limit=1000",
+	} {
+		if !strings.Contains(block, want) {
+			t.Fatalf("budget block missing %q:\n%s", want, block)
+		}
 	}
 }
 
