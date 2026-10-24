@@ -393,6 +393,12 @@ ExecStart=/opt/cobble/start.sh --no-build
 | `COBBLE_ROUND_MINUTES` | `90` | 一轮时长 |
 | `COBBLE_ROUND_SECONDS` | 空 | 如果设置，则覆盖分钟配置，便于测试 |
 | `COBBLE_ROUND_DEADLINE` | 空 | RFC3339 时间；重启时复用原 deadline |
+| `COBBLE_WAIT_FOR_CHALLENGES` | `1` | 调试期启动时等待平台发布赛题；设为 `0` 恢复空列表立即结束的旧行为 |
+| `COBBLE_CHALLENGE_POLL_INTERVAL` | `10s` | 等待赛题发布时的拉题间隔 |
+| `COBBLE_CHALLENGE_WAIT_TIMEOUT` | `2h` | 未设置显式 deadline 时，等待首个赛题的最长时间 |
+| `COBBLE_CHALLENGE_REFRESH_INTERVAL` | `60s` | 正式轮次中发现后发布赛题的刷新间隔 |
+| `COBBLE_EXPECTED_CHALLENGES` | `4` | 一轮预期赛题数，用于判断是否可以停止赛题刷新 |
+| `COBBLE_CHALLENGE_CONFIRM_POLLS` | `2` | 连续成功确认赛题详情和附件完整所需的轮询次数 |
 
 ### Self-Heal 配置
 

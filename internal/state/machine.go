@@ -40,15 +40,21 @@ type SubmissionProvider interface {
 
 // MachineConfig configures the round machine.
 type MachineConfig struct {
-	Workdir              string
-	RoundDuration        time.Duration
-	RoundDeadline        time.Time
-	WrapUpLead           time.Duration
-	PollInterval         time.Duration
-	MaxReasonPerRound    int
-	MaxIdleReasonRetries int
-	ParallelReasons      int
-	ParallelTools        int
+	Workdir                  string
+	RoundDuration            time.Duration
+	RoundDeadline            time.Time
+	WrapUpLead               time.Duration
+	PollInterval             time.Duration
+	MaxReasonPerRound        int
+	MaxIdleReasonRetries     int
+	ParallelReasons          int
+	ParallelTools            int
+	WaitForChallenges        bool
+	ChallengePollInterval    time.Duration
+	ChallengeWaitTimeout     time.Duration
+	ChallengeRefreshInterval time.Duration
+	ExpectedChallenges       int
+	ChallengeConfirmPolls    int
 }
 
 // Machine runs one full round. All state lives in SQLite, so a kill -9 just
@@ -69,11 +75,25 @@ type Machine struct {
 	idleReasonAttempts map[string]int
 	rejectedCandidates map[string]bool
 	recoveryMu         sync.Mutex
+	lastFetchStats     roundFetchStats
+	challengeConfirms  int
 }
 
 type progressCounts struct {
 	facts     int
 	artifacts int
+}
+
+type roundFetchStats struct {
+	listed             int
+	detailed           int
+	detailFailures     int
+	attachmentTotal    int
+	attachmentFailures int
+}
+
+func (s roundFetchStats) complete() bool {
+	return s.listed > 0 && s.detailed == s.listed && s.detailFailures == 0 && s.attachmentFailures == 0
 }
 
 // RunRound drives the state machine until the round clock ends.
@@ -88,6 +108,21 @@ func (m *Machine) RunRound(ctx context.Context) error {
 			_ = m.Session.Append("turn/stopping", "", map[string]any{"reason": "round loop returned"})
 		}()
 	}
+	if m.Cfg.WaitForChallenges {
+		armed, err := m.waitForInitialChallenges(ctx)
+		if err != nil {
+			return err
+		}
+		if !armed {
+			return m.endRound()
+		}
+	}
+	if m.Cfg.RoundDeadline.IsZero() {
+		m.Cfg.RoundDeadline = time.Now().Add(m.Cfg.RoundDuration)
+		if m.Heartbeat != nil {
+			_ = m.Heartbeat.SetRoundDeadline(m.Cfg.RoundDeadline)
+		}
+	}
 	// The wrap-up lead must never swallow short (test) rounds.
 	lead := m.Cfg.WrapUpLead
 	if max := m.Cfg.RoundDuration / 6; lead > max {
@@ -96,6 +131,7 @@ func (m *Machine) RunRound(ctx context.Context) error {
 	clock := NewRoundClockUntil(m.Cfg.RoundDeadline, m.Cfg.RoundDuration, lead)
 	if m.Heartbeat != nil {
 		_ = m.Heartbeat.SetRoundDeadline(clock.Deadline)
+		_ = m.Heartbeat.SetWork(true)
 		_ = m.Heartbeat.Beat(string(PhaseRunning), 0)
 	}
 	if clock.PhaseAt(time.Now()) == PhaseEnded {
@@ -112,6 +148,9 @@ func (m *Machine) RunRound(ctx context.Context) error {
 
 	// TYPE SCHEDULER: per-type token budgets (reverse 30k, others lower).
 	m.assignBudgets(inputs)
+	m.observeChallengeFetch(m.lastFetchStats, true)
+	refreshDone := m.challengeDiscoveryComplete()
+	lastChallengeRefresh := time.Now()
 
 	if done, err := m.allSubmittableAccepted(details); err != nil {
 		return err
@@ -191,6 +230,17 @@ func (m *Machine) RunRound(ctx context.Context) error {
 			return err
 		} else if stop {
 			return nil
+		}
+		if !refreshDone {
+			if _, err := m.refreshChallenges(ctx, inputs, details, &lastChallengeRefresh); err != nil {
+				m.Logger.Warn("refresh challenges", "err", err)
+			}
+			refreshDone = m.challengeDiscoveryComplete()
+			if refreshDone {
+				m.Logger.Info("challenge discovery complete; stopping refresh polling",
+					"expected", m.Cfg.ExpectedChallenges,
+					"confirmations", m.challengeConfirms)
+			}
 		}
 
 		m.beat("execute", 0)
@@ -278,6 +328,134 @@ func (m *Machine) RunRound(ctx context.Context) error {
 	}
 }
 
+// waitForInitialChallenges keeps the process alive when the contest platform
+// has not published challenges yet. The round clock starts only after the
+// first successful non-empty list, unless an explicit hard deadline is set.
+func (m *Machine) waitForInitialChallenges(ctx context.Context) (bool, error) {
+	interval := m.Cfg.ChallengePollInterval
+	if interval <= 0 {
+		interval = 10 * time.Second
+	}
+	waitDeadline := m.Cfg.RoundDeadline
+	if waitDeadline.IsZero() && m.Cfg.ChallengeWaitTimeout > 0 {
+		waitDeadline = time.Now().Add(m.Cfg.ChallengeWaitTimeout)
+	}
+	backoff := interval
+	for {
+		if err := ctx.Err(); err != nil {
+			return false, err
+		}
+		problems, err := m.Platform.ListChallenges(ctx)
+		if err == nil && len(problems) > 0 {
+			if m.Cfg.RoundDeadline.IsZero() {
+				m.Cfg.RoundDeadline = time.Now().Add(m.Cfg.RoundDuration)
+			}
+			if m.Heartbeat != nil {
+				_ = m.Heartbeat.SetRoundDeadline(m.Cfg.RoundDeadline)
+				_ = m.Heartbeat.SetWork(true)
+				_ = m.Heartbeat.Beat(string(PhaseRunning), 0)
+			}
+			m.Logger.Info("challenges available; round armed",
+				"challenges", len(problems),
+				"deadline", m.Cfg.RoundDeadline.Format(time.RFC3339Nano))
+			if m.Session != nil {
+				_ = m.Session.Append("round/armed", "", map[string]any{
+					"challenges": len(problems),
+					"deadline":   m.Cfg.RoundDeadline.Format(time.RFC3339Nano),
+				})
+			}
+			return true, nil
+		}
+		if m.Heartbeat != nil {
+			_ = m.Heartbeat.SetWork(false)
+			_ = m.Heartbeat.Beat("waiting_challenges", 0)
+		}
+		if err != nil {
+			m.Logger.Warn("waiting for challenges", "err", err, "backoff", backoff)
+			backoff *= 2
+			if backoff > time.Minute {
+				backoff = time.Minute
+			}
+		} else {
+			m.Logger.Info("waiting for challenges", "backoff", interval)
+			backoff = interval
+		}
+		if !waitDeadline.IsZero() && !time.Now().Before(waitDeadline) {
+			m.Logger.Warn("challenge wait deadline reached without problems", "deadline", waitDeadline)
+			return false, nil
+		}
+		if err := sleepCtx(ctx, backoff); err != nil {
+			return false, err
+		}
+	}
+}
+
+func (m *Machine) challengeRefreshInterval() time.Duration {
+	if m.Cfg.ChallengeRefreshInterval > 0 {
+		return m.Cfg.ChallengeRefreshInterval
+	}
+	return 60 * time.Second
+}
+
+func (m *Machine) observeChallengeFetch(stats roundFetchStats, ok bool) {
+	expected := m.Cfg.ExpectedChallenges
+	if expected <= 0 {
+		m.challengeConfirms = 0
+		return
+	}
+	if !ok || stats.listed < expected || !stats.complete() {
+		m.challengeConfirms = 0
+		return
+	}
+	m.challengeConfirms++
+}
+
+func (m *Machine) challengeDiscoveryComplete() bool {
+	needed := m.Cfg.ChallengeConfirmPolls
+	if needed <= 0 {
+		needed = 2
+	}
+	return m.Cfg.ExpectedChallenges > 0 && m.challengeConfirms >= needed
+}
+
+// refreshChallenges discovers late-published challenges and stops polling after
+// two complete observations of at least the expected challenge count.
+func (m *Machine) refreshChallenges(ctx context.Context, inputs map[string]ChallengeInput, details map[string]*platform.ChallengeDetail, lastRefresh *time.Time) (bool, error) {
+	interval := m.challengeRefreshInterval()
+	now := time.Now()
+	if lastRefresh != nil && !lastRefresh.IsZero() && now.Sub(*lastRefresh) < interval {
+		return false, nil
+	}
+	if lastRefresh != nil {
+		*lastRefresh = now
+	}
+	freshInputs, freshDetails, err := m.fetchRound(ctx)
+	if err != nil {
+		m.observeChallengeFetch(roundFetchStats{}, false)
+		return false, err
+	}
+	m.observeChallengeFetch(m.lastFetchStats, true)
+	var added []ChallengeInput
+	for pid, input := range freshInputs {
+		if _, ok := inputs[pid]; !ok && !input.AlreadySolved {
+			added = append(added, input)
+		}
+		inputs[pid] = input
+		details[pid] = freshDetails[pid]
+	}
+	m.assignBudgets(inputs)
+	if len(added) == 0 {
+		return false, nil
+	}
+	sort.Slice(added, func(i, j int) bool { return added[i].PID < added[j].PID })
+	m.Logger.Info("new challenges discovered", "count", len(added))
+	m.beat("bootstrap", 0)
+	if err := m.Orch.Bootstrap(ctx, added); err != nil {
+		m.Logger.Warn("bootstrap discovered challenges", "err", err)
+	}
+	return true, nil
+}
+
 func (m *Machine) executeAvailable(ctx context.Context) ([]blackboard.Intent, error) {
 	limit := m.Cfg.ParallelTools
 	if limit <= 1 {
@@ -315,15 +493,18 @@ func (m *Machine) executeAvailable(ctx context.Context) ([]blackboard.Intent, er
 
 // fetchRound lists challenges, fetches details, and downloads attachments.
 func (m *Machine) fetchRound(ctx context.Context) (map[string]ChallengeInput, map[string]*platform.ChallengeDetail, error) {
+	m.lastFetchStats = roundFetchStats{}
 	problems, err := m.Platform.ListChallenges(ctx)
 	if err != nil {
 		return nil, nil, err
 	}
+	stats := roundFetchStats{listed: len(problems)}
 	inputs := make(map[string]ChallengeInput, len(problems))
 	details := make(map[string]*platform.ChallengeDetail, len(problems))
 	for _, p := range problems {
 		detail, err := m.Platform.ChallengeDetail(ctx, p.PID)
 		if err != nil {
+			stats.detailFailures++
 			m.Logger.Warn("detail failed", "pid", p.PID, "err", err)
 			labels := classifyLabels(p.Tags, p.Title, "")
 			input := ChallengeInput{
@@ -347,8 +528,10 @@ func (m *Machine) fetchRound(ctx context.Context) (map[string]ChallengeInput, ma
 		var paths []string
 		destDir := filepath.Join(m.Cfg.Workdir, "data", p.PID)
 		for _, att := range detail.Attachments {
+			stats.attachmentTotal++
 			local, err := m.Platform.DownloadAttachment(ctx, att.URL, destDir)
 			if err != nil {
+				stats.attachmentFailures++
 				m.Logger.Warn("attachment download failed", "pid", p.PID, "url", att.URL, "err", err)
 				continue
 			}
@@ -421,6 +604,7 @@ func (m *Machine) fetchRound(ctx context.Context) (map[string]ChallengeInput, ma
 		}
 		inputs[p.PID] = input
 		details[p.PID] = detail
+		stats.detailed++
 		if m.Session != nil {
 			_ = m.Session.Append("challenge/fetched", p.PID, map[string]any{
 				"title": detail.Title, "type": chType, "score": detail.Score,
@@ -428,6 +612,7 @@ func (m *Machine) fetchRound(ctx context.Context) (map[string]ChallengeInput, ma
 			})
 		}
 	}
+	m.lastFetchStats = stats
 	return inputs, details, nil
 }
 

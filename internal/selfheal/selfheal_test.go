@@ -164,6 +164,23 @@ func TestResolveDeadlineResumesUnfinishedState(t *testing.T) {
 	}
 }
 
+func TestResolveDeadlineWaitsForChallengeArm(t *testing.T) {
+	dir := t.TempDir()
+	statePath := filepath.Join(dir, "state.json")
+	payload := `{"version":"test","pid":1,"phase":"waiting_challenges","armed":false,"has_work":false}`
+	if err := os.WriteFile(statePath, []byte(payload), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("COBBLE_ROUND_DEADLINE", "")
+	got, err := resolveDeadlineForMode(90*time.Minute, statePath, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !got.IsZero() {
+		t.Fatalf("unarmed waiting state returned deadline %s", got)
+	}
+}
+
 func TestDiagnoseCallsModelAndAccountsBudget(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `{"choices":[{"message":{"content":"{\"root_cause\":\"worker crashed\",\"confidence\":0.8,\"patch\":[],\"restart_required\":true,\"notes\":\"restart\"}"}}],"usage":{"total_tokens":42}}`)
