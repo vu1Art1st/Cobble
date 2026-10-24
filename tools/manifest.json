@@ -214,7 +214,9 @@
       "max_memory_mb": 80,
       "tags": [
         "elf",
-        "disassembly"
+        "pe",
+        "disassembly",
+        "lightweight"
       ],
       "risk": "medium",
       "input_schema": {
@@ -886,7 +888,8 @@
         "reverse",
         "decompile",
         "binary",
-        "fallback"
+        "fallback",
+        "heavy"
       ],
       "risk": "high",
       "fallback": true,

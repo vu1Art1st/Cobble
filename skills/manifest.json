@@ -251,7 +251,7 @@
     },
     {
       "id": "ghidra-fallback",
-      "title": "Ghidra constrained fallback",
+      "title": "Heavy decompiler fallback (Ghidra)",
       "tags": [
         "ghidra",
         "reverse",
@@ -259,10 +259,10 @@
         "binary",
         "fallback"
       ],
-      "priority": 96,
+      "priority": 70,
       "path": "cards/ghidra-fallback.md",
       "max_chars": 2400,
-      "sha256": "b82019a8cda1abdf380b877152895cbadc22f6866998d58f12d841057c227bac"
+      "sha256": "41b827e277033339ba3b9d9e89160ddf9bfeb5ae1d71bcbd7d13f10a48730ae1"
     },
     {
       "id": "graphql-api",

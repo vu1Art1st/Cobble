@@ -463,11 +463,14 @@ func (o *Orchestrator) systemPrompt() string {
 		"- remember payload is {\"kind\":string,\"scope\":string,\"content\":string}; store only reusable methods, not secrets.",
 		"- recall payload is {\"query\":string,\"scope\":string,\"limit\":integer}; use it before re-deriving a known method.",
 		"- Tool results are summarized back as facts and evidence handles; request read_evidence when a summary may have lost a key field.",
-		"- If you can express the next step as a short deterministic Python script, call python_script immediately; do not keep varying another tool's parameters.",
+		"- If a short deterministic Python script is the lightest way to parse, transform, or test existing evidence, use it instead of repeatedly varying another tool's parameters.",
 		"- python_script is a general compute primitive: use it for parsing, decoding, arithmetic, field transformation, and custom file formats.",
 		"- python_script exposes bundled tools through PATH, COBBLE_TOOL_ROOT, and `from cobble_runtime import tool_path`; use tool_path for subprocess calls.",
+		"- Prefer the lightest available action that can produce new evidence: metadata/strings, targeted disassembly, bounded filters, or focused scripts before heavy decompilers/emulators.",
+		"- For heavy or fallback tools, state in rationale why lighter bounded steps are insufficient for the current question.",
+		"- objdump params are {path, mode}; mode is one of headers, section-headers, private-headers, disassemble, section-bytes. Use it for lightweight header, section, instruction, or raw-byte checks before heavier decompilation.",
 		"- radare2 params are {path, commands}; commands may be a string or an array, and common seek/grep syntax such as `axt @ str.Name` is allowed.",
-		"- ghidra params are {path, functions:[...], export:\"pseudocode\"|\"xrefs\"|\"strings\"|\"signatures\"}; use it after radare2 metadata/strings are insufficient.",
+		"- ghidra params are {path, functions:[...], export:\"pseudocode\"|\"xrefs\"|\"strings\"|\"signatures\"}; it is a heavy fallback. Use it only after lightweight disassembly, byte inspection, or focused scripts cannot recover the needed control flow.",
 		"- tshark params are canonical structured params only: path, mode, display_filter, fields, frame_range, dest, limit. Raw args are rejected.",
 		"- If tshark succeeds but the result is empty or not useful, inspect the returned diagnostics/sample_rows and optimize the structured filter/fields yourself.",
 		"- Tool result status values are ok, empty_output, tool_error, or schema_error. empty_output means the command ran; it is not proof that the hypothesis is wrong.",
@@ -492,6 +495,10 @@ func (o *Orchestrator) toolCatalog() string {
 		fmt.Fprintf(&b, "- %s (%s)", t.Name, t.Category)
 		if len(t.Tags) > 0 {
 			fmt.Fprintf(&b, " tags=%s", strings.Join(t.Tags, ","))
+		}
+		tagText := strings.ToLower(strings.Join(t.Tags, ","))
+		if strings.Contains(strings.ToLower(t.Category), "fallback") || strings.Contains(tagText, "fallback") || strings.Contains(tagText, "heavy") {
+			b.WriteString(" cost=heavy-fallback")
 		}
 		var schema struct {
 			Required []string `json:"required"`
@@ -522,7 +529,11 @@ func (o *Orchestrator) challengeBlock(ch ChallengeInput) string {
 		fmt.Fprintf(&b, "- tags: %s\n", strings.Join(ch.Tags, ", "))
 	}
 	if o.Skills != nil {
-		if cards := o.Skills.Select(ch.Tags, 0); len(cards) > 0 {
+		skillTags := make([]string, 0, len(ch.Tags)+len(ch.SecondaryTypes)+1)
+		skillTags = append(skillTags, ch.Type)
+		skillTags = append(skillTags, ch.SecondaryTypes...)
+		skillTags = append(skillTags, ch.Tags...)
+		if cards := o.Skills.Select(skillTags, 0); len(cards) > 0 {
 			b.WriteString(o.Skills.SummaryBlock(cards))
 		}
 	}

@@ -1,17 +1,17 @@
 ---
 id: ghidra-fallback
-title: Ghidra constrained fallback
+title: Heavy decompiler fallback (Ghidra)
 tags: [ghidra, reverse, decompile, binary, fallback]
-priority: 96
+priority: 70
 max_chars: 2400
 ---
 
 # Goal
-Use ghidra constrained fallback to produce one decisive, grounded next fact.
+Use Ghidra only as a late, bounded fallback after lighter analysis fails to answer the current question.
 
 # Sequence
-1. Use only after rabin2/radare2 metadata and strings are complete.
-2. Confirm radare2 cannot recover the key control flow or pseudocode.
+1. Use only after metadata, strings, objdump/byte inspection, radare2, and focused scripts have not recovered the needed control flow.
+2. State why the lighter tools were insufficient before invoking Ghidra.
 3. Select at most 10 key functions by imports, strings, or entry distance.
 4. Run headless analysis with capped JVM and SerialGC; export only selected facts.
 5. Delete the temporary project and release the single-instance lock.

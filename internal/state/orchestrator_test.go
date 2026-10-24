@@ -15,6 +15,7 @@ import (
 	"cobble/internal/blackboard"
 	"cobble/internal/gateway"
 	"cobble/internal/platform"
+	"cobble/internal/skills"
 	"cobble/internal/tools"
 	"cobble/internal/worker"
 )
@@ -136,6 +137,27 @@ func TestSystemPromptIncludesRunToolContractAndCatalog(t *testing.T) {
 	}
 	if !strings.Contains(prompt, "tshark") || !strings.Contains(prompt, "tshark") {
 		t.Fatalf("prompt missing tool catalog: %s", prompt)
+	}
+}
+
+func TestSystemPromptGuidesLightweightBeforeHeavyFallback(t *testing.T) {
+	o := newTestOrchestrator(t, gateway.NewBudget(1000), &fakeModel{})
+	o.Tools = &tools.Manifest{Tools: []tools.Tool{
+		{Name: "objdump", Category: "binary", Tags: []string{"pe", "disassembly", "lightweight"}, InputSchema: json.RawMessage(`{"type":"object","required":["path","mode"]}`)},
+		{Name: "ghidra", Category: "binary-fallback", Tags: []string{"fallback", "heavy"}, InputSchema: json.RawMessage(`{"type":"object","required":["path","functions"]}`)},
+	}}
+	prompt := o.systemPrompt()
+	for _, want := range []string{
+		"Prefer the lightest available action",
+		"For heavy or fallback tools",
+		"objdump params are {path, mode}",
+		"heavy fallback",
+		"objdump (binary)",
+		"cost=heavy-fallback",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("prompt missing %q:\n%s", want, prompt)
+		}
 	}
 }
 
@@ -348,6 +370,18 @@ func TestSleepCtxReturnsOnCancel(t *testing.T) {
 	}
 }
 
+func TestChallengeBlockSelectsSkillsFromCanonicalType(t *testing.T) {
+	o := newTestOrchestrator(t, gateway.NewBudget(1000), &fakeModel{})
+	o.Skills = &skills.Manifest{
+		Policy: skills.Policy{MaxCardsPerChallenge: 6, MaxInjectedSummaryBytes: 2048},
+		Skills: []skills.Card{{ID: "binary-reverse", Title: "ELF/PE first-pass reverse", Tags: []string{"reverse", "binary"}, Priority: 90}},
+	}
+	block := o.challengeBlock(ChallengeInput{PID: "p1", Type: "reverse", Tags: []string{"\u9006\u5411\u5206\u6790"}, Summary: "crackme"})
+	if !strings.Contains(block, "binary-reverse") {
+		t.Fatalf("canonical type did not select skill card:\n%s", block)
+	}
+}
+
 func TestChallengeBlockIncludesExplicitFlagFormat(t *testing.T) {
 	o := newTestOrchestrator(t, gateway.NewBudget(1000), &fakeModel{})
 	ch := ChallengeInput{PID: "p1", Title: "poa", Type: "misc", Summary: "solve it", FlagRules: "Use exactly this submission format: poa::xxxx"}
@@ -370,6 +404,14 @@ func TestClassifyLabelsProducesPrimarySecondaryAndConfidence(t *testing.T) {
 	mobile := classifyLabels([]string{"android"}, "APK analysis", "mobile reversing")
 	if mobile.Primary != "mobile" || mobile.Confidence <= 0.5 {
 		t.Fatalf("mobile labels=%+v", mobile)
+	}
+	reverse := classifyLabels([]string{"\u9006\u5411\u5206\u6790"}, "ming", "")
+	if reverse.Primary != "reverse" || reverse.Confidence <= 0.5 {
+		t.Fatalf("Chinese reverse labels=%+v", reverse)
+	}
+	traffic := classifyLabels([]string{"\u6d41\u91cf\u5206\u6790"}, "\u6293\u5305", "")
+	if traffic.Primary != "traffic" || traffic.Confidence <= 0.5 {
+		t.Fatalf("Chinese traffic labels=%+v", traffic)
 	}
 }
 

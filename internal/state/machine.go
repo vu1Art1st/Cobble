@@ -1044,17 +1044,17 @@ type challengeLabels struct {
 }
 
 var categoryKeywords = map[string][]string{
-	"web":       {"web", "http", "sql", "xss", "ssrf", "graphql", "jwt", "csrf"},
-	"pwn":       {"pwn", "heap", "stack", "buffer overflow", "glibc", "rop"},
-	"reverse":   {"reverse", "binary", "elf", "disassemble", "ghidra", "radare"},
-	"crypto":    {"crypto", "rsa", "aes", "cipher", "lattice", "ecc", "hash"},
-	"forensics": {"forensics", "memory dump", "disk image", "volatility", "artifact"},
-	"traffic":   {"pcap", "traffic", "wireshark", "tshark", "packet capture", "network capture"},
-	"log":       {"log analysis", "syslog", "access.log", "audit log"},
-	"stego":     {"stego", "steganography", "lsb", "audio", "image metadata"},
-	"mobile":    {"android", "apk", "ios", "mobile"},
-	"osint":     {"osint", "geolocation", "social media", "username"},
-	"cloud":     {"cloud", "aws", "azure", "gcp", "kubernetes", "k8s", "docker"},
+	"web":       {"web", "http", "sql", "xss", "ssrf", "graphql", "jwt", "csrf", "\u6f0f\u6d1e", "\u4ee3\u7801\u5ba1\u8ba1", "\u4e0a\u4f20", "\u547d\u4ee4\u6267\u884c"},
+	"pwn":       {"pwn", "heap", "stack", "buffer overflow", "glibc", "rop", "\u5806\u6ea2\u51fa", "\u6808\u6ea2\u51fa", "\u683c\u5f0f\u5316\u5b57\u7b26\u4e32"},
+	"reverse":   {"reverse", "binary", "elf", "pe", "exe", "crackme", "serial", "disassemble", "decompile", "ghidra", "radare", "\u9006\u5411", "\u9006\u5411\u5206\u6790", "\u53cd\u6c47\u7f16", "\u53cd\u7f16\u8bd1", "\u4e8c\u8fdb\u5236"},
+	"crypto":    {"crypto", "rsa", "aes", "cipher", "lattice", "ecc", "hash", "\u5bc6\u7801", "\u5bc6\u7801\u5b66", "\u52a0\u5bc6", "\u89e3\u5bc6", "\u6570\u8bba"},
+	"forensics": {"forensics", "memory dump", "disk image", "volatility", "artifact", "\u53d6\u8bc1", "\u5185\u5b58\u53d6\u8bc1", "\u78c1\u76d8\u53d6\u8bc1"},
+	"traffic":   {"pcap", "traffic", "wireshark", "tshark", "packet capture", "network capture", "\u6d41\u91cf", "\u6d41\u91cf\u5206\u6790", "\u7f51\u7edc\u5206\u6790", "\u5305\u5206\u6790"},
+	"log":       {"log analysis", "syslog", "access.log", "audit log", "\u65e5\u5fd7", "\u65e5\u5fd7\u5206\u6790"},
+	"stego":     {"stego", "steganography", "lsb", "audio", "image metadata", "\u9690\u5199", "\u9690\u5199\u672f"},
+	"mobile":    {"android", "apk", "ios", "mobile", "\u5b89\u5353", "\u79fb\u52a8\u5e94\u7528"},
+	"osint":     {"osint", "geolocation", "social media", "username", "\u60c5\u62a5\u6536\u96c6", "\u5f00\u6e90\u60c5\u62a5"},
+	"cloud":     {"cloud", "aws", "azure", "gcp", "kubernetes", "k8s", "docker", "\u4e91\u5b89\u5168", "\u5bb9\u5668"},
 }
 
 func classifyLabels(tags []string, title, description string) challengeLabels {
@@ -1108,7 +1108,7 @@ func classifyLabels(tags []string, title, description string) challengeLabels {
 func classify(tags []string, title, description string) string {
 	text := strings.ToLower(title + " " + description + " " + strings.Join(tags, " "))
 	switch {
-	case strings.Contains(text, "reverse") || strings.Contains(text, "逆向") || strings.Contains(text, "pwn") || strings.Contains(text, "binary"):
+	case strings.Contains(text, "reverse") || strings.Contains(text, "\u9006\u5411") || strings.Contains(text, "\u53cd\u7f16\u8bd1") || strings.Contains(text, "\u4e8c\u8fdb\u5236") || strings.Contains(text, "pwn") || strings.Contains(text, "binary"):
 		return "reverse"
 	case strings.Contains(text, "pcap") || strings.Contains(text, "traffic") || strings.Contains(text, "流量") || strings.Contains(text, "wireshark"):
 		return "traffic"
