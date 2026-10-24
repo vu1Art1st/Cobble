@@ -109,6 +109,11 @@ func writeSolutionHeader(b *strings.Builder, workdir, path string, challenge bla
 		fmt.Fprintf(b, "- 文档路径: `%s`\n", filepath.ToSlash(path))
 	}
 	fmt.Fprintf(b, "- 本次提交台账 ID: `%d`\n", submissionID)
+	if candidate.Flag == "" {
+		b.WriteString("- 平台同步状态: `already solved`，本轮没有本地提交 flag\n")
+	} else {
+		fmt.Fprintf(b, "- 本次提交 flag: `%s`\n", inlineText(candidate.Flag))
+	}
 	fmt.Fprintf(b, "- 本次平台结果: `%s` score=`%d`\n", inlineText(status), score)
 	if submitErr != nil {
 		fmt.Fprintf(b, "- 本次提交错误: %s\n", inlineText(submitErr.Error()))
@@ -118,21 +123,27 @@ func writeSolutionHeader(b *strings.Builder, workdir, path string, challenge bla
 	}
 
 	b.WriteString("\n## 提交结论\n\n")
-	switch status {
-	case "accepted":
-		fmt.Fprintf(b, "平台接受了候选 flag `%s`，本题应标记为已解决。\n", inlineText(candidate.Flag))
-	case "rejected":
-		fmt.Fprintf(b, "平台拒绝了候选 flag `%s`。保留本文用于复盘该候选如何产生以及为何不成立。\n", inlineText(candidate.Flag))
-	case "unknown":
-		fmt.Fprintf(b, "候选 flag `%s` 的提交结果未知，需要人工根据平台状态和审计日志确认。\n", inlineText(candidate.Flag))
-	default:
-		fmt.Fprintf(b, "候选 flag `%s` 的提交过程出现错误，需要人工根据平台状态和审计日志确认。\n", inlineText(candidate.Flag))
+	if candidate.Flag == "" {
+		b.WriteString("平台状态已确认本题完成；本轮没有向平台重新提交候选 flag。本文记录当前工作副本可用的审计信息。\n")
+	} else {
+		switch status {
+		case "accepted":
+			fmt.Fprintf(b, "平台接受了候选 flag `%s`，本题应标记为已解决。\n", inlineText(candidate.Flag))
+		case "rejected":
+			fmt.Fprintf(b, "平台拒绝了候选 flag `%s`。保留本文用于复盘该候选如何产生以及为何不成立。\n", inlineText(candidate.Flag))
+		case "unknown":
+			fmt.Fprintf(b, "候选 flag `%s` 的提交结果未知，需要人工根据平台状态和审计日志确认。\n", inlineText(candidate.Flag))
+		default:
+			fmt.Fprintf(b, "候选 flag `%s` 的提交过程出现错误，需要人工根据平台状态和审计日志确认。\n", inlineText(candidate.Flag))
+		}
 	}
 }
 
 func writeSolutionEvidence(b *strings.Builder, facts []blackboard.Fact, edges []blackboard.EvidenceEdge, artifacts []blackboard.Artifact) {
 	b.WriteString("\n## 候选 Flag 证据链\n\n")
-	if len(edges) == 0 {
+	if len(edges) == 0 && len(facts) == 1 && facts[0].Content == "platform reports challenge already solved" {
+		b.WriteString("- 平台同步为 already solved；本轮没有本地候选 flag 或证据链。\n")
+	} else if len(edges) == 0 {
 		b.WriteString("- 未记录到该候选 flag 的 artifact evidence edge。\n")
 	} else {
 		for _, edge := range edges {
@@ -237,6 +248,22 @@ func writeSolutionAuditIndex(b *strings.Builder, workdir string, challenge black
 	fmt.Fprintf(b, "- raw tool logs: `%s`\n", relativePath(workdir, filepath.Join(workdir, "data", "tool-logs")))
 	fmt.Fprintf(b, "- counts: facts=`%d` intents=`%d` tool_runs=`%d` artifacts=`%d`\n",
 		len(facts), len(intents), len(runs), len(artifacts))
+}
+
+func latestAcceptedSubmissionID(board *blackboard.Blackboard, pid string) (int64, error) {
+	if board == nil {
+		return 0, nil
+	}
+	submissions, err := board.ListSubmissions(pid, solutionNoteMaxSubmissions)
+	if err != nil {
+		return 0, err
+	}
+	for _, submission := range submissions {
+		if submission.Status == "accepted" {
+			return submission.ID, nil
+		}
+	}
+	return 0, nil
 }
 
 func solutionNotePath(workdir, pid string) string {

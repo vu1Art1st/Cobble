@@ -382,8 +382,9 @@ func (m *Machine) fetchRound(ctx context.Context) (map[string]ChallengeInput, ma
 			if err != nil {
 				return nil, nil, err
 			}
+			var subID int64
 			if !accepted {
-				subID, err := m.Board.AddSubmission(p.PID, "")
+				subID, err = m.Board.AddSubmission(p.PID, "")
 				if err != nil {
 					return nil, nil, err
 				}
@@ -393,9 +394,29 @@ func (m *Machine) fetchRound(ctx context.Context) (map[string]ChallengeInput, ma
 				if err := m.Board.AddFact(p.PID, "platform reports challenge already solved", "platform", 1.0); err != nil {
 					return nil, nil, err
 				}
+			} else {
+				subID, err = latestAcceptedSubmissionID(m.Board, p.PID)
+				if err != nil {
+					return nil, nil, err
+				}
 			}
 			if err := m.Board.MarkChallenge(p.PID, "solved", "already solved on platform"); err != nil {
 				return nil, nil, err
+			}
+			notePath, noteErr := m.writeSolutionNote(p.PID, candidateFlag{}, subID, "accepted", 0, nil)
+			if noteErr != nil {
+				m.Logger.Warn("platform-solved solution note write failed", "pid", p.PID, "submission_id", subID, "err", noteErr)
+				if m.Session != nil {
+					_ = m.Session.Append("solution/note_failed", p.PID, map[string]any{
+						"submission_id": subID, "status": "accepted", "error": noteErr.Error(),
+					})
+				}
+				return nil, nil, fmt.Errorf("write platform-solved solution note for %s: %w", p.PID, noteErr)
+			}
+			if m.Session != nil {
+				_ = m.Session.Append("solution/note_written", p.PID, map[string]any{
+					"submission_id": subID, "status": "accepted", "path": relativePath(m.Cfg.Workdir, notePath),
+				})
 			}
 		}
 		inputs[p.PID] = input

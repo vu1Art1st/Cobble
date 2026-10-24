@@ -102,6 +102,41 @@ func TestSubmitGroundedWritesRejectedSolutionNote(t *testing.T) {
 	}
 }
 
+func TestFetchRoundWritesSolutionNoteForPlatformSolvedChallenge(t *testing.T) {
+	const pid = "65711f4e2b1c3d4e5f607182"
+	workdir := t.TempDir()
+	board := openSolutionNoteBoard(t, workdir)
+	m := &Machine{
+		Platform: solvedPlatform{},
+		Board:    board,
+		Cfg:      MachineConfig{Workdir: workdir},
+		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+
+	inputs, _, err := m.fetchRound(context.Background())
+	if err != nil {
+		t.Fatalf("fetchRound: %v", err)
+	}
+	if !inputs[pid].AlreadySolved {
+		t.Fatalf("challenge was not marked already solved: %+v", inputs[pid])
+	}
+
+	data, err := os.ReadFile(solutionNotePath(workdir, pid))
+	if err != nil {
+		t.Fatalf("read solution note: %v", err)
+	}
+	note := string(data)
+	for _, want := range []string{
+		"平台同步状态: `already solved`",
+		"platform reports challenge already solved",
+		"本轮没有向平台重新提交候选 flag",
+	} {
+		if !strings.Contains(note, want) {
+			t.Fatalf("solution note missing %q:\n%s", want, note)
+		}
+	}
+}
+
 func TestCandidateEvidenceRejectsCircularScriptOutput(t *testing.T) {
 	workdir := t.TempDir()
 	board := openSolutionNoteBoard(t, workdir)
