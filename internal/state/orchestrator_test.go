@@ -140,24 +140,83 @@ func TestSystemPromptIncludesRunToolContractAndCatalog(t *testing.T) {
 	}
 }
 
-func TestSystemPromptGuidesLightweightBeforeHeavyFallback(t *testing.T) {
+func TestSystemPromptUsesToolMetadataInsteadOfGlobalHeavyPolicy(t *testing.T) {
 	o := newTestOrchestrator(t, gateway.NewBudget(1000), &fakeModel{})
 	o.Tools = &tools.Manifest{Tools: []tools.Tool{
 		{Name: "objdump", Category: "binary", Tags: []string{"pe", "disassembly", "lightweight"}, InputSchema: json.RawMessage(`{"type":"object","required":["path","mode"]}`)},
 		{Name: "ghidra", Category: "binary-fallback", Tags: []string{"fallback", "heavy"}, InputSchema: json.RawMessage(`{"type":"object","required":["path","functions"]}`)},
 	}}
 	prompt := o.systemPrompt()
-	for _, want := range []string{
+	for _, notWant := range []string{
 		"Prefer the lightest available action",
 		"For heavy or fallback tools",
-		"objdump params are {path, mode}",
-		"heavy fallback",
+	} {
+		if strings.Contains(prompt, notWant) {
+			t.Fatalf("prompt still hardcodes strategy %q:\n%s", notWant, prompt)
+		}
+	}
+	for _, want := range []string{
+		"input_schema=",
 		"objdump (binary)",
 		"cost=heavy-fallback",
 	} {
 		if !strings.Contains(prompt, want) {
 			t.Fatalf("prompt missing %q:\n%s", want, prompt)
 		}
+	}
+}
+
+func TestSystemPromptStepwiseModeRequiresSingleAction(t *testing.T) {
+	o := newTestOrchestrator(t, gateway.NewBudget(1000), &fakeModel{})
+	o.StepwiseTools = true
+	o.Tools = &tools.Manifest{Tools: []tools.Tool{{
+		Name: "file", Category: "general",
+		InputSchema: json.RawMessage(`{"type":"object","required":["path"],"properties":{"path":{"type":"string"}}}`),
+	}}}
+	prompt := o.systemPrompt()
+	for _, want := range []string{
+		"Stepwise mode",
+		"at most one executable new_intent",
+		"returns the observation before the next decision",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Fatalf("stepwise prompt missing %q:\n%s", want, prompt)
+		}
+	}
+}
+
+func TestStepwisePlanDefersAdditionalIntents(t *testing.T) {
+	o := newTestOrchestrator(t, gateway.NewBudget(100000), &fakeModel{})
+	o.StepwiseTools = true
+	if err := o.Board.UpsertChallenge(blackboard.Challenge{PID: "p1", Title: "p1"}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := gateway.ParsePlan([]byte(`{"reasoning":"two steps","challenges":[{"pid":"p1","verdict":"continue","new_intents":[{"id":"a","kind":"run_tool","payload":{"tool":"file","params":{"path":"x"}}},{"id":"b","kind":"read_evidence","payload":{"query":"flag"}}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.applyPlanFor("p1", plan); err != nil {
+		t.Fatal(err)
+	}
+	intents, err := o.Board.ListIntents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(intents) != 1 {
+		t.Fatalf("stepwise mode queued %d intents, want 1: %+v", len(intents), intents)
+	}
+	facts, err := o.Board.ListFacts("p1", 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for _, fact := range facts {
+		if strings.Contains(fact.Content, "stepwise mode deferred 1 additional planned intent") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("missing stepwise deferral fact: %+v", facts)
 	}
 }
 

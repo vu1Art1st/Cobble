@@ -356,6 +356,12 @@ func main() {
 				parallelTools = n
 			}
 		}
+		stepwiseTools := true
+		if v := os.Getenv("COBBLE_STEPWISE_TOOLS"); v != "" {
+			if b, err := strconv.ParseBool(v); err == nil {
+				stepwiseTools = b
+			}
+		}
 		bootstrapConcurrency := 6
 		if v := os.Getenv("COBBLE_BOOTSTRAP_CONCURRENCY"); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -376,6 +382,7 @@ func main() {
 				Progress:  progress,
 				Heartbeat: hb,
 
+				StepwiseTools:            stepwiseTools,
 				BootstrapConcurrency:     bootstrapConcurrency,
 				MaxOutputTokens:          maxOutputTokens,
 				BootstrapMaxOutputTokens: bootstrapMaxOutputTokens,
