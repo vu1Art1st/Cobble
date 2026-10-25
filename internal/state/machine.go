@@ -704,11 +704,27 @@ func (m *Machine) abandonIdleStalled(exhausted map[string]bool) {
 	}
 }
 
-func (m *Machine) reasonParallel(ctx context.Context, inputs map[string]ChallengeInput, details map[string]*platform.ChallengeDetail, reasons *int, recoveryAttempts map[string]int, excludePID string) (bool, error) {
-	concurrency := m.Cfg.ParallelReasons
-	if concurrency <= 0 {
-		concurrency = 4
+func (m *Machine) reasonConcurrencyLimit() int {
+	limit := m.Cfg.ParallelReasons
+	if limit <= 0 {
+		limit = 4
 	}
+	if m.Orch == nil {
+		return limit
+	}
+	contextLimit := m.Orch.contextTokenLimit()
+	switch {
+	case contextLimit >= 524288 && limit > 2:
+		return 2
+	case contextLimit >= 262144 && limit > 3:
+		return 3
+	default:
+		return limit
+	}
+}
+
+func (m *Machine) reasonParallel(ctx context.Context, inputs map[string]ChallengeInput, details map[string]*platform.ChallengeDetail, reasons *int, recoveryAttempts map[string]int, excludePID string) (bool, error) {
+	concurrency := m.reasonConcurrencyLimit()
 	active, err := m.activeChallengeIDs()
 	if err != nil {
 		return false, err

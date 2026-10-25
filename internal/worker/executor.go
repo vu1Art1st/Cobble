@@ -122,13 +122,16 @@ func (e *Executor) execute(ctx context.Context, it blackboard.Intent) {
 		})
 	}
 
+	stopLease := e.renewLease(ctx, it)
+	defer stopLease()
 	res := e.processProvider().Run(ctx, Options{
-		Self:        o.self,
-		Script:      o.script,
-		Interpreter: o.interpreter,
-		MemLimitMB:  o.memMB,
-		CPULimitSec: o.cpuSec,
-		Timeout:     o.timeout,
+		Self:           o.self,
+		Script:         o.script,
+		Interpreter:    o.interpreter,
+		MemLimitMB:     o.memMB,
+		CPULimitSec:    o.cpuSec,
+		Timeout:        o.timeout,
+		MaxOutputBytes: o.outputBytes,
 	}, it)
 
 	allowed, validErr := e.intentAllowed(it)
@@ -216,12 +219,14 @@ type execOpts struct {
 	self, script, interpreter string
 	memMB, cpuSec             int64
 	timeout                   time.Duration
+	outputBytes               int64
 }
 
 func (e *Executor) optsFor(it blackboard.Intent) execOpts {
 	o := execOpts{
 		self: e.Opts.Self, script: e.Opts.Script, interpreter: e.Opts.Interpreter,
 		memMB: e.Opts.DefaultMemMB, cpuSec: e.Opts.DefaultCPUSec, timeout: e.Opts.DefaultTimeout,
+		outputBytes: defaultMaxOutputBytes,
 	}
 	if it.Kind != "run_tool" || e.Opts.Tools == nil {
 		return o
@@ -241,6 +246,9 @@ func (e *Executor) optsFor(it blackboard.Intent) execOpts {
 	o.memMB = int64(tool.MaxMemoryMB) + 100
 	o.cpuSec = int64(tool.TimeoutS)
 	o.timeout = time.Duration(tool.TimeoutS) * time.Second
+	if tool.MaxOutputBytes > 0 {
+		o.outputBytes = tool.MaxOutputBytes
+	}
 	if tool.Name == "ghidra" {
 		// Ghidra 12.2 runs on JDK 25, whose virtual-address reservation is much
 		// larger than its heap. The capped wrapper enforces physical memory;
@@ -248,6 +256,28 @@ func (e *Executor) optsFor(it blackboard.Intent) execOpts {
 		o.memMB = 4096
 	}
 	return o
+}
+
+func (e *Executor) renewLease(ctx context.Context, it blackboard.Intent) func() {
+	if e.Board == nil || it.LeaseOwner == "" {
+		return func() {}
+	}
+	leaseCtx, cancel := context.WithCancel(ctx)
+	go func() {
+		ticker := time.NewTicker(30 * time.Second)
+		defer ticker.Stop()
+		for {
+			select {
+			case <-leaseCtx.Done():
+				return
+			case <-ticker.C:
+				if err := e.Board.RenewIntentLease(it.ID, it.LeaseOwner, 5*time.Minute); err != nil && e.Logger != nil {
+					e.Logger.Warn("renew intent lease", "id", it.ID, "owner", it.LeaseOwner, "err", err)
+				}
+			}
+		}
+	}()
+	return cancel
 }
 
 func (e *Executor) normalizeRunToolIntent(it blackboard.Intent) (blackboard.Intent, error) {

@@ -186,25 +186,30 @@ func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
 	if err != nil {
 		return fmt.Errorf("reason: list facts: %w", err)
 	}
-	facts, compactBlock := o.compactFacts(ch.PID, facts)
+	contextLimit := o.effectiveContextLimit(ch.PID, facts)
+	if o.Session != nil {
+		_ = o.Session.Append("context/tier", ch.PID, map[string]any{
+			"configured": o.contextTokenLimit(), "effective": contextLimit, "facts": len(facts),
+		})
+	}
+	facts, compactBlock := o.compactFactsAt(ch.PID, facts, contextLimit)
 	maxTokens := o.reasonMaxTokensFor(ch.PID, facts)
-	block := o.challengeBlock(ch)
+	block := o.challengeBlockAt(ch, contextLimit)
 	block += compactBlock
 	block += o.budgetBlock(ch.PID)
 	block += o.evidenceAndProgressBlock(ch.PID)
 	block += o.recentObservationBlock(ch.PID)
 	if len(facts) > 0 {
-		block += "\n## Known facts (oldest first, trimmed)\n" + foldFactsTokens(facts, o.contextFactsTokenLimit())
+		block += "\n## Known facts (oldest first, trimmed)\n" + foldFactsTokens(facts, o.contextFactsTokenLimitAt(contextLimit))
 	}
 	if o.shouldDeepReason(ch.PID, facts) {
-		checkpoint, deepErr := o.deepReason(ctx, ch.PID, block)
+		checkpoint, deepErr := o.deepReason(ctx, ch.PID, block, contextLimit)
 		if deepErr != nil {
-			o.recordModelError(deepErr)
 			if o.Logger != nil {
 				o.Logger.Warn("deep reasoning checkpoint failed; continuing with normal reason", "pid", ch.PID, "err", deepErr)
 			}
 		} else {
-			checkpoint = trimToTokenLimit(checkpoint, o.checkpointTokenLimit())
+			checkpoint = trimToTokenLimit(checkpoint, o.checkpointTokenLimitAt(contextLimit))
 			if err := o.Board.AddFact(ch.PID, "reasoning checkpoint: "+checkpoint, "deep-reason", 0.95); err != nil {
 				return fmt.Errorf("reason: persist checkpoint: %w", err)
 			}
@@ -217,7 +222,7 @@ func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
 	}
 	defer o.Budget.ReleaseReservation(reservation)
 
-	content, usage, err := o.chat(ctx, ch.PID, "reason", o.systemPrompt(), o.userPrompt([]string{block}), maxTokens)
+	content, usage, err := o.chatWithContextLimit(ctx, ch.PID, "reason", o.systemPrompt(), o.userPrompt([]string{block}), maxTokens, contextLimit)
 	o.Budget.Commit(ch.PID, usage)
 	if err != nil && !errors.Is(err, gateway.ErrTruncated) {
 		o.recordModelError(err)
@@ -580,6 +585,10 @@ func (o *Orchestrator) userPrompt(blocks []string) string {
 // challengeBlock builds the per-challenge context with generous caps for
 // long-context models while still avoiding unbounded prompt growth.
 func (o *Orchestrator) challengeBlock(ch ChallengeInput) string {
+	return o.challengeBlockAt(ch, o.contextTokenLimit())
+}
+
+func (o *Orchestrator) challengeBlockAt(ch ChallengeInput, contextLimit int) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "## Challenge %s\n- title: %s\n- type: %s\n- score: %d\n",
 		ch.PID, ch.Title, ch.Type, ch.Score)
@@ -599,7 +608,7 @@ func (o *Orchestrator) challengeBlock(ch ChallengeInput) string {
 			b.WriteString(o.Skills.SummaryBlock(cards))
 		}
 	}
-	summary := trimToTokenLimit(ch.Summary, o.challengeSummaryTokens())
+	summary := trimToTokenLimit(ch.Summary, o.challengeSummaryTokensAt(contextLimit))
 	b.WriteString("### Summary\n" + summary + "\n")
 	if ch.FlagRules != "" {
 		b.WriteString("### Authoritative flag format\n" + ch.FlagRules + "\n")
@@ -616,9 +625,13 @@ func challengeRecord(ch ChallengeInput) blackboard.Challenge {
 }
 
 func (o *Orchestrator) chat(ctx context.Context, pid, phase, system, user string, maxTokens int) (string, gateway.Usage, error) {
+	return o.chatWithContextLimit(ctx, pid, phase, system, user, maxTokens, o.contextTokenLimit())
+}
+
+func (o *Orchestrator) chatWithContextLimit(ctx context.Context, pid, phase, system, user string, maxTokens, contextLimit int) (string, gateway.Usage, error) {
 	started := time.Now()
-	user = trimPromptToTokenLimit(system, user, o.promptTokenSoftLimit())
-	maxTokens = o.clipMaxTokensForPrompt(system, user, maxTokens)
+	user = trimPromptToTokenLimit(system, user, o.promptTokenSoftLimitAt(contextLimit))
+	maxTokens = o.clipMaxTokensForPromptAt(contextLimit, system, user, maxTokens)
 	sum := sha256.Sum256([]byte(system + "\n\n" + user))
 	promptHash := hex.EncodeToString(sum[:])
 	if o.Session != nil {
@@ -697,8 +710,42 @@ func (o *Orchestrator) contextTokenLimit() int {
 	return defaultModelContextTokens
 }
 
+func (o *Orchestrator) effectiveContextLimit(pid string, facts []blackboard.Fact) int {
+	full := o.contextTokenLimit()
+	noYield := o.Progress != nil && strings.Contains(o.Progress.Summary(pid), "no-yield streak=")
+	if noYield || distinctCandidateCount(facts) > 1 || len(facts) >= 80 {
+		return full
+	}
+	if len(facts) >= 20 {
+		limit := full / 2
+		if limit < 262144 {
+			return minInt(262144, full)
+		}
+		return limit
+	}
+	limit := full / 8
+	if limit < 131072 {
+		limit = 131072
+	}
+	if limit > full {
+		return full
+	}
+	return limit
+}
+
+func minInt(a, b int) int {
+	if a < b {
+		return a
+	}
+	return b
+}
+
 func (o *Orchestrator) promptTokenSoftLimit() int {
-	limit := o.contextTokenLimit() - contextSafetyTokens - 8192
+	return o.promptTokenSoftLimitAt(o.contextTokenLimit())
+}
+
+func (o *Orchestrator) promptTokenSoftLimitAt(contextLimit int) int {
+	limit := contextLimit - contextSafetyTokens - 8192
 	if limit < 1024 {
 		return 1024
 	}
@@ -706,7 +753,11 @@ func (o *Orchestrator) promptTokenSoftLimit() int {
 }
 
 func (o *Orchestrator) challengeSummaryTokens() int {
-	limit := o.contextTokenLimit() / 32
+	return o.challengeSummaryTokensAt(o.contextTokenLimit())
+}
+
+func (o *Orchestrator) challengeSummaryTokensAt(contextLimit int) int {
+	limit := contextLimit / 32
 	if limit < 8192 {
 		limit = 8192
 	}
@@ -717,12 +768,19 @@ func (o *Orchestrator) challengeSummaryTokens() int {
 }
 
 func (o *Orchestrator) contextFactsTokenLimit() int {
-	if o.ContextFactsTokenLimit > 0 {
-		return o.ContextFactsTokenLimit
+	return o.contextFactsTokenLimitAt(o.contextTokenLimit())
+}
+
+func (o *Orchestrator) contextFactsTokenLimitAt(contextLimit int) int {
+	limit := o.ContextFactsTokenLimit
+	if limit <= 0 {
+		limit = contextLimit / 4
 	}
-	limit := o.contextTokenLimit() / 4
 	if limit < defaultContextFactsTokens {
-		return defaultContextFactsTokens
+		limit = defaultContextFactsTokens
+	}
+	if limit > contextLimit {
+		return contextLimit
 	}
 	return limit
 }
@@ -749,7 +807,11 @@ func (o *Orchestrator) recentObservationChars() int {
 }
 
 func (o *Orchestrator) checkpointTokenLimit() int {
-	limit := o.contextTokenLimit() / 8
+	return o.checkpointTokenLimitAt(o.contextTokenLimit())
+}
+
+func (o *Orchestrator) checkpointTokenLimitAt(contextLimit int) int {
+	limit := contextLimit / 8
 	if limit > 65536 {
 		limit = 65536
 	}
@@ -781,7 +843,7 @@ func (o *Orchestrator) shouldDeepReason(pid string, facts []blackboard.Fact) boo
 	return candidates > 1 || noYield || len(facts) >= 40
 }
 
-func (o *Orchestrator) deepReason(ctx context.Context, pid, block string) (string, error) {
+func (o *Orchestrator) deepReason(ctx context.Context, pid, block string, contextLimit int) (string, error) {
 	maxTokens := o.deepReasoningMaxTokens()
 	if o.Budget != nil {
 		reservation, err := o.Budget.Reserve(pid, maxTokens)
@@ -795,7 +857,7 @@ func (o *Orchestrator) deepReason(ctx context.Context, pid, block string) (strin
 		"Do not emit an action plan yet. Preserve exact evidence handles and distinguish verified facts from hypotheses. " +
 		"Use the available context budget to resolve contradictions before recommending the next step."
 	user := block + "\n\n## Deep analysis task\nBuild a durable reasoning checkpoint for this challenge."
-	checkpoint, usage, err := o.chat(ctx, pid, "reason/deep", system, user, maxTokens)
+	checkpoint, usage, err := o.chatWithContextLimit(ctx, pid, "reason/deep", system, user, maxTokens, contextLimit)
 	if o.Budget != nil {
 		o.Budget.Commit(pid, usage)
 	}
@@ -809,6 +871,10 @@ func (o *Orchestrator) deepReason(ctx context.Context, pid, block string) (strin
 }
 
 func (o *Orchestrator) clipMaxTokensForPrompt(system, user string, maxTokens int) int {
+	return o.clipMaxTokensForPromptAt(o.contextTokenLimit(), system, user, maxTokens)
+}
+
+func (o *Orchestrator) clipMaxTokensForPromptAt(contextLimit int, system, user string, maxTokens int) int {
 	if maxTokens <= 0 {
 		maxTokens = o.MaxOutputTokens
 	}
@@ -818,7 +884,7 @@ func (o *Orchestrator) clipMaxTokensForPrompt(system, user string, maxTokens int
 	if o.MaxOutputTokens > 0 && maxTokens > o.MaxOutputTokens {
 		maxTokens = o.MaxOutputTokens
 	}
-	available := o.contextTokenLimit() - harness.EstimateTokens(system) - harness.EstimateTokens(user) - contextSafetyTokens
+	available := contextLimit - harness.EstimateTokens(system) - harness.EstimateTokens(user) - contextSafetyTokens
 	if available < 1024 {
 		available = 1024
 	}
@@ -1013,10 +1079,14 @@ func (o *Orchestrator) sessionID() string {
 }
 
 func (o *Orchestrator) compactFacts(pid string, facts []blackboard.Fact) ([]blackboard.Fact, string) {
+	return o.compactFactsAt(pid, facts, o.contextTokenLimit())
+}
+
+func (o *Orchestrator) compactFactsAt(pid string, facts []blackboard.Fact, contextLimit int) ([]blackboard.Fact, string) {
 	if len(facts) <= 80 {
 		return facts, ""
 	}
-	factsTokens := o.contextFactsTokenLimit()
+	factsTokens := o.contextFactsTokenLimitAt(contextLimit)
 	used := 0
 	for _, fact := range facts {
 		used += harness.EstimateTokens(fact.Content) + 4

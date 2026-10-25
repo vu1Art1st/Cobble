@@ -826,6 +826,28 @@ func (b *Blackboard) ClaimPendingWithLease(owner string, lease time.Duration) (I
 	return it, true, nil
 }
 
+// RenewIntentLease extends a running intent lease owned by the caller.
+func (b *Blackboard) RenewIntentLease(id int64, owner string, lease time.Duration) error {
+	if owner == "" || lease <= 0 {
+		return fmt.Errorf("blackboard: invalid lease renewal")
+	}
+	now := time.Now()
+	res, err := b.db.Exec(`UPDATE intents SET lease_until=?, updated_at=?
+		WHERE id=? AND status='running' AND lease_owner=?`,
+		now.Add(lease).Unix(), now.Unix(), id, owner)
+	if err != nil {
+		return err
+	}
+	n, err := res.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n == 0 {
+		return fmt.Errorf("blackboard: intent %d lease is no longer owned by %s", id, owner)
+	}
+	return nil
+}
+
 func dependenciesDone(tx *sql.Tx, dependencies []int64) (bool, error) {
 	for _, dependency := range dependencies {
 		var status string

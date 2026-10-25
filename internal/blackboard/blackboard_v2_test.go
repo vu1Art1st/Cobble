@@ -449,3 +449,36 @@ func TestEvidenceGraphCopiesEdgesFromSupportingToolFact(t *testing.T) {
 		t.Fatalf("unexpected inherited edges: %+v err=%v", edges, err)
 	}
 }
+
+func TestRenewIntentLeaseExtendsOwnedRunningIntent(t *testing.T) {
+	b, err := Open(filepath.Join(t.TempDir(), "lease.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	pid := "65711f4e2b1c3d4e5f607182"
+	if err := b.UpsertChallenge(Challenge{PID: pid, Title: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	id, err := b.AddChallengeIntent(pid, "explore", "run_tool", `{"tool":"file"}`, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	claimed, ok, err := b.ClaimPendingWithLease("worker-a", time.Minute)
+	if err != nil || !ok || claimed.ID != id {
+		t.Fatalf("claim: ok=%v intent=%+v err=%v", ok, claimed, err)
+	}
+	if err := b.RenewIntentLease(id, "worker-a", 5*time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	intents, err := b.ListIntents()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(intents) != 1 || intents[0].LeaseUntil <= claimed.LeaseUntil {
+		t.Fatalf("lease was not extended: before=%d after=%+v", claimed.LeaseUntil, intents)
+	}
+	if err := b.RenewIntentLease(id, "worker-b", time.Minute); err == nil {
+		t.Fatal("non-owner lease renewal should fail")
+	}
+}

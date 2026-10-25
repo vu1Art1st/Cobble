@@ -20,10 +20,12 @@ import (
 
 type fakeProcessProvider struct {
 	calls atomic.Int32
+	opts  Options
 }
 
-func (f *fakeProcessProvider) Run(_ context.Context, _ Options, _ blackboard.Intent) RunResult {
+func (f *fakeProcessProvider) Run(_ context.Context, opts Options, _ blackboard.Intent) RunResult {
 	f.calls.Add(1)
+	f.opts = opts
 	return RunResult{Result: json.RawMessage(`{"tool":"file","status":"ok","exit_code":0,"stdout_bytes":2,"stderr_bytes":0,"max_rss_kb":1,"duration_ms":1,"summary":["ok"]}`)}
 }
 
@@ -175,6 +177,9 @@ func TestProcessProviderRunsClaimedIntent(t *testing.T) {
 	intents, listErr := board.ListIntents()
 	if err != nil || listErr != nil || !ok || intents[0].Status != "done" || process.calls.Load() != 1 {
 		t.Fatalf("intent=%+v ok=%v calls=%d err=%v list_err=%v", intent, ok, process.calls.Load(), err, listErr)
+	}
+	if process.opts.MaxOutputBytes != 1024 {
+		t.Fatalf("tool output cap=%d want 1024", process.opts.MaxOutputBytes)
 	}
 }
 

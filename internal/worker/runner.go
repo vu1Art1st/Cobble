@@ -17,16 +17,17 @@ import (
 	"cobble/internal/blackboard"
 )
 
-const maxOutputBytes = 64 * 1024
+const defaultMaxOutputBytes = 64 * 1024
 
 // Options configure a single worker run.
 type Options struct {
-	Self        string        // path to the cobble binary (used for the shim)
-	Script      string        // Python worker script path
-	Interpreter string        // Python interpreter
-	MemLimitMB  int64         // RLIMIT_AS for the worker process tree
-	CPULimitSec int64         // RLIMIT_CPU for the worker process tree
-	Timeout     time.Duration // wall-clock timeout
+	Self           string        // path to the cobble binary (used for the shim)
+	Script         string        // Python worker script path
+	Interpreter    string        // Python interpreter
+	MemLimitMB     int64         // RLIMIT_AS for the worker process tree
+	CPULimitSec    int64         // RLIMIT_CPU for the worker process tree
+	Timeout        time.Duration // wall-clock timeout
+	MaxOutputBytes int64         // captured stdout/stderr cap per stream
 }
 
 // RunResult is the outcome of one worker execution.
@@ -83,8 +84,15 @@ func Run(ctx context.Context, o Options, intent blackboard.Intent) RunResult {
 		"--", o.Interpreter, o.Script,
 	)
 	cmd.Stdin = bytes.NewReader(append(req, '\n'))
-	out := newTruncBuffer(maxOutputBytes)
-	errb := newTruncBuffer(maxOutputBytes)
+	outputCap := o.MaxOutputBytes
+	if outputCap <= 0 {
+		outputCap = defaultMaxOutputBytes
+	}
+	if outputCap > int64(^uint(0)>>1) {
+		outputCap = defaultMaxOutputBytes
+	}
+	out := newTruncBuffer(int(outputCap))
+	errb := newTruncBuffer(int(outputCap))
 	cmd.Stdout = out
 	cmd.Stderr = errb
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true} // own process group

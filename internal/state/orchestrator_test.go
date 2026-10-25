@@ -666,7 +666,7 @@ func TestDeepReasonRunsAsSeparateCheckpointCall(t *testing.T) {
 	}}
 	o := newTestOrchestrator(t, gateway.NewBudget(100000), model)
 	o.DeepReasoningMaxOutputTokens = 65536
-	checkpoint, err := o.deepReason(context.Background(), "p1", "challenge and evidence")
+	checkpoint, err := o.deepReason(context.Background(), "p1", "challenge and evidence", 131072)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -688,6 +688,28 @@ func TestContextLimitsFollowConfiguredModelWindow(t *testing.T) {
 	}
 	if got := o.challengeSummaryTokens(); got != 32768 {
 		t.Fatalf("summary limit=%d want 32768", got)
+	}
+	if got := o.effectiveContextLimit("p1", nil); got != 131072 {
+		t.Fatalf("base context tier=%d want 131072", got)
+	}
+	facts := make([]blackboard.Fact, 20)
+	if got := o.effectiveContextLimit("p1", facts); got != 524288 {
+		t.Fatalf("long evidence context tier=%d want 524288", got)
+	}
+	facts = []blackboard.Fact{{Content: "candidate flag: flag{x}"}, {Content: "candidate flag: flag{y}"}}
+	if got := o.effectiveContextLimit("p1", facts); got != 1048576 {
+		t.Fatalf("conflicting candidates context tier=%d want 1048576", got)
+	}
+}
+
+func TestReasonConcurrencyScalesWithContextWindow(t *testing.T) {
+	m := &Machine{Cfg: MachineConfig{ParallelReasons: 4}, Orch: &Orchestrator{ContextTokenLimit: 1048576}}
+	if got := m.reasonConcurrencyLimit(); got != 2 {
+		t.Fatalf("wide context concurrency=%d want 2", got)
+	}
+	m.Orch.ContextTokenLimit = 131072
+	if got := m.reasonConcurrencyLimit(); got != 4 {
+		t.Fatalf("narrow context concurrency=%d want 4", got)
 	}
 }
 
