@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Build and verify a self-contained Cobble release archive.
+set -Eeuo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "$ROOT_DIR"
+
+die() {
+  echo "package error: $*" >&2
+  exit 1
+}
+
+cleanup() {
+  if [[ -n "${MOCK_PID:-}" ]]; then
+    kill -TERM "$MOCK_PID" 2>/dev/null || true
+    wait "$MOCK_PID" 2>/dev/null || true
+  fi
+  if [[ -n "${VERIFY_DIR:-}" ]]; then
+    rm -rf "$VERIFY_DIR"
+  fi
+}
+trap cleanup EXIT
+
+REV="$(git rev-parse --short=12 HEAD 2>/dev/null || echo unknown)"
+ARCH="$(uname -m)"
+case "$ARCH" in
+  x86_64) ARCH="amd64" ;;
+  aarch64|arm64) ARCH="arm64" ;;
+esac
+
+OUT_DIR="${COBBLE_DIST_DIR:-$ROOT_DIR/dist}"
+ARCHIVE_NAME="${COBBLE_ARCHIVE_NAME:-Cobble-${REV}-linux-${ARCH}.tar.gz}"
+ARCHIVE="$OUT_DIR/$ARCHIVE_NAME"
+SHA_FILE="$ARCHIVE.sha256"
+CHECK_PORT="${COBBLE_RELEASE_CHECK_PORT:-18082}"
+
+[[ -x tools/bin/go ]] || die "missing tools/bin/go"
+[[ -x tools/bin/python ]] || die "missing tools/bin/python"
+[[ -d tools/opt/static-cli ]] || die "missing tools/opt/static-cli"
+
+echo "[1/5] building Cobble"
+./start.sh build
+
+echo "[2/5] creating $ARCHIVE"
+mkdir -p "$OUT_DIR" dist
+rm -f "$ARCHIVE" "$SHA_FILE"
+
+package_paths=(
+  Agent_Dev_Plan.md
+  README.md
+  go.mod
+  go.sum
+  pyproject.toml
+  start.sh
+  .gitignore
+  benchmarks
+  bin
+  cmd
+  deploy
+  docs
+  internal
+  scripts
+  skills
+  tools
+  vendor
+  worker
+)
+
+for path in "${package_paths[@]}"; do
+  [[ -e "$path" ]] || die "missing package path: $path"
+done
+
+tar \
+  --sort=name \
+  --owner=0 \
+  --group=0 \
+  --numeric-owner \
+  --transform='flags=rh;s,^,Cobble/,' \
+  --exclude='tools/logs' \
+  --exclude='tools/run/*.pid' \
+  --exclude='tools/run/*.log' \
+  --exclude='tools/run/*.lock' \
+  --exclude='__pycache__' \
+  --exclude='*.pyc' \
+  -C "$ROOT_DIR" \
+  -cf - "${package_paths[@]}" | gzip -1 -c > "$ARCHIVE"
+
+gzip -t "$ARCHIVE"
+sha256sum "$ARCHIVE" > "$SHA_FILE"
+
+echo "[3/5] verifying archive manifest"
+manifest="$(mktemp)"
+tar -tzf "$ARCHIVE" > "$manifest"
+for required in \
+  Cobble/bin/cobble \
+  Cobble/start.sh \
+  Cobble/worker/main.py \
+  Cobble/tools/bin/python \
+  Cobble/tools/bin/go \
+  Cobble/tools/bin/cobble-toolcheck \
+  Cobble/tools/manifest.json \
+  Cobble/skills/manifest.json \
+  Cobble/tools/opt/static-cli \
+  Cobble/deploy/cobble.env.example; do
+  grep -Fxq "$required" "$manifest" || grep -Fxq "$required/" "$manifest" || {
+    rm -f "$manifest"
+    die "archive missing $required"
+  }
+done
+if grep -Eq '^Cobble/(cobble\.env|cookies\.json|var/|task/|dist/|\.git/)' "$manifest"; then
+  rm -f "$manifest"
+  die "archive contains runtime or secret state"
+fi
+rm -f "$manifest"
+
+echo "[4/5] extracting and running bundled toolcheck"
+VERIFY_DIR="$(mktemp -d /tmp/cobble-release-verify.XXXXXX)"
+tar -xzf "$ARCHIVE" -C "$VERIFY_DIR"
+release_dir="$VERIFY_DIR/Cobble"
+(cd "$release_dir" && ./start.sh build)
+(cd "$release_dir" && source tools/env.sh && tools/bin/cobble-toolcheck)
+
+echo "[5/5] checking extracted platform connectivity against bundled mock"
+(
+  cd "$release_dir"
+  exec ./tools/bin/python scripts/mock_contest_platform.py \
+    --host 127.0.0.1 \
+    --port "$CHECK_PORT" \
+    --base-url "http://127.0.0.1:$CHECK_PORT" \
+    --uid cobble \
+    --password pw \
+    --fixture scripts/fixtures/contest/challenges.json \
+    --downloads scripts/fixtures/contest/downloads \
+    >mock-release-check.log 2>&1
+) &
+MOCK_PID=$!
+for _ in $(seq 1 50); do
+  grep -q 'MOCK_PLATFORM_READY' "$release_dir/mock-release-check.log" && break
+  kill -0 "$MOCK_PID" 2>/dev/null || die "bundled mock failed to start"
+  sleep 0.2
+done
+grep -q 'MOCK_PLATFORM_READY' "$release_dir/mock-release-check.log" || die "bundled mock did not become ready"
+
+cat > "$release_dir/cobble.env" <<EOF
+COBBLE_PLATFORM_URL=http://127.0.0.1:$CHECK_PORT
+COBBLE_UID=cobble
+COBBLE_PASSWORD=pw
+COBBLE_MODEL_BASE_URL=http://127.0.0.1:9
+COBBLE_MODEL_API_KEY=release-check
+COBBLE_MODEL=release-check
+COBBLE_MODEL_STREAM=false
+EOF
+(cd "$release_dir" && ./start.sh check)
+rm -f "$release_dir/cobble.env" "$release_dir/mock-release-check.log"
+
+kill -TERM "$MOCK_PID" 2>/dev/null || true
+wait "$MOCK_PID" 2>/dev/null || true
+MOCK_PID=""
+
+echo "release archive: $ARCHIVE"
+echo "sha256: $(cut -d' ' -f1 "$SHA_FILE")"
