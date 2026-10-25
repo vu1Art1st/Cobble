@@ -26,6 +26,7 @@ cycler==0.12.1
 cypari2==2.2.4
 cysignals==1.12.6
 dataset==2.0.0
+ddddocr==1.6.1
 decompyle3==3.9.3
 dill==0.4.1
 dnspython==2.9.0

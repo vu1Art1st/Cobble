@@ -47,8 +47,11 @@ tools/bin/go build -o bin/cobble ./cmd/cobble
 | 基础 / Web | `beautifulsoup4 4.15.0`、`soupsieve 3.0.4`、`requests 2.34.2`、`lxml 6.1.3`、`httpx 0.28.1`、`aiohttp 3.14.5`、`PyJWT 2.15.1`、`websocket-client 1.9.2`、`websockets 17.3`、`html5lib 1.1`、`tldextract 5.4.0`、`dnspython 2.9.0` |
 | PWN / REV | `scapy 2.8.0`、`r2pipe 2.1.0`、`pwntools 4.15.0`、`z3-solver 4.15.4.0`、`pyelftools 0.33`、`capstone 5.0.9`、`unicorn 2.1.2`、`ropper 1.13.13`、`ROPGadget 7.7`、`lief 1.0.0`、`keystone-engine 0.9.2`、`qiling 1.4.6`、`frida 17.24.3`、`androguard 4.1.4`、`pefile 2024.8.26`、`bitstring 5.0.0`、`construct 2.10.70` |
 | Crypto | `pycryptodome 4.1.0`、`gmpy2 2.3.2`、`cryptography 50.0.2`、`sympy 1.14.0`、`numpy 2.5.4`、`scipy 1.18.1`、`ecdsa 0.19.2`、`primefac 2.0.12`、`xortool 1.1.0`、`fpylll 0.6.4`、`cypari2 2.2.4` |
-| Forensics / Stego | `Pillow 13.0.0`、`opencv-python-headless 5.0.0.93`、`matplotlib 3.11.2`、`imageio 2.38.1`、`ExifRead 3.5.1`、`piexif 1.1.3`、`pypdf 6.21.2`、`PyMuPDF 2.0`、`python-magic 0.4.27`、`yara-python 4.5.4`、`pytsk3 20260715`、`oletools 0.60.2`、`qrcode 8.2`、`pyzbar 0.1.9` |
+| Forensics / Stego / OCR | `Pillow 13.0.0`、`ddddocr 1.6.1`、`opencv-python-headless 5.0.0.93`、`matplotlib 3.11.2`、`imageio 2.38.1`、`ExifRead 3.5.1`、`piexif 1.1.3`、`pypdf 6.21.2`、`PyMuPDF 2.0`、`python-magic 0.4.27`、`yara-python 4.5.4`、`pytsk3 20260715`、`oletools 0.60.2`、`qrcode 8.2`、`pyzbar 0.1.9` |
 | Python 字节码 | `xdis 6.1.8`、`uncompyle6 3.9.3`、`decompyle3 3.9.3` |
+
+`ddddocr 1.6.1` 自带 ONNX 模型，支持普通验证码识别、目标检测和滑块匹配；运行时通过
+`tools/python` 加载，不需要联网下载模型。
 
 当前明确不纳入基础镜像的能力：
 
