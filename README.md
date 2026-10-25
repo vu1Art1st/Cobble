@@ -380,9 +380,15 @@ ExecStart=/opt/cobble/start.sh --no-build
 | `COBBLE_MODEL_MAX_RETRIES` | `3` | 429、5xx、连接类错误的重试次数 |
 | `COBBLE_MODEL_BACKOFF` | `1s` | 模型请求重试的基础退避时间 |
 | `COBBLE_MAX_OUTPUT_TOKENS` | `131072` | 全局输出 token 硬上限（不作为每次请求默认值） |
-| `COBBLE_BOOTSTRAP_MAX_OUTPUT_TOKENS` | `16384` | bootstrap 阶段输出预算 |
-| `COBBLE_REASON_MAX_OUTPUT_TOKENS` | `24576` | reason 阶段输出预算 |
-| `COBBLE_RECOVERY_MAX_OUTPUT_TOKENS` | `16384` | recovery 阶段输出预算 |
+| `COBBLE_BOOTSTRAP_MAX_OUTPUT_TOKENS` | `32768` | bootstrap 阶段输出预算 |
+| `COBBLE_REASON_MAX_OUTPUT_TOKENS` | `65536` | reason 阶段输出预算；多候选复杂状态使用更高推理预算 |
+| `COBBLE_RECOVERY_MAX_OUTPUT_TOKENS` | `32768` | recovery 阶段输出预算 |
+| `COBBLE_DEEP_REASONING` | `true` | 在矛盾候选、无产出停滞或长证据链时先生成持久化深度分析 checkpoint |
+| `COBBLE_DEEP_REASONING_MAX_OUTPUT_TOKENS` | `65536` | 深度分析 checkpoint 的输出预算 |
+| `COBBLE_CONTEXT_FACTS_TOKENS` | 动态，至少 `32000` | 注入 facts 的 token 预算；1M 窗口默认约为窗口的 1/4 |
+| `COBBLE_FACT_LOAD_LIMIT` | `1000` | 每次 reason 从数据库加载的最近 fact 数 |
+| `COBBLE_RECENT_OBSERVATIONS` | `12` | 注入 prompt 的近期工具观察数 |
+| `COBBLE_RECENT_OBSERVATION_CHARS` | `4096` | 单条近期工具观察注入字符上限 |
 | `COBBLE_BOOTSTRAP_CONCURRENCY` | `6` | bootstrap 阶段并发题目数 |
 | `COBBLE_PARALLEL_REASONS` | `4` | 题目级并行 reason 数 |
 | `COBBLE_PARALLEL_TOOLS` | `1` | 并行 worker 数；1 vCPU 环境建议保持 1 |

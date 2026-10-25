@@ -621,20 +621,57 @@ func TestClassifyLabelsProducesPrimarySecondaryAndConfidence(t *testing.T) {
 }
 
 func TestReasonMaxTokensAdaptsToEvidenceState(t *testing.T) {
-	o := &Orchestrator{MaxOutputTokens: 131072, ReasonMaxOutputTokens: 24576}
-	if got := o.reasonMaxTokensFor("p1", nil); got != 8192 {
-		t.Fatalf("empty facts effort=%d want 8192", got)
+	o := &Orchestrator{MaxOutputTokens: 131072, ReasonMaxOutputTokens: 65536}
+	if got := o.reasonMaxTokensFor("p1", nil); got != 16384 {
+		t.Fatalf("empty facts effort=%d want 16384", got)
 	}
-	oneCandidate := []blackboard.Fact{{Content: "candidate flag: flag{x}"}}
-	if got := o.reasonMaxTokensFor("p1", oneCandidate); got != 16384 {
-		t.Fatalf("one candidate effort=%d want 16384", got)
+	oneCandidate := []blackboard.Fact{
+		{Content: "candidate flag: flag{x}"},
+		{Content: "candidate flag: flag{x}"},
+	}
+	if got := o.reasonMaxTokensFor("p1", oneCandidate); got != 32768 {
+		t.Fatalf("duplicate candidate effort=%d want 32768", got)
 	}
 	twoCandidates := []blackboard.Fact{
 		{Content: "candidate flag: flag{x}"},
 		{Content: "candidate flag: flag{y}"},
 	}
-	if got := o.reasonMaxTokensFor("p1", twoCandidates); got != 24576 {
-		t.Fatalf("conflicting candidates effort=%d want 24576", got)
+	if got := o.reasonMaxTokensFor("p1", twoCandidates); got != 65536 {
+		t.Fatalf("conflicting candidates effort=%d want 65536", got)
+	}
+}
+
+func TestDeepReasoningTriggerUsesDistinctCandidates(t *testing.T) {
+	o := &Orchestrator{DeepReasoning: true}
+	duplicate := []blackboard.Fact{{Content: "candidate flag: flag{x}"}, {Content: "candidate flag: flag{x}"}}
+	if o.shouldDeepReason("p1", duplicate) {
+		t.Fatal("duplicate candidate must not trigger deep reasoning")
+	}
+	distinct := []blackboard.Fact{{Content: "candidate flag: flag{x}"}, {Content: "candidate flag: flag{y}"}}
+	if !o.shouldDeepReason("p1", distinct) {
+		t.Fatal("distinct candidates should trigger deep reasoning")
+	}
+	withCheckpoint := append(distinct, blackboard.Fact{Content: "reasoning checkpoint: done", Source: "deep-reason"})
+	if o.shouldDeepReason("p1", withCheckpoint) {
+		t.Fatal("recent checkpoint should suppress repeated deep reasoning")
+	}
+}
+
+func TestDeepReasonRunsAsSeparateCheckpointCall(t *testing.T) {
+	model := &fakeModel{planFunc: func(system, _ string) string {
+		if strings.Contains(system, "Deep analysis mode") {
+			return `{"analysis":"verified hypothesis","evidence":["artifact-1"]}`
+		}
+		return `{"reasoning":"unexpected"}`
+	}}
+	o := newTestOrchestrator(t, gateway.NewBudget(100000), model)
+	o.DeepReasoningMaxOutputTokens = 65536
+	checkpoint, err := o.deepReason(context.Background(), "p1", "challenge and evidence")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(checkpoint, "verified hypothesis") || model.calls != 1 {
+		t.Fatalf("checkpoint=%q calls=%d", checkpoint, model.calls)
 	}
 }
 
@@ -645,6 +682,12 @@ func TestContextLimitsFollowConfiguredModelWindow(t *testing.T) {
 	}
 	if got := o.clipMaxTokensForPrompt("system", "user", 65536); got != 65536 {
 		t.Fatalf("clipped output=%d, want 65536", got)
+	}
+	if got := o.contextFactsTokenLimit(); got != 262144 {
+		t.Fatalf("facts limit=%d want 262144", got)
+	}
+	if got := o.challengeSummaryTokens(); got != 32768 {
+		t.Fatalf("summary limit=%d want 32768", got)
 	}
 }
 

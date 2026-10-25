@@ -341,22 +341,58 @@ func main() {
 				maxOutputTokens = n
 			}
 		}
-		bootstrapMaxOutputTokens := 16384
+		bootstrapMaxOutputTokens := 32768
 		if v := os.Getenv("COBBLE_BOOTSTRAP_MAX_OUTPUT_TOKENS"); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
 				bootstrapMaxOutputTokens = n
 			}
 		}
-		reasonMaxOutputTokens := 24576
+		reasonMaxOutputTokens := 65536
 		if v := os.Getenv("COBBLE_REASON_MAX_OUTPUT_TOKENS"); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
 				reasonMaxOutputTokens = n
 			}
 		}
-		recoveryMaxOutputTokens := 16384
+		recoveryMaxOutputTokens := 32768
 		if v := os.Getenv("COBBLE_RECOVERY_MAX_OUTPUT_TOKENS"); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
 				recoveryMaxOutputTokens = n
+			}
+		}
+		deepReasoning := true
+		if v := os.Getenv("COBBLE_DEEP_REASONING"); v != "" {
+			if b, err := strconv.ParseBool(v); err == nil {
+				deepReasoning = b
+			}
+		}
+		deepReasoningMaxOutputTokens := 65536
+		if v := os.Getenv("COBBLE_DEEP_REASONING_MAX_OUTPUT_TOKENS"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				deepReasoningMaxOutputTokens = n
+			}
+		}
+		contextFactsTokens := 0
+		if v := os.Getenv("COBBLE_CONTEXT_FACTS_TOKENS"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				contextFactsTokens = n
+			}
+		}
+		factLoadLimit := 1000
+		if v := os.Getenv("COBBLE_FACT_LOAD_LIMIT"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				factLoadLimit = n
+			}
+		}
+		recentObservationLimit := 12
+		if v := os.Getenv("COBBLE_RECENT_OBSERVATIONS"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				recentObservationLimit = n
+			}
+		}
+		recentObservationChars := 4096
+		if v := os.Getenv("COBBLE_RECENT_OBSERVATION_CHARS"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				recentObservationChars = n
 			}
 		}
 		parallelReasons := 4
@@ -403,14 +439,20 @@ func main() {
 				Progress:  progress,
 				Heartbeat: hb,
 
-				StepwiseTools:            stepwiseTools,
-				StepwiseMaxActions:       stepwiseMaxActions,
-				BootstrapConcurrency:     bootstrapConcurrency,
-				ContextTokenLimit:        contextTokenLimit,
-				MaxOutputTokens:          maxOutputTokens,
-				BootstrapMaxOutputTokens: bootstrapMaxOutputTokens,
-				ReasonMaxOutputTokens:    reasonMaxOutputTokens,
-				RecoveryMaxOutputTokens:  recoveryMaxOutputTokens,
+				StepwiseTools:                stepwiseTools,
+				StepwiseMaxActions:           stepwiseMaxActions,
+				BootstrapConcurrency:         bootstrapConcurrency,
+				ContextTokenLimit:            contextTokenLimit,
+				ContextFactsTokenLimit:       contextFactsTokens,
+				FactLoadLimit:                factLoadLimit,
+				RecentObservationLimit:       recentObservationLimit,
+				RecentObservationChars:       recentObservationChars,
+				DeepReasoning:                deepReasoning,
+				DeepReasoningMaxOutputTokens: deepReasoningMaxOutputTokens,
+				MaxOutputTokens:              maxOutputTokens,
+				BootstrapMaxOutputTokens:     bootstrapMaxOutputTokens,
+				ReasonMaxOutputTokens:        reasonMaxOutputTokens,
+				RecoveryMaxOutputTokens:      recoveryMaxOutputTokens,
 			},
 			Exec: &worker.Executor{
 				Opts: worker.ExecutorOptions{

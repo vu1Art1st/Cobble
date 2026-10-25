@@ -33,10 +33,12 @@ type streamingModelClient interface {
 }
 
 const (
-	defaultModelContextTokens  = 1048576
-	contextSafetyTokens        = 8192
-	challengeSummaryTokenLimit = 8192
-	contextFactsTokenLimit     = 32000
+	defaultModelContextTokens     = 1048576
+	defaultContextFactsTokens     = 32000
+	defaultFactLoadLimit          = 1000
+	defaultRecentObservations     = 12
+	defaultRecentObservationChars = 4096
+	contextSafetyTokens           = 8192
 )
 
 // ChallengeInput is what the platform layer hands to bootstrap.
@@ -56,23 +58,29 @@ type ChallengeInput struct {
 
 // Orchestrator wires model + blackboard + skills + budget together.
 type Orchestrator struct {
-	Board                    *blackboard.Blackboard
-	Model                    ModelClient
-	Budget                   *gateway.Budget
-	Skills                   *skills.Manifest
-	Tools                    *tools.Manifest
-	Logger                   *slog.Logger
-	Session                  *harness.SessionLog
-	Progress                 *harness.Progress
-	Heartbeat                *Heartbeat
-	BootstrapConcurrency     int
-	ContextTokenLimit        int
-	MaxOutputTokens          int
-	BootstrapMaxOutputTokens int
-	ReasonMaxOutputTokens    int
-	RecoveryMaxOutputTokens  int
-	StepwiseTools            bool
-	StepwiseMaxActions       int
+	Board                        *blackboard.Blackboard
+	Model                        ModelClient
+	Budget                       *gateway.Budget
+	Skills                       *skills.Manifest
+	Tools                        *tools.Manifest
+	Logger                       *slog.Logger
+	Session                      *harness.SessionLog
+	Progress                     *harness.Progress
+	Heartbeat                    *Heartbeat
+	BootstrapConcurrency         int
+	ContextTokenLimit            int
+	ContextFactsTokenLimit       int
+	FactLoadLimit                int
+	RecentObservationLimit       int
+	RecentObservationChars       int
+	DeepReasoning                bool
+	DeepReasoningMaxOutputTokens int
+	MaxOutputTokens              int
+	BootstrapMaxOutputTokens     int
+	ReasonMaxOutputTokens        int
+	RecoveryMaxOutputTokens      int
+	StepwiseTools                bool
+	StepwiseMaxActions           int
 }
 
 // Bootstrap registers all challenges and performs one isolated model call per
@@ -174,25 +182,40 @@ func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
 	} else if !active {
 		return fmt.Errorf("reason: challenge %s is not active", ch.PID)
 	}
-	facts, err := o.Board.ListFacts(ch.PID, 200)
+	facts, err := o.Board.ListFacts(ch.PID, o.factLoadLimit())
 	if err != nil {
 		return fmt.Errorf("reason: list facts: %w", err)
 	}
 	facts, compactBlock := o.compactFacts(ch.PID, facts)
 	maxTokens := o.reasonMaxTokensFor(ch.PID, facts)
-	reservation, err := o.Budget.Reserve(ch.PID, maxTokens)
-	if err != nil {
-		return err
-	}
-	defer o.Budget.ReleaseReservation(reservation)
 	block := o.challengeBlock(ch)
 	block += compactBlock
 	block += o.budgetBlock(ch.PID)
 	block += o.evidenceAndProgressBlock(ch.PID)
 	block += o.recentObservationBlock(ch.PID)
 	if len(facts) > 0 {
-		block += "\n## Known facts (oldest first, trimmed)\n" + foldFactsTokens(facts, contextFactsTokenLimit)
+		block += "\n## Known facts (oldest first, trimmed)\n" + foldFactsTokens(facts, o.contextFactsTokenLimit())
 	}
+	if o.shouldDeepReason(ch.PID, facts) {
+		checkpoint, deepErr := o.deepReason(ctx, ch.PID, block)
+		if deepErr != nil {
+			o.recordModelError(deepErr)
+			if o.Logger != nil {
+				o.Logger.Warn("deep reasoning checkpoint failed; continuing with normal reason", "pid", ch.PID, "err", deepErr)
+			}
+		} else {
+			checkpoint = trimToTokenLimit(checkpoint, o.checkpointTokenLimit())
+			if err := o.Board.AddFact(ch.PID, "reasoning checkpoint: "+checkpoint, "deep-reason", 0.95); err != nil {
+				return fmt.Errorf("reason: persist checkpoint: %w", err)
+			}
+			block += "\n## Persisted deep reasoning checkpoint\n" + checkpoint
+		}
+	}
+	reservation, err := o.Budget.Reserve(ch.PID, maxTokens)
+	if err != nil {
+		return err
+	}
+	defer o.Budget.ReleaseReservation(reservation)
 
 	content, usage, err := o.chat(ctx, ch.PID, "reason", o.systemPrompt(), o.userPrompt([]string{block}), maxTokens)
 	o.Budget.Commit(ch.PID, usage)
@@ -246,7 +269,7 @@ func (o *Orchestrator) RecoveryReason(ctx context.Context, ch ChallengeInput, fa
 	block += "\n## Normal budget failure\n" + failure
 	block += "\n## Recovery task\nAnalyze why the previous strategy failed. Do not repeat the same tool-parameter search. If a short deterministic Python transformation can use existing evidence or workdir files, return a python_script intent. If a required field is genuinely missing, request a different extraction. Only abandon if no concrete recovery action exists.\n"
 	if len(facts) > 0 {
-		block += "\n## Known facts (oldest first, trimmed)\n" + foldFactsTokens(facts, contextFactsTokenLimit)
+		block += "\n## Known facts (oldest first, trimmed)\n" + foldFactsTokens(facts, o.contextFactsTokenLimit())
 	}
 
 	content, usage, err := o.chat(ctx, ch.PID, "recovery", o.systemPrompt(), o.userPrompt([]string{block}), maxTokens)
@@ -576,7 +599,7 @@ func (o *Orchestrator) challengeBlock(ch ChallengeInput) string {
 			b.WriteString(o.Skills.SummaryBlock(cards))
 		}
 	}
-	summary := trimToTokenLimit(ch.Summary, challengeSummaryTokenLimit)
+	summary := trimToTokenLimit(ch.Summary, o.challengeSummaryTokens())
 	b.WriteString("### Summary\n" + summary + "\n")
 	if ch.FlagRules != "" {
 		b.WriteString("### Authoritative flag format\n" + ch.FlagRules + "\n")
@@ -682,6 +705,109 @@ func (o *Orchestrator) promptTokenSoftLimit() int {
 	return limit
 }
 
+func (o *Orchestrator) challengeSummaryTokens() int {
+	limit := o.contextTokenLimit() / 32
+	if limit < 8192 {
+		limit = 8192
+	}
+	if limit > 32768 {
+		limit = 32768
+	}
+	return limit
+}
+
+func (o *Orchestrator) contextFactsTokenLimit() int {
+	if o.ContextFactsTokenLimit > 0 {
+		return o.ContextFactsTokenLimit
+	}
+	limit := o.contextTokenLimit() / 4
+	if limit < defaultContextFactsTokens {
+		return defaultContextFactsTokens
+	}
+	return limit
+}
+
+func (o *Orchestrator) factLoadLimit() int {
+	if o.FactLoadLimit > 0 {
+		return o.FactLoadLimit
+	}
+	return defaultFactLoadLimit
+}
+
+func (o *Orchestrator) recentObservationLimit() int {
+	if o.RecentObservationLimit > 0 {
+		return o.RecentObservationLimit
+	}
+	return defaultRecentObservations
+}
+
+func (o *Orchestrator) recentObservationChars() int {
+	if o.RecentObservationChars > 0 {
+		return o.RecentObservationChars
+	}
+	return defaultRecentObservationChars
+}
+
+func (o *Orchestrator) checkpointTokenLimit() int {
+	limit := o.contextTokenLimit() / 8
+	if limit > 65536 {
+		limit = 65536
+	}
+	if limit < 8192 {
+		limit = 8192
+	}
+	return limit
+}
+
+func (o *Orchestrator) deepReasoningMaxTokens() int {
+	limit := o.DeepReasoningMaxOutputTokens
+	if limit <= 0 {
+		limit = 65536
+	}
+	return o.capMaxTokens(limit)
+}
+
+func (o *Orchestrator) shouldDeepReason(pid string, facts []blackboard.Fact) bool {
+	if !o.DeepReasoning {
+		return false
+	}
+	for i := len(facts) - 1; i >= 0 && i >= len(facts)-20; i-- {
+		if facts[i].Source == "deep-reason" {
+			return false
+		}
+	}
+	candidates := distinctCandidateCount(facts)
+	noYield := o.Progress != nil && strings.Contains(o.Progress.Summary(pid), "no-yield streak=")
+	return candidates > 1 || noYield || len(facts) >= 40
+}
+
+func (o *Orchestrator) deepReason(ctx context.Context, pid, block string) (string, error) {
+	maxTokens := o.deepReasoningMaxTokens()
+	if o.Budget != nil {
+		reservation, err := o.Budget.Reserve(pid, maxTokens)
+		if err != nil {
+			return "", err
+		}
+		defer o.Budget.ReleaseReservation(reservation)
+	}
+	system := o.systemPrompt() + "\n\n## Deep analysis mode\n" +
+		"Return one JSON object with keys analysis, evidence, hypotheses, open_questions, and recommended_actions. " +
+		"Do not emit an action plan yet. Preserve exact evidence handles and distinguish verified facts from hypotheses. " +
+		"Use the available context budget to resolve contradictions before recommending the next step."
+	user := block + "\n\n## Deep analysis task\nBuild a durable reasoning checkpoint for this challenge."
+	checkpoint, usage, err := o.chat(ctx, pid, "reason/deep", system, user, maxTokens)
+	if o.Budget != nil {
+		o.Budget.Commit(pid, usage)
+	}
+	if err != nil {
+		return "", fmt.Errorf("deep reasoning: %w", err)
+	}
+	if strings.TrimSpace(checkpoint) == "" {
+		return "", fmt.Errorf("deep reasoning returned empty checkpoint")
+	}
+	return checkpoint, nil
+}
+
 func (o *Orchestrator) clipMaxTokensForPrompt(system, user string, maxTokens int) int {
 	if maxTokens <= 0 {
 		maxTokens = o.MaxOutputTokens
@@ -703,36 +829,45 @@ func (o *Orchestrator) clipMaxTokensForPrompt(system, user string, maxTokens int
 }
 
 func (o *Orchestrator) bootstrapMaxTokens() int {
-	return o.phaseMaxTokens(o.BootstrapMaxOutputTokens, 16384)
+	return o.phaseMaxTokens(o.BootstrapMaxOutputTokens, 32768)
 }
 
 func (o *Orchestrator) reasonMaxTokens() int {
-	return o.phaseMaxTokens(o.ReasonMaxOutputTokens, 24576)
+	return o.phaseMaxTokens(o.ReasonMaxOutputTokens, 65536)
 }
 
 func (o *Orchestrator) recoveryMaxTokens() int {
-	return o.phaseMaxTokens(o.RecoveryMaxOutputTokens, 16384)
+	return o.phaseMaxTokens(o.RecoveryMaxOutputTokens, 32768)
+}
+
+func distinctCandidateCount(facts []blackboard.Fact) int {
+	unique := make(map[string]struct{})
+	for _, fact := range facts {
+		if !strings.HasPrefix(fact.Content, "candidate flag: ") {
+			continue
+		}
+		flag := strings.TrimSpace(strings.TrimPrefix(fact.Content, "candidate flag: "))
+		if flag != "" {
+			unique[flag] = struct{}{}
+		}
+	}
+	return len(unique)
 }
 
 func (o *Orchestrator) reasonMaxTokensFor(pid string, facts []blackboard.Fact) int {
 	base := o.reasonMaxTokens()
 	limit := base
 	if len(facts) == 0 {
-		limit = 8192
+		limit = 16384
 	} else {
-		candidates := 0
-		for _, fact := range facts {
-			if strings.HasPrefix(fact.Content, "candidate flag: ") {
-				candidates++
-			}
-		}
+		candidates := distinctCandidateCount(facts)
 		switch {
 		case candidates > 1:
-			limit = 24576
+			limit = 65536
 		case candidates == 1:
-			limit = 16384
+			limit = 32768
 		case o.Progress != nil && strings.Contains(o.Progress.Summary(pid), "no-yield streak="):
-			limit = 12288
+			limit = 24576
 		}
 	}
 	if o.MaxOutputTokens > 0 && limit > o.MaxOutputTokens {
@@ -881,9 +1016,34 @@ func (o *Orchestrator) compactFacts(pid string, facts []blackboard.Fact) ([]blac
 	if len(facts) <= 80 {
 		return facts, ""
 	}
-	cut := len(facts) - 30
+	factsTokens := o.contextFactsTokenLimit()
+	used := 0
+	for _, fact := range facts {
+		used += harness.EstimateTokens(fact.Content) + 4
+	}
+	if used <= factsTokens*3/4 {
+		return facts, ""
+	}
+	keep := factsTokens / 1024
+	if keep < 30 {
+		keep = 30
+	}
+	if keep > 300 {
+		keep = 300
+	}
+	if keep > len(facts) {
+		keep = len(facts)
+	}
+	cut := len(facts) - keep
 	old := facts[:cut]
-	summary := foldFactsTokens(old, 1200)
+	summaryBudget := factsTokens / 8
+	if summaryBudget < 1200 {
+		summaryBudget = 1200
+	}
+	if summaryBudget > 32768 {
+		summaryBudget = 32768
+	}
+	summary := foldFactsTokens(old, summaryBudget)
 	if strings.TrimSpace(summary) == "" {
 		return facts, ""
 	}
@@ -949,7 +1109,7 @@ func (o *Orchestrator) recentObservationBlock(pid string) string {
 	}
 	var b strings.Builder
 	shown := 0
-	for i := len(intents) - 1; i >= 0 && shown < 3; i-- {
+	for i := len(intents) - 1; i >= 0 && shown < o.recentObservationLimit(); i-- {
 		it := intents[i]
 		if it.ChallengeID != pid {
 			continue
@@ -962,8 +1122,9 @@ func (o *Orchestrator) recentObservationBlock(pid string) string {
 			detail = strings.TrimSpace(it.Error)
 		}
 		detail = strings.Join(strings.Fields(detail), " ")
-		if len(detail) > 700 {
-			detail = detail[:700] + "...[trimmed]"
+		limit := o.recentObservationChars()
+		if len(detail) > limit {
+			detail = detail[:limit] + "...[trimmed]"
 		}
 		if detail == "" {
 			detail = "(no result payload)"
@@ -1108,5 +1269,6 @@ func isHighValueFact(content string) bool {
 		strings.Contains(content, "credential candidate:") ||
 		strings.Contains(content, "flag-like strings:") ||
 		strings.HasPrefix(content, "candidate flag: ") ||
+		strings.HasPrefix(content, "reasoning checkpoint: ") ||
 		strings.HasPrefix(content, "attachments: ")
 }
