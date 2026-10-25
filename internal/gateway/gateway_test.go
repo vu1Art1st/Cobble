@@ -15,6 +15,28 @@ import (
 	"time"
 )
 
+func TestConfigFromEnvLongReasoningSettings(t *testing.T) {
+	t.Setenv("COBBLE_MODEL_API_KEY", "key")
+	t.Setenv("COBBLE_MODEL_BASE_URL", "https://example.test/v1")
+	t.Setenv("COBBLE_MODEL", "model")
+	t.Setenv("COBBLE_MODEL_TIMEOUT", "30m")
+	t.Setenv("COBBLE_MODEL_RESPONSE_HEADER_TIMEOUT", "45s")
+	t.Setenv("COBBLE_MODEL_STREAM_IDLE_TIMEOUT", "3m")
+	t.Setenv("COBBLE_MODEL_MAX_RETRIES", "5")
+	t.Setenv("COBBLE_MODEL_BACKOFF", "250ms")
+	t.Setenv("COBBLE_MODEL_STREAM", "true")
+
+	cfg, err := ConfigFromEnv().Validate()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.Timeout != 30*time.Minute || cfg.ResponseHeaderTimeout != 45*time.Second ||
+		cfg.StreamIdleTimeout != 3*time.Minute || cfg.MaxRetries != 5 ||
+		cfg.Backoff != 250*time.Millisecond || !cfg.Stream {
+		t.Fatalf("unexpected env config: %+v", cfg)
+	}
+}
+
 func TestChatSuccessParsesContentAndUsage(t *testing.T) {
 	var gotAuth, gotModel, gotFormat string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

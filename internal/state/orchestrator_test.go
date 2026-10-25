@@ -638,6 +638,16 @@ func TestReasonMaxTokensAdaptsToEvidenceState(t *testing.T) {
 	}
 }
 
+func TestContextLimitsFollowConfiguredModelWindow(t *testing.T) {
+	o := &Orchestrator{ContextTokenLimit: 1048576, MaxOutputTokens: 131072}
+	if got := o.promptTokenSoftLimit(); got < 900000 {
+		t.Fatalf("prompt soft limit=%d, want large configured window", got)
+	}
+	if got := o.clipMaxTokensForPrompt("system", "user", 65536); got != 65536 {
+		t.Fatalf("clipped output=%d, want 65536", got)
+	}
+}
+
 type fakeWorkerProcess struct {
 	mu    sync.Mutex
 	calls int

@@ -126,6 +126,17 @@ func (h *Heartbeat) AddCounters(delta Counters) error {
 	return writeAtomic(h.path, h.st)
 }
 
+// Progress marks user-visible model or tool activity without changing phase.
+// It keeps long, healthy streaming calls from being classified as stalls.
+func (h *Heartbeat) Progress() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	now := time.Now().UTC().Format(time.RFC3339Nano)
+	h.st.UpdatedAt = now
+	h.st.ProgressAt = now
+	return writeAtomic(h.path, h.st)
+}
+
 // Snapshot returns a copy of the current heartbeat state.
 func (h *Heartbeat) Snapshot() State {
 	h.mu.Lock()

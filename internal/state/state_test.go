@@ -41,3 +41,20 @@ func TestBeatWritesAtomicState(t *testing.T) {
 		t.Fatalf("temp file left behind: %v", err)
 	}
 }
+
+func TestProgressRefreshesLivenessTimestamps(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "state.json")
+	hb := New(path, "test")
+	if err := hb.Beat("reason", 7); err != nil {
+		t.Fatal(err)
+	}
+	before := hb.Snapshot()
+	time.Sleep(2 * time.Millisecond)
+	if err := hb.Progress(); err != nil {
+		t.Fatal(err)
+	}
+	after := hb.Snapshot()
+	if after.UpdatedAt == before.UpdatedAt || after.ProgressAt == before.ProgressAt {
+		t.Fatalf("progress timestamps did not advance: before=%+v after=%+v", before, after)
+	}
+}

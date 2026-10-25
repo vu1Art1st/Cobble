@@ -5,36 +5,81 @@ package gateway
 import (
 	"fmt"
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
 	"time"
 )
 
 // Config configures the model gateway.
 type Config struct {
-	APIKey            string        // bearer token for the model API
-	BaseURL           string        // e.g. https://api.deepseek.com or https://host/tokenplan/v1
-	Model             string        // e.g. deepseek-v4.1-flash
-	Timeout           time.Duration // per-request wall clock
-	MaxRetries        int           // retries for 429/5xx/network errors
-	Backoff           time.Duration // base for exponential backoff + jitter
-	MaxBodyBytes      int64         // response size cap
-	InitialReserve    int           // minimum tokens to reserve before a call
-	StreamIdleTimeout time.Duration // max gap between SSE lines
-	AuditPath         string        // JSONL model transcript path; empty disables
-	Stream            bool          // use SSE chat completions when true
+	APIKey                string        // bearer token for the model API
+	BaseURL               string        // e.g. https://api.deepseek.com or https://host/tokenplan/v1
+	Model                 string        // e.g. deepseek-v4.1-flash
+	Timeout               time.Duration // absolute safety limit for one model call
+	MaxRetries            int           // retries for 429/5xx/network errors
+	Backoff               time.Duration // base for exponential backoff + jitter
+	MaxBodyBytes          int64         // response size cap
+	InitialReserve        int           // minimum tokens to reserve before a call
+	ResponseHeaderTimeout time.Duration // max wait for provider response headers
+	StreamIdleTimeout     time.Duration // max gap between SSE lines
+	AuditPath             string        // JSONL model transcript path; empty disables
+	Stream                bool          // use SSE chat completions when true
 }
 
 // Defaults tuned for the contest box and the 90-minute round.
 const (
-	DefaultBaseURL           = "https://api.deepseek.com"
-	DefaultModel             = "deepseek-v4.1-flash"
-	DefaultTimeout           = 180 * time.Second
-	DefaultMaxRetries        = 3
-	DefaultBackoff           = 1 * time.Second
-	DefaultMaxBody           = int64(4 << 20)
-	DefaultReserve           = 256
-	DefaultStreamIdleTimeout = 60 * time.Second
+	DefaultBaseURL               = "https://api.deepseek.com"
+	DefaultModel                 = "deepseek-v4.1-flash"
+	DefaultTimeout               = 30 * time.Minute
+	DefaultMaxRetries            = 3
+	DefaultBackoff               = 1 * time.Second
+	DefaultMaxBody               = int64(4 << 20)
+	DefaultReserve               = 256
+	DefaultResponseHeaderTimeout = 30 * time.Second
+	DefaultStreamIdleTimeout     = 2 * time.Minute
 )
+
+// ConfigFromEnv reads model transport settings shared by the agent and the
+// self-heal supervisor. Runtime paths remain caller-owned.
+func ConfigFromEnv() Config {
+	cfg := Config{
+		APIKey:  os.Getenv("COBBLE_MODEL_API_KEY"),
+		BaseURL: os.Getenv("COBBLE_MODEL_BASE_URL"),
+		Model:   os.Getenv("COBBLE_MODEL"),
+	}
+	cfg.Timeout = durationEnv("COBBLE_MODEL_TIMEOUT", 0)
+	cfg.ResponseHeaderTimeout = durationEnv("COBBLE_MODEL_RESPONSE_HEADER_TIMEOUT", 0)
+	cfg.StreamIdleTimeout = durationEnv("COBBLE_MODEL_STREAM_IDLE_TIMEOUT", 0)
+	cfg.Backoff = durationEnv("COBBLE_MODEL_BACKOFF", 0)
+	if v := strings.TrimSpace(os.Getenv("COBBLE_MODEL_MAX_RETRIES")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			cfg.MaxRetries = n
+		}
+	}
+	if v := strings.TrimSpace(os.Getenv("COBBLE_MODEL_MAX_BODY_BYTES")); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil {
+			cfg.MaxBodyBytes = n
+		}
+	}
+	cfg.Stream = true
+	if v := strings.TrimSpace(os.Getenv("COBBLE_MODEL_STREAM")); v != "" {
+		cfg.Stream = v != "0" && !strings.EqualFold(v, "false")
+	}
+	return cfg
+}
+
+func durationEnv(key string, def time.Duration) time.Duration {
+	value := strings.TrimSpace(os.Getenv(key))
+	if value == "" {
+		return def
+	}
+	parsed, err := time.ParseDuration(value)
+	if err != nil || parsed <= 0 {
+		return def
+	}
+	return parsed
+}
 
 func (c Config) withDefaults() Config {
 	if c.BaseURL == "" {
@@ -56,6 +101,9 @@ func (c Config) withDefaults() Config {
 	}
 	if c.MaxBodyBytes <= 0 {
 		c.MaxBodyBytes = DefaultMaxBody
+	}
+	if c.ResponseHeaderTimeout <= 0 {
+		c.ResponseHeaderTimeout = DefaultResponseHeaderTimeout
 	}
 	if c.InitialReserve <= 0 {
 		c.InitialReserve = DefaultReserve

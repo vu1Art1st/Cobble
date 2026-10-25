@@ -33,11 +33,10 @@ type streamingModelClient interface {
 }
 
 const (
-	modelContextTokenLimit     = 131072
-	contextSafetyTokens        = 4096
+	defaultModelContextTokens  = 1048576
+	contextSafetyTokens        = 8192
 	challengeSummaryTokenLimit = 8192
 	contextFactsTokenLimit     = 32000
-	promptTokenSoftLimit       = modelContextTokenLimit - contextSafetyTokens - 8192
 )
 
 // ChallengeInput is what the platform layer hands to bootstrap.
@@ -67,6 +66,7 @@ type Orchestrator struct {
 	Progress                 *harness.Progress
 	Heartbeat                *Heartbeat
 	BootstrapConcurrency     int
+	ContextTokenLimit        int
 	MaxOutputTokens          int
 	BootstrapMaxOutputTokens int
 	ReasonMaxOutputTokens    int
@@ -108,6 +108,7 @@ func (o *Orchestrator) Bootstrap(ctx context.Context, challenges []ChallengeInpu
 			sem <- struct{}{}
 			defer func() { <-sem }()
 			if err := o.bootstrapOne(ctx, ch); err != nil {
+				o.recordModelError(err)
 				if o.Logger != nil {
 					o.Logger.Warn("bootstrap challenge failed", "pid", ch.PID, "err", err)
 				}
@@ -154,7 +155,6 @@ func (o *Orchestrator) bootstrapOne(ctx context.Context, ch ChallengeInput) erro
 	}
 	plan, err := o.parsePlanAfterChat(ctx, ch.PID, "bootstrap", o.systemPrompt(), o.userPrompt([]string{block}), content, o.MaxOutputTokens, err)
 	if err != nil {
-		o.recordModelError(err)
 		return fmt.Errorf("bootstrap: %w", err)
 	}
 	if len(plan.Challenges) != 1 || plan.Challenges[0].PID != ch.PID {
@@ -197,6 +197,7 @@ func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
 	content, usage, err := o.chat(ctx, ch.PID, "reason", o.systemPrompt(), o.userPrompt([]string{block}), maxTokens)
 	o.Budget.Commit(ch.PID, usage)
 	if err != nil && !errors.Is(err, gateway.ErrTruncated) {
+		o.recordModelError(err)
 		return fmt.Errorf("reason: model: %w", err)
 	}
 	plan, err := o.parsePlanAfterChat(ctx, ch.PID, "reason", o.systemPrompt(), o.userPrompt([]string{block}), content, o.MaxOutputTokens, err)
@@ -251,6 +252,7 @@ func (o *Orchestrator) RecoveryReason(ctx context.Context, ch ChallengeInput, fa
 	content, usage, err := o.chat(ctx, ch.PID, "recovery", o.systemPrompt(), o.userPrompt([]string{block}), maxTokens)
 	o.Budget.CommitRecovery(ch.PID, usage)
 	if err != nil && !errors.Is(err, gateway.ErrTruncated) {
+		o.recordModelError(err)
 		return fmt.Errorf("recovery: model: %w", err)
 	}
 	plan, err := o.parsePlanAfterChat(ctx, ch.PID, "recovery", o.systemPrompt(), o.userPrompt([]string{block}), content, maxTokens, err)
@@ -592,7 +594,7 @@ func challengeRecord(ch ChallengeInput) blackboard.Challenge {
 
 func (o *Orchestrator) chat(ctx context.Context, pid, phase, system, user string, maxTokens int) (string, gateway.Usage, error) {
 	started := time.Now()
-	user = trimPromptToTokenLimit(system, user, promptTokenSoftLimit)
+	user = trimPromptToTokenLimit(system, user, o.promptTokenSoftLimit())
 	maxTokens = o.clipMaxTokensForPrompt(system, user, maxTokens)
 	sum := sha256.Sum256([]byte(system + "\n\n" + user))
 	promptHash := hex.EncodeToString(sum[:])
@@ -606,19 +608,25 @@ func (o *Orchestrator) chat(ctx context.Context, pid, phase, system, user string
 	var firstTokenMS int64
 	var chunks int
 	lastProgress := time.Now()
+	lastHeartbeat := time.Now()
 	emit := func(ev gateway.StreamEvent) {
-		if o.Session == nil {
-			return
-		}
 		if ev.ContentDelta != "" || ev.ReasoningDelta != "" {
 			chunks++
 			if firstTokenMS == 0 {
 				firstTokenMS = time.Since(started).Milliseconds()
-				_ = o.Session.Append("model/first_token", pid, map[string]any{"phase": phase, "ttfb_ms": firstTokenMS})
+				if o.Session != nil {
+					_ = o.Session.Append("model/first_token", pid, map[string]any{"phase": phase, "ttfb_ms": firstTokenMS})
+				}
 			}
-			if chunks%64 == 0 || time.Since(lastProgress) >= 500*time.Millisecond {
-				lastProgress = time.Now()
-				_ = o.Session.Append("model/progress", pid, map[string]any{"phase": phase, "chunks": chunks, "content_chars": len(ev.ContentDelta), "reasoning_chars": len(ev.ReasoningDelta), "elapsed_ms": time.Since(started).Milliseconds()})
+			if o.Session != nil {
+				if chunks%64 == 0 || time.Since(lastProgress) >= 500*time.Millisecond {
+					lastProgress = time.Now()
+					_ = o.Session.Append("model/progress", pid, map[string]any{"phase": phase, "chunks": chunks, "content_chars": len(ev.ContentDelta), "reasoning_chars": len(ev.ReasoningDelta), "elapsed_ms": time.Since(started).Milliseconds()})
+				}
+			}
+			if o.Heartbeat != nil && time.Since(lastHeartbeat) >= 5*time.Second {
+				lastHeartbeat = time.Now()
+				_ = o.Heartbeat.Progress()
 			}
 		}
 	}
@@ -636,7 +644,6 @@ func (o *Orchestrator) chat(ctx context.Context, pid, phase, system, user string
 	status := "ok"
 	if err != nil {
 		status = err.Error()
-		o.recordModelError(err)
 	}
 	if o.Board != nil {
 		_ = o.Board.AddModelCall(blackboard.ModelCall{
@@ -660,6 +667,21 @@ func (o *Orchestrator) chat(ctx context.Context, pid, phase, system, user string
 	return content, usage, err
 }
 
+func (o *Orchestrator) contextTokenLimit() int {
+	if o.ContextTokenLimit > 0 {
+		return o.ContextTokenLimit
+	}
+	return defaultModelContextTokens
+}
+
+func (o *Orchestrator) promptTokenSoftLimit() int {
+	limit := o.contextTokenLimit() - contextSafetyTokens - 8192
+	if limit < 1024 {
+		return 1024
+	}
+	return limit
+}
+
 func (o *Orchestrator) clipMaxTokensForPrompt(system, user string, maxTokens int) int {
 	if maxTokens <= 0 {
 		maxTokens = o.MaxOutputTokens
@@ -670,7 +692,7 @@ func (o *Orchestrator) clipMaxTokensForPrompt(system, user string, maxTokens int
 	if o.MaxOutputTokens > 0 && maxTokens > o.MaxOutputTokens {
 		maxTokens = o.MaxOutputTokens
 	}
-	available := modelContextTokenLimit - harness.EstimateTokens(system) - harness.EstimateTokens(user) - contextSafetyTokens
+	available := o.contextTokenLimit() - harness.EstimateTokens(system) - harness.EstimateTokens(user) - contextSafetyTokens
 	if available < 1024 {
 		available = 1024
 	}
@@ -839,7 +861,7 @@ func (o *Orchestrator) parsePlanWithRetry(ctx context.Context, pid, phase, syste
 }
 
 func (o *Orchestrator) recordModelError(err error) {
-	if o.Heartbeat == nil || err == nil {
+	if o.Heartbeat == nil || err == nil || gateway.IsBudgetExhausted(err) {
 		return
 	}
 	_ = o.Heartbeat.AddCounters(Counters{ModelErrors: 1, LastError: err.Error()})

@@ -247,7 +247,7 @@ func New(cfg Config) (*Client, error) {
 		return nil, err
 	}
 	transport := http.DefaultTransport.(*http.Transport).Clone()
-	transport.ResponseHeaderTimeout = 30 * time.Second
+	transport.ResponseHeaderTimeout = cfg.ResponseHeaderTimeout
 	transport.MaxIdleConnsPerHost = 16
 	return &Client{cfg: cfg, hc: &http.Client{Timeout: cfg.Timeout, Transport: transport}}, nil
 }

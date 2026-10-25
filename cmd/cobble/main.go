@@ -235,17 +235,9 @@ func main() {
 		if auditPath == "" {
 			auditPath = filepath.Join(workdir, "data", "model-calls", "model-calls.jsonl")
 		}
-		modelStream := true
-		if v := strings.TrimSpace(os.Getenv("COBBLE_MODEL_STREAM")); v != "" {
-			modelStream = v != "0" && !strings.EqualFold(v, "false")
-		}
-		gw, err := gateway.New(gateway.Config{
-			APIKey:    os.Getenv("COBBLE_MODEL_API_KEY"),
-			BaseURL:   os.Getenv("COBBLE_MODEL_BASE_URL"),
-			Model:     os.Getenv("COBBLE_MODEL"),
-			AuditPath: auditPath,
-			Stream:    modelStream,
-		})
+		modelCfg := gateway.ConfigFromEnv()
+		modelCfg.AuditPath = auditPath
+		gw, err := gateway.New(modelCfg)
 		if err != nil {
 			logger.Error("gateway config", "err", err)
 			os.Exit(1)
@@ -338,6 +330,12 @@ func main() {
 			logger.Warn("recovered stranded intents", "requeued", requeued, "failed", failed)
 		}
 		maxOutputTokens := 131072
+		contextTokenLimit := 1048576
+		if v := os.Getenv("COBBLE_MODEL_CONTEXT_TOKENS"); v != "" {
+			if n, err := strconv.Atoi(v); err == nil && n > 0 {
+				contextTokenLimit = n
+			}
+		}
 		if v := os.Getenv("COBBLE_MAX_OUTPUT_TOKENS"); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
 				maxOutputTokens = n
@@ -408,6 +406,7 @@ func main() {
 				StepwiseTools:            stepwiseTools,
 				StepwiseMaxActions:       stepwiseMaxActions,
 				BootstrapConcurrency:     bootstrapConcurrency,
+				ContextTokenLimit:        contextTokenLimit,
 				MaxOutputTokens:          maxOutputTokens,
 				BootstrapMaxOutputTokens: bootstrapMaxOutputTokens,
 				ReasonMaxOutputTokens:    reasonMaxOutputTokens,

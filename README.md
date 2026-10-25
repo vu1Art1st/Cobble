@@ -373,6 +373,12 @@ ExecStart=/opt/cobble/start.sh --no-build
 | `COBBLE_MODEL_API_KEY` | 必填 | 模型 API key |
 | `COBBLE_MODEL` | `deepseek-v4.1-flash` | 模型名 |
 | `COBBLE_MODEL_STREAM` | `true` | 使用 SSE 流式 chat completions；设为 `false` 可回退非流式 |
+| `COBBLE_MODEL_CONTEXT_TOKENS` | `1048576` | 模型可用上下文窗口；prompt 与输出共同受此约束 |
+| `COBBLE_MODEL_TIMEOUT` | `30m` | 单次模型调用的绝对安全上限；正常长推理由活动超时而不是总时长判断 |
+| `COBBLE_MODEL_RESPONSE_HEADER_TIMEOUT` | `30s` | 等待模型服务响应头的上限 |
+| `COBBLE_MODEL_STREAM_IDLE_TIMEOUT` | `2m` | SSE 连续无事件时判定调用失去活动 |
+| `COBBLE_MODEL_MAX_RETRIES` | `3` | 429、5xx、连接类错误的重试次数 |
+| `COBBLE_MODEL_BACKOFF` | `1s` | 模型请求重试的基础退避时间 |
 | `COBBLE_MAX_OUTPUT_TOKENS` | `131072` | 全局输出 token 硬上限（不作为每次请求默认值） |
 | `COBBLE_BOOTSTRAP_MAX_OUTPUT_TOKENS` | `16384` | bootstrap 阶段输出预算 |
 | `COBBLE_REASON_MAX_OUTPUT_TOKENS` | `24576` | reason 阶段输出预算 |
@@ -405,8 +411,8 @@ ExecStart=/opt/cobble/start.sh --no-build
 | 变量 | 默认值 | 说明 |
 |---|---:|---|
 | `COBBLE_SELFHEAL_LOG_DIR` | `$COBBLE_WORKDIR/data/selfheal` | 自愈记录目录 |
-| `COBBLE_HEARTBEAT_TIMEOUT` | `120s` | 心跳过期时间 |
-| `COBBLE_SELFHEAL_STALL_TIMEOUT` | `180s` | 有工作量但无进展的停滞阈值 |
+| `COBBLE_HEARTBEAT_TIMEOUT` | `5m` | 心跳过期时间；流式模型活动会持续刷新 |
+| `COBBLE_SELFHEAL_STALL_TIMEOUT` | `10m` | 有工作量但持续无进展的停滞阈值 |
 | `COBBLE_SELFHEAL_POLL_INTERVAL` | `2s` | supervisor 轮询间隔 |
 | `COBBLE_SELFHEAL_ERROR_WINDOW` | `10m` | 错误统计窗口 |
 | `COBBLE_SELFHEAL_DEDUPE_WINDOW` | `10m` | incident 去重窗口 |
