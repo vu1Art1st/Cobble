@@ -350,6 +350,26 @@ func TestParsePlanNormalizesStringifiedCollections(t *testing.T) {
 	}
 }
 
+func TestParsePlanDropsNonObjectCollectionItems(t *testing.T) {
+	plan, err := ParsePlan([]byte(`{
+		"reasoning":"normalize placeholder",
+		"challenges":[{
+			"pid":"p1",
+			"verdict":"continue",
+			"new_intents":[
+				{"direction":"explore","kind":"run_tool","payload":{"tool":"file","params":{}}},
+				"rationale_subsumed_by_payload_placeholder_do_not_use"
+			]
+		}]
+	}`))
+	if err != nil {
+		t.Fatalf("non-object intent rejected: %v", err)
+	}
+	if got := len(plan.Challenges[0].NewIntents); got != 1 {
+		t.Fatalf("new intents=%d want 1", got)
+	}
+}
+
 func FuzzParsePlanNeverPanics(f *testing.F) {
 	for _, seed := range []string{
 		"",
@@ -420,11 +440,14 @@ func TestChatRejectsTruncatedResponse(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, usage, err := c.Chat(context.Background(), "s", "u", 4096)
+	content, usage, err := c.Chat(context.Background(), "s", "u", 4096)
 	if !errors.Is(err, ErrTruncated) {
 		t.Fatalf("want ErrTruncated, got %v", err)
 	}
 	if usage.CompletionTokens != 4096 {
 		t.Fatalf("usage lost on truncation: %+v", usage)
+	}
+	if content != `{"partial":` {
+		t.Fatalf("partial content lost on truncation: %q", content)
 	}
 }

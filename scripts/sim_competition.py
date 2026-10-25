@@ -249,8 +249,13 @@ def find_issues(summary: dict[str, Any]) -> list[str]:
         issues.append(f"platform recorded {platform.get('download_calls', 0)} downloads for {len(pids)} attachments")
     submissions = platform.get("submissions", [])
     accepted = [item for item in submissions if item.get("outcome") == "accepted"]
+    accepted_pids = {item.get("pid", "") for item in accepted}
     if pids and not accepted:
         issues.append("no accepted flag was recorded")
+    elif pids:
+        missing = sorted(set(pids) - accepted_pids)
+        if missing:
+            issues.append("no accepted flag for: " + ", ".join(missing))
     seen: set[tuple[str, str]] = set()
     for item in submissions:
         key = (item.get("pid", ""), item.get("flag", ""))
@@ -259,20 +264,36 @@ def find_issues(summary: dict[str, Any]) -> list[str]:
         seen.add(key)
     model_calls = Path(str(summary.get("artifacts", {}).get("model_calls", "")))
     if model_calls.is_file():
-        errors: list[str] = []
-        calls = 0
+        records: list[dict[str, Any]] = []
         for line in model_calls.read_text(encoding="utf-8").splitlines():
             if not line.strip():
                 continue
-            calls += 1
             try:
                 item = json.loads(line)
             except json.JSONDecodeError:
                 continue
-            if item.get("error"):
-                errors.append(str(item["error"]))
+            records.append(item)
+        calls = len(records)
+        call_pids: list[str] = []
+        for item in records:
+            user = str(item.get("user", ""))
+            matched = [pid for pid in pids if pid in user]
+            call_pids.append(matched[0] if len(matched) == 1 else "")
+        last_success: dict[str, int] = {}
+        for index, item in enumerate(records):
+            pid = call_pids[index]
+            if pid and not item.get("error"):
+                last_success[pid] = index
+        errors: list[str] = []
+        for index, item in enumerate(records):
+            if not item.get("error"):
+                continue
+            pid = call_pids[index]
+            if pid and last_success.get(pid, -1) > index:
+                continue
+            errors.append(str(item["error"]))
         if errors:
-            issues.append(f"{len(errors)} of {calls} model calls failed; last error: {errors[-1]}")
+            issues.append(f"{len(errors)} of {calls} model calls failed without a later successful retry; last error: {errors[-1]}")
     return issues
 
 

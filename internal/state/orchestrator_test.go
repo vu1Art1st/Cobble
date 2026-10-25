@@ -846,15 +846,19 @@ func TestChallengeDiscoveryStopsAfterTwoCompleteFourChallengePolls(t *testing.T)
 	}
 }
 
-func TestBootstrapPersistsFailureState(t *testing.T) {
+func TestBootstrapKeepsFailureRetryable(t *testing.T) {
 	model := &fakeModel{err: errors.New("model unavailable")}
 	o := newTestOrchestrator(t, gateway.NewBudget(1000), model)
 	if err := o.Bootstrap(context.Background(), testChallenges[:1]); err == nil {
 		t.Fatal("bootstrap model error was swallowed")
 	}
-	failed, err := o.Board.ListChallengesByStatus("bootstrap_failed")
-	if err != nil || len(failed) != 1 || failed[0].PID != testChallenges[0].PID {
-		t.Fatalf("bootstrap failure not persisted: failed=%+v err=%v", failed, err)
+	active, err := o.Board.ListChallengesByStatus("active")
+	if err != nil || len(active) != 1 || active[0].PID != testChallenges[0].PID {
+		t.Fatalf("bootstrap failure should remain retryable: active=%+v err=%v", active, err)
+	}
+	facts, err := o.Board.ListFacts(testChallenges[0].PID, 10)
+	if err != nil || len(facts) != 1 || !strings.Contains(facts[0].Content, "model unavailable") {
+		t.Fatalf("bootstrap failure fact not persisted: facts=%+v err=%v", facts, err)
 	}
 }
 

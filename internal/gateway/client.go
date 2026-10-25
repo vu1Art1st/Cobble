@@ -368,7 +368,7 @@ func (c *Client) ChatStream(ctx context.Context, system, user string, maxTokens 
 				return "", usage, err
 			}
 			if strings.EqualFold(finishReason, "length") {
-				return "", usage, fmt.Errorf("%w (max_tokens=%d)", ErrTruncated, maxTokens)
+				return content, usage, fmt.Errorf("%w (max_tokens=%d)", ErrTruncated, maxTokens)
 			}
 			return content, usage, nil
 		}
@@ -390,7 +390,7 @@ func (c *Client) ChatStream(ctx context.Context, system, user string, maxTokens 
 		}
 		finishReason = cr.Choices[0].FinishReason
 		if strings.EqualFold(finishReason, "length") {
-			return "", cr.Usage, fmt.Errorf("%w (max_tokens=%d)", ErrTruncated, maxTokens)
+			return cr.Choices[0].Message.Content, cr.Usage, fmt.Errorf("%w (max_tokens=%d)", ErrTruncated, maxTokens)
 		}
 		return cr.Choices[0].Message.Content, cr.Usage, nil
 	}

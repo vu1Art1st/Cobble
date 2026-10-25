@@ -112,8 +112,9 @@ func (o *Orchestrator) Bootstrap(ctx context.Context, challenges []ChallengeInpu
 					o.Logger.Warn("bootstrap challenge failed", "pid", ch.PID, "err", err)
 				}
 				if !gateway.IsTotalBudgetExhausted(err) {
-					if markErr := o.Board.MarkChallenge(ch.PID, "bootstrap_failed", err.Error()); markErr != nil && o.Logger != nil {
-						o.Logger.Warn("bootstrap failure state not persisted", "pid", ch.PID, "err", markErr)
+					bootErr := "bootstrap attempt failed; keep the challenge active for a later reason retry: " + err.Error()
+					if factErr := o.Board.AddFact(ch.PID, bootErr, "bootstrap", 1.0); factErr != nil && o.Logger != nil {
+						o.Logger.Warn("bootstrap failure fact not persisted", "pid", ch.PID, "err", factErr)
 					}
 				}
 				mu.Lock()
@@ -151,7 +152,7 @@ func (o *Orchestrator) bootstrapOne(ctx context.Context, ch ChallengeInput) erro
 	if err != nil && !errors.Is(err, gateway.ErrTruncated) {
 		return fmt.Errorf("bootstrap: model: %w", err)
 	}
-	plan, err := o.parsePlanWithRetry(ctx, ch.PID, "bootstrap", o.systemPrompt(), o.userPrompt([]string{block}), content, o.MaxOutputTokens)
+	plan, err := o.parsePlanAfterChat(ctx, ch.PID, "bootstrap", o.systemPrompt(), o.userPrompt([]string{block}), content, o.MaxOutputTokens, err)
 	if err != nil {
 		o.recordModelError(err)
 		return fmt.Errorf("bootstrap: %w", err)
@@ -198,7 +199,7 @@ func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
 	if err != nil && !errors.Is(err, gateway.ErrTruncated) {
 		return fmt.Errorf("reason: model: %w", err)
 	}
-	plan, err := o.parsePlanWithRetry(ctx, ch.PID, "reason", o.systemPrompt(), o.userPrompt([]string{block}), content, o.MaxOutputTokens)
+	plan, err := o.parsePlanAfterChat(ctx, ch.PID, "reason", o.systemPrompt(), o.userPrompt([]string{block}), content, o.MaxOutputTokens, err)
 	if err != nil {
 		o.recordModelError(err)
 		return fmt.Errorf("reason: %w", err)
@@ -252,7 +253,7 @@ func (o *Orchestrator) RecoveryReason(ctx context.Context, ch ChallengeInput, fa
 	if err != nil && !errors.Is(err, gateway.ErrTruncated) {
 		return fmt.Errorf("recovery: model: %w", err)
 	}
-	plan, err := o.parsePlanWithRetry(ctx, ch.PID, "recovery", o.systemPrompt(), o.userPrompt([]string{block}), content, maxTokens)
+	plan, err := o.parsePlanAfterChat(ctx, ch.PID, "recovery", o.systemPrompt(), o.userPrompt([]string{block}), content, maxTokens, err)
 	if err != nil {
 		o.recordModelError(err)
 		return fmt.Errorf("recovery: %w", err)
@@ -736,6 +737,69 @@ func (o *Orchestrator) capMaxTokens(n int) int {
 		return o.MaxOutputTokens
 	}
 	return n
+}
+
+func (o *Orchestrator) parsePlanAfterChat(
+	ctx context.Context,
+	pid, phase, system, user, content string,
+	maxTokens int,
+	callErr error,
+) (*gateway.ModelPlan, error) {
+	if errors.Is(callErr, gateway.ErrTruncated) {
+		return o.retryTruncatedPlan(ctx, pid, phase, system, user, content, maxTokens)
+	}
+	return o.parsePlanWithRetry(ctx, pid, phase, system, user, content, maxTokens)
+}
+
+// retryTruncatedPlan asks for a deliberately small replacement plan. A
+// truncated response cannot be repaired safely, and repeating the full prompt
+// tends to spend the same output budget on another incomplete derivation.
+func (o *Orchestrator) retryTruncatedPlan(
+	ctx context.Context,
+	pid, phase, system, user, partial string,
+	maxTokens int,
+) (*gateway.ModelPlan, error) {
+	const compactPlanMaxTokens = 16384
+	retryMax := maxTokens
+	if retryMax <= 0 || retryMax > compactPlanMaxTokens {
+		retryMax = compactPlanMaxTokens
+	}
+	if retryMax < 1024 {
+		retryMax = 1024
+	}
+	retryMax = o.capMaxTokens(retryMax)
+	if o.Budget != nil {
+		reservation, err := o.Budget.Reserve(pid, retryMax)
+		if err != nil {
+			return nil, fmt.Errorf("truncated plan retry budget: %w", err)
+		}
+		defer o.Budget.ReleaseReservation(reservation)
+	}
+
+	retrySystem := system + "\n\n## Output-limit recovery\n" +
+		"Your previous response hit the output token limit before producing a complete JSON object. " +
+		"Do not repeat the long analysis. Return one compact JSON object now: keep reasoning under 80 words and include at most one executable intent."
+	retryUser := fmt.Sprintf(
+		"The previous attempt produced %d bytes before truncation. Ignore that malformed response and re-plan the original request below from the current facts.\n\n%s",
+		len(partial), user,
+	)
+	repaired, usage, err := o.chat(ctx, pid, phase+"/truncated_retry", retrySystem, retryUser, retryMax)
+	if o.Budget != nil {
+		o.Budget.Commit(pid, usage)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("truncated plan retry model: %w", err)
+	}
+	plan, err := gateway.ParsePlan([]byte(repaired))
+	if err != nil {
+		return nil, fmt.Errorf("truncated plan retry parse: %w", err)
+	}
+	if o.Session != nil {
+		_ = o.Session.Append("model/truncated_retry", pid, map[string]any{
+			"phase": phase, "partial_bytes": len(partial), "max_tokens": retryMax,
+		})
+	}
+	return plan, nil
 }
 
 func (o *Orchestrator) parsePlanWithRetry(ctx context.Context, pid, phase, system, user, content string, maxTokens int) (*gateway.ModelPlan, error) {

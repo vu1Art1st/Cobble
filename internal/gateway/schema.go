@@ -210,11 +210,25 @@ func normalizeJSONList(value any) any {
 	}
 	switch v := value.(type) {
 	case []any:
-		return v
+		out := make([]any, 0, len(v))
+		for _, item := range v {
+			switch typed := item.(type) {
+			case map[string]any:
+				out = append(out, typed)
+			case string:
+				var decoded any
+				if err := json.Unmarshal([]byte(strings.TrimSpace(typed)), &decoded); err == nil {
+					if obj, ok := decoded.(map[string]any); ok {
+						out = append(out, obj)
+					}
+				}
+			}
+		}
+		return out
 	case map[string]any:
 		return []any{v}
 	default:
-		return value
+		return []any{}
 	}
 }
 
