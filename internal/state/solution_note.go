@@ -23,6 +23,36 @@ const (
 	solutionNoteMaxField       = 4000
 )
 
+// enqueueSolutionNote keeps production submission latency low while retaining
+// a synchronous path for tests and audit-only runs.
+func (m *Machine) enqueueSolutionNote(pid string, candidate candidateFlag, submissionID int64, status string, score int, submitErr error) (string, error) {
+	if !m.Cfg.AsyncAudit {
+		return m.writeSolutionNote(pid, candidate, submissionID, status, score, submitErr)
+	}
+	m.auditWG.Add(1)
+	go func() {
+		defer m.auditWG.Done()
+		path, err := m.writeSolutionNote(pid, candidate, submissionID, status, score, submitErr)
+		if err != nil {
+			if m.Logger != nil {
+				m.Logger.Warn("async solution note failed", "pid", pid, "submission_id", submissionID, "err", err)
+			}
+			if m.Session != nil {
+				_ = m.Session.Append("solution/note_failed", pid, map[string]any{
+					"submission_id": submissionID, "status": status, "error": err.Error(),
+				})
+			}
+			return
+		}
+		if m.Session != nil {
+			_ = m.Session.Append("solution/note_written", pid, map[string]any{
+				"submission_id": submissionID, "status": status, "path": relativePath(m.Cfg.Workdir, path), "async": true,
+			})
+		}
+	}()
+	return "", nil
+}
+
 // writeSolutionNote records the deterministic audit trail for one flag
 // submission attempt. The note is rebuilt from persisted state so it can be
 // regenerated after crashes without relying on in-memory plan data.
@@ -74,11 +104,16 @@ func (m *Machine) writeSolutionNote(pid string, candidate candidateFlag, submiss
 			return "", fmt.Errorf("solution note: list evidence: %w", err)
 		}
 	}
+	derivations, err := m.Board.ListFlagDerivationsByChallenge(pid, 100)
+	if err != nil {
+		return "", fmt.Errorf("solution note: list derivations: %w", err)
+	}
 
 	path := solutionNotePath(m.Cfg.Workdir, pid)
 	var b strings.Builder
 	writeSolutionHeader(&b, m.Cfg.Workdir, path, challenge, candidate, submissionID, status, score, submitErr, submissions)
 	writeSolutionEvidence(&b, facts, evidenceEdges, artifacts)
+	writeSolutionDerivations(&b, derivations)
 	writeSolutionTimeline(&b, m.Cfg.Workdir, intents, toolRuns)
 	writeSolutionSubmissions(&b, submissions)
 	writeSolutionAuditIndex(&b, m.Cfg.Workdir, challenge, facts, intents, toolRuns, artifacts)
@@ -224,6 +259,19 @@ func writeSolutionTimeline(b *strings.Builder, workdir string, intents []blackbo
 		if run.ErrorSignature != "" {
 			fmt.Fprintf(b, "  - error signature: `%s`\n", inlineText(truncateText(run.ErrorSignature, 1000)))
 		}
+	}
+}
+
+func writeSolutionDerivations(b *strings.Builder, derivations []blackboard.FlagDerivation) {
+	b.WriteString("\n## 推导验证\n\n")
+	if len(derivations) == 0 {
+		b.WriteString("- 无 derivation records。\n")
+		return
+	}
+	for _, d := range derivations {
+		fmt.Fprintf(b, "- `#%d` candidate=`%d` mode=`%s` status=`%s` intent=`%d` artifact=`%s` script_sha256=`%s` output_sha256=`%s` detail=%s\n",
+			d.ID, d.CandidateID, inlineText(d.Mode), inlineText(d.Status), d.IntentID, inlineText(d.ArtifactID),
+			inlineText(d.ScriptSHA256), inlineText(d.OutputSHA256), inlineText(d.Detail))
 	}
 }
 

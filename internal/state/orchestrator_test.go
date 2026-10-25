@@ -432,6 +432,41 @@ func TestBootstrapCreatesIntentsAndVerdicts(t *testing.T) {
 	}
 }
 
+func TestContinueCandidateIsPersistedWithoutIntent(t *testing.T) {
+	o := newTestOrchestrator(t, gateway.NewBudget(10000), &fakeModel{})
+	pid := "65711f4e2b1c3d4e5f607182"
+	if err := o.Board.UpsertChallenge(blackboard.Challenge{PID: pid, Title: "fan", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	plan, err := gateway.ParsePlan([]byte(`{"reasoning":"full payload","challenges":[{"pid":"65711f4e2b1c3d4e5f607182","verdict":"continue","candidate_flags":["flag{4d0000000006010600000bb8}"],"new_intents":[]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := o.applyPlanFor(pid, plan); err != nil {
+		t.Fatal(err)
+	}
+	facts, err := o.Board.ListFacts(pid, 20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundCandidate := false
+	for _, fact := range facts {
+		if fact.Content == "candidate flag: flag{4d0000000006010600000bb8}" {
+			foundCandidate = true
+		}
+		if strings.Contains(fact.Content, "continue without an executable intent") {
+			t.Fatalf("candidate-only continue was misclassified as a lost plan: %s", fact.Content)
+		}
+	}
+	if !foundCandidate {
+		t.Fatalf("candidate fact missing: %+v", facts)
+	}
+	candidates, err := o.Board.ListFlagCandidates(pid, 10)
+	if err != nil || len(candidates) != 1 || candidates[0].Flag != "flag{4d0000000006010600000bb8}" {
+		t.Fatalf("candidate ledger missing: %+v err=%v", candidates, err)
+	}
+}
+
 func TestBootstrapUsesIsolatedChallengePrompts(t *testing.T) {
 	var mu sync.Mutex
 	var prompts []string

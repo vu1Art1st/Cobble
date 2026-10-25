@@ -395,6 +395,14 @@ func main() {
 				recentObservationChars = n
 			}
 		}
+		flagReplayMode := envOr("COBBLE_FLAG_REPLAY_MODE", "fallback")
+		flagReplayTimeout := durationEnvOr("COBBLE_FLAG_REPLAY_TIMEOUT", 30*time.Second)
+		asyncAudit := true
+		if v := os.Getenv("COBBLE_AUDIT_ASYNC"); v != "" {
+			if b, err := strconv.ParseBool(v); err == nil {
+				asyncAudit = b
+			}
+		}
 		parallelReasons := 4
 		if v := os.Getenv("COBBLE_PARALLEL_REASONS"); v != "" {
 			if n, err := strconv.Atoi(v); err == nil && n > 0 {
@@ -480,6 +488,9 @@ func main() {
 				ChallengeRefreshInterval: challengeRefreshInterval,
 				ExpectedChallenges:       expectedChallenges,
 				ChallengeConfirmPolls:    challengeConfirmPolls,
+				FlagReplayMode:           flagReplayMode,
+				FlagReplayTimeout:        flagReplayTimeout,
+				AsyncAudit:               asyncAudit,
 			},
 			Logger:    logger,
 			Session:   sessionLog,

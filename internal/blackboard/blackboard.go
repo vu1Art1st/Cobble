@@ -112,6 +112,8 @@ type EvidenceEdge struct {
 	FactID      int64  `json:"fact_id"`
 	ArtifactID  string `json:"artifact_id"`
 	ChunkID     int64  `json:"chunk_id,omitempty"`
+	StartOffset int    `json:"start_offset,omitempty"`
+	EndOffset   int    `json:"end_offset,omitempty"`
 	Relation    string `json:"relation"`
 	CreatedAt   int64  `json:"created_at"`
 }
@@ -254,7 +256,10 @@ func (b *Blackboard) migrate() error {
 		if err := b.migrateV11(); err != nil {
 			return err
 		}
-		return b.migrateV12()
+		if err := b.migrateV12(); err != nil {
+			return err
+		}
+		return b.migrateV13()
 	}
 
 	// Bring the DB to v1 shape (no-op for existing v1 databases).
@@ -347,7 +352,10 @@ func (b *Blackboard) migrate() error {
 	if err := b.migrateV11(); err != nil {
 		return err
 	}
-	return b.migrateV12()
+	if err := b.migrateV12(); err != nil {
+		return err
+	}
+	return b.migrateV13()
 }
 
 func (b *Blackboard) migrateV5() error {
@@ -1532,20 +1540,23 @@ func (b *Blackboard) LinkFactToMatchingArtifacts(challengeID string, factID int6
 		return nil
 	}
 	rows, err := b.db.Query(`
-		SELECT artifact_id, id FROM artifact_chunks
+		SELECT artifact_id, id, start_offset, end_offset, text FROM artifact_chunks
 		WHERE challenge_id=? AND instr(lower(text), lower(?)) > 0
 		ORDER BY id DESC LIMIT 8`, challengeID, needle)
 	if err != nil {
 		return err
 	}
 	type match struct {
-		artifactID string
-		chunkID    int64
+		artifactID  string
+		chunkID     int64
+		startOffset int
+		endOffset   int
+		text        string
 	}
 	var matches []match
 	for rows.Next() {
 		var item match
-		if err := rows.Scan(&item.artifactID, &item.chunkID); err != nil {
+		if err := rows.Scan(&item.artifactID, &item.chunkID, &item.startOffset, &item.endOffset, &item.text); err != nil {
 			rows.Close()
 			return err
 		}
@@ -1557,9 +1568,18 @@ func (b *Blackboard) LinkFactToMatchingArtifacts(challengeID string, factID int6
 	}
 	rows.Close()
 	now := time.Now().Unix()
+	needleLower := strings.ToLower(needle)
 	for _, item := range matches {
-		if _, err := b.db.Exec(`INSERT OR IGNORE INTO evidence_edges(challenge_id, fact_id, artifact_id, chunk_id, relation, created_at)
-			VALUES(?, ?, ?, ?, 'supports', ?)`, challengeID, factID, item.artifactID, item.chunkID, now); err != nil {
+		relative := strings.Index(strings.ToLower(item.text), needleLower)
+		if relative < 0 {
+			continue
+		}
+		startOffset := item.startOffset + relative
+		endOffset := startOffset + len(needle)
+		if _, err := b.db.Exec(`INSERT OR IGNORE INTO evidence_edges(
+			challenge_id, fact_id, artifact_id, chunk_id, start_offset, end_offset, relation, created_at)
+			VALUES(?, ?, ?, ?, ?, ?, 'supports', ?)`,
+			challengeID, factID, item.artifactID, item.chunkID, startOffset, endOffset, now); err != nil {
 			return err
 		}
 	}
@@ -1586,7 +1606,7 @@ func (b *Blackboard) LinkFactToSupportingFacts(challengeID string, factID int64,
 	}
 
 	var query strings.Builder
-	query.WriteString(`SELECT DISTINCT e.artifact_id, e.chunk_id, e.relation FROM evidence_edges e JOIN facts f ON f.id=e.fact_id WHERE e.challenge_id=? AND e.fact_id<>? AND (`)
+	query.WriteString(`SELECT DISTINCT e.artifact_id, e.chunk_id, e.start_offset, e.end_offset, e.relation FROM evidence_edges e JOIN facts f ON f.id=e.fact_id WHERE e.challenge_id=? AND e.fact_id<>? AND (`)
 	args := make([]any, 0, len(cleaned)+2)
 	args = append(args, challengeID, factID)
 	for i, needle := range cleaned {
@@ -1603,14 +1623,16 @@ func (b *Blackboard) LinkFactToSupportingFacts(challengeID string, factID int64,
 		return err
 	}
 	type edge struct {
-		artifactID string
-		chunkID    int64
-		relation   string
+		artifactID  string
+		chunkID     int64
+		startOffset int
+		endOffset   int
+		relation    string
 	}
 	var edges []edge
 	for rows.Next() {
 		var item edge
-		if err := rows.Scan(&item.artifactID, &item.chunkID, &item.relation); err != nil {
+		if err := rows.Scan(&item.artifactID, &item.chunkID, &item.startOffset, &item.endOffset, &item.relation); err != nil {
 			rows.Close()
 			return err
 		}
@@ -1628,8 +1650,10 @@ func (b *Blackboard) LinkFactToSupportingFacts(challengeID string, factID int64,
 		if relation == "" {
 			relation = "supports"
 		}
-		if _, err := b.db.Exec(`INSERT OR IGNORE INTO evidence_edges(challenge_id, fact_id, artifact_id, chunk_id, relation, created_at)
-			VALUES(?, ?, ?, ?, ?, ?)`, challengeID, factID, item.artifactID, item.chunkID, relation, now); err != nil {
+		if _, err := b.db.Exec(`INSERT OR IGNORE INTO evidence_edges(
+			challenge_id, fact_id, artifact_id, chunk_id, start_offset, end_offset, relation, created_at)
+			VALUES(?, ?, ?, ?, ?, ?, ?, ?)`,
+			challengeID, factID, item.artifactID, item.chunkID, item.startOffset, item.endOffset, relation, now); err != nil {
 			return err
 		}
 	}
@@ -1648,7 +1672,7 @@ func (b *Blackboard) ListEvidenceEdges(challengeID string, factID int64, limit i
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := b.db.Query(`SELECT id, challenge_id, fact_id, artifact_id, chunk_id, relation, created_at
+	rows, err := b.db.Query(`SELECT id, challenge_id, fact_id, artifact_id, chunk_id, start_offset, end_offset, relation, created_at
 		FROM evidence_edges
 		WHERE (? = '' OR challenge_id = ?) AND (? = 0 OR fact_id = ?)
 		ORDER BY id DESC LIMIT ?`, challengeID, challengeID, factID, factID, limit)
@@ -1659,7 +1683,8 @@ func (b *Blackboard) ListEvidenceEdges(challengeID string, factID int64, limit i
 	var out []EvidenceEdge
 	for rows.Next() {
 		var edge EvidenceEdge
-		if err := rows.Scan(&edge.ID, &edge.ChallengeID, &edge.FactID, &edge.ArtifactID, &edge.ChunkID, &edge.Relation, &edge.CreatedAt); err != nil {
+		if err := rows.Scan(&edge.ID, &edge.ChallengeID, &edge.FactID, &edge.ArtifactID, &edge.ChunkID,
+			&edge.StartOffset, &edge.EndOffset, &edge.Relation, &edge.CreatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, edge)

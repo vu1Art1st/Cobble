@@ -314,27 +314,24 @@ func (o *Orchestrator) applyPlanFor(allowedPID string, plan *gateway.ModelPlan) 
 		if challenge.Status != "active" {
 			return fmt.Errorf("apply plan: challenge %s is %s, not active", cv.PID, challenge.Status)
 		}
+		if len(cv.CandidateFlags) > 0 {
+			if err := o.persistCandidateFlags(cv.PID, cv.CandidateFlags); err != nil {
+				return fmt.Errorf("apply plan: persist candidates: %w", err)
+			}
+		}
 		switch cv.Verdict {
 		case "abandon":
 			o.abandon(cv.PID, cv.Reason)
 		case "solved":
-			// A model verdict is only a candidate. The challenge becomes solved
-			// after the platform accepts a grounded flag submission.
-			for _, flag := range cv.CandidateFlags {
-				factID, err := o.Board.AddFactReturningID(cv.PID, "candidate flag: "+flag, "model", 0.9)
-				if err != nil {
-					return err
-				}
-				if err := o.Board.LinkFactToMatchingArtifacts(cv.PID, factID, flag); err != nil {
-					return err
-				}
-				if err := o.Board.LinkFactToSupportingFacts(cv.PID, factID, candidateEvidenceNeedles(flag)); err != nil {
-					return err
-				}
-			}
+			// Candidate facts were persisted above; the platform acceptance is
+			// still the only event that marks the challenge solved.
 		case "continue":
 			if len(cv.NewIntents) == 0 {
-				_ = o.Board.AddFact(cv.PID, "model returned continue without an executable intent; replan with a concrete tool or evidence action", "planner", 0.9)
+				if len(cv.CandidateFlags) > 0 {
+					_ = o.Board.AddFact(cv.PID, "candidate flags persisted; submission is queued for grounding", "planner", 0.9)
+				} else {
+					_ = o.Board.AddFact(cv.PID, "model returned continue without an executable intent; replan with a concrete tool or evidence action", "planner", 0.9)
+				}
 				continue
 			}
 			intents := cv.NewIntents
@@ -840,7 +837,7 @@ func (o *Orchestrator) shouldDeepReason(pid string, facts []blackboard.Fact) boo
 	}
 	candidates := distinctCandidateCount(facts)
 	noYield := o.Progress != nil && strings.Contains(o.Progress.Summary(pid), "no-yield streak=")
-	return candidates > 1 || noYield || len(facts) >= 40
+	return candidates > 1 || noYield || (len(facts) >= 80 && candidates == 0)
 }
 
 func (o *Orchestrator) deepReason(ctx context.Context, pid, block string, contextLimit int) (string, error) {

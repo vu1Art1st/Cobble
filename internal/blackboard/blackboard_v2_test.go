@@ -411,6 +411,9 @@ func TestEvidenceGraphLinksFactToRawChunk(t *testing.T) {
 	if err != nil || len(edges) != 1 || edges[0].ArtifactID != "artifact-1" || edges[0].ChunkID == 0 {
 		t.Fatalf("unexpected edges: %+v err=%v", edges, err)
 	}
+	if edges[0].StartOffset != 6 || edges[0].EndOffset != 16 {
+		t.Fatalf("unexpected match offsets: %+v", edges[0])
+	}
 }
 
 func TestEvidenceGraphCopiesEdgesFromSupportingToolFact(t *testing.T) {

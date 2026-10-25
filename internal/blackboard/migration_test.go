@@ -53,7 +53,7 @@ VALUES('echo', '{"x":1}', 'done', 1, 111, 111);
 		t.Fatalf("legacy row not preserved: %+v", intents)
 	}
 	var version string
-	if err := b.db.QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil || version != "12" {
+	if err := b.db.QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil || version != "13" {
 		t.Fatalf("schema version=%q err=%v", version, err)
 	}
 	var cacheColumns int
@@ -92,7 +92,7 @@ CREATE TABLE submissions (id INTEGER PRIMARY KEY AUTOINCREMENT, challenge_id TEX
 	}
 	defer b.Close()
 	var version string
-	if err := b.db.QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil || version != "12" {
+	if err := b.db.QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil || version != "13" {
 		t.Fatalf("schema version=%q err=%v", version, err)
 	}
 	if _, err := b.AddArtifact(Artifact{ArtifactID: "a", ChallengeID: "p", Path: "/tmp/a"}); err != nil {

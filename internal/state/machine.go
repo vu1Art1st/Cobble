@@ -55,6 +55,9 @@ type MachineConfig struct {
 	ChallengeRefreshInterval time.Duration
 	ExpectedChallenges       int
 	ChallengeConfirmPolls    int
+	FlagReplayMode           string
+	FlagReplayTimeout        time.Duration
+	AsyncAudit               bool
 }
 
 // Machine runs one full round. All state lives in SQLite, so a kill -9 just
@@ -71,6 +74,8 @@ type Machine struct {
 	Session            *harness.SessionLog
 	Progress           *harness.Progress
 	Heartbeat          *Heartbeat
+	Replay             ReplayProvider
+	auditWG            sync.WaitGroup
 	progressCounts     map[string]progressCounts
 	idleReasonAttempts map[string]int
 	rejectedCandidates map[string]bool
@@ -108,6 +113,7 @@ func (m *Machine) RunRound(ctx context.Context) error {
 			_ = m.Session.Append("turn/stopping", "", map[string]any{"reason": "round loop returned"})
 		}()
 	}
+	defer m.auditWG.Wait()
 	if m.Cfg.WaitForChallenges {
 		armed, err := m.waitForInitialChallenges(ctx)
 		if err != nil {
@@ -260,6 +266,18 @@ func (m *Machine) RunRound(ctx context.Context) error {
 				m.recordIntentOutcome(it.ID)
 				m.observeIntent(it)
 			}
+			// SUBMIT-FIRST: if a candidate was already persisted before or by
+			// this intent, try grounding it before paying for another model call.
+			m.beat("submit", executed[len(executed)-1].ID)
+			if err := m.submitGrounded(ctx, details); err != nil {
+				m.recordPlatformError(err)
+				m.Logger.Warn("submit grounded before reason", "err", err)
+			} else if done, err := m.allSubmittableAccepted(details); err != nil {
+				return err
+			} else if done {
+				return m.finishEarly()
+			}
+
 			// EXECUTE → REASON: drain an already-planned intent batch
 			// before asking the model for another plan. This avoids one
 			// model round-trip (and one possible timeout/retry) after
@@ -298,6 +316,18 @@ func (m *Machine) RunRound(ctx context.Context) error {
 				return err
 			}
 			continue
+		}
+
+		// A candidate may have been persisted by a continue-only plan. Try it
+		// before spending another model call on idle reasoning.
+		m.beat("submit", 0)
+		if err := m.submitGrounded(ctx, details); err != nil {
+			m.recordPlatformError(err)
+			m.Logger.Warn("submit grounded while idle", "err", err)
+		} else if done, err := m.allSubmittableAccepted(details); err != nil {
+			return err
+		} else if done {
+			return m.finishEarly()
 		}
 
 		// No pending work: all challenges should now be solved, abandoned,
@@ -867,6 +897,13 @@ func (m *Machine) submitGrounded(ctx context.Context, details map[string]*platfo
 		if accepted {
 			continue // kill-safe: never resubmit an accepted flag
 		}
+		challenge, ok, err := m.Board.GetChallenge(pid)
+		if err != nil {
+			return err
+		}
+		if !ok || challenge.Status != "active" {
+			continue
+		}
 		if !detail.EnableSubmitFlag {
 			continue
 		}
@@ -887,7 +924,7 @@ func (m *Machine) submitGrounded(ctx context.Context, details map[string]*platfo
 		for _, candidate := range m.candidates(facts) {
 			if err := grounding.GateWithPolicy(candidate.Flag, evidence, policy); err != nil {
 				m.Logger.Warn("candidate rejected by grounding", "pid", pid, "flag", candidate.Flag, "err", err)
-				m.recordCandidateRejection(pid, candidate.Flag, "grounding: "+err.Error())
+				m.recordCandidateRejection(pid, candidate.Flag, "grounding", "format or literal grounding failed: "+err.Error())
 				continue
 			}
 			if artifactCount > 0 {
@@ -897,7 +934,7 @@ func (m *Machine) submitGrounded(ctx context.Context, details map[string]*platfo
 				}
 				if !linked {
 					m.Logger.Warn("candidate rejected: no raw evidence path", "pid", pid, "flag", candidate.Flag)
-					m.recordCandidateRejection(pid, candidate.Flag, "no raw artifact evidence path; run a tool or deterministic script that materializes this exact candidate in its raw output/summary before marking it solved again")
+					m.recordCandidateRejection(pid, candidate.Flag, "grounding_no_artifact", "no raw artifact evidence path; materialize this exact candidate in raw output before submission")
 					continue
 				}
 			}
@@ -907,7 +944,15 @@ func (m *Machine) submitGrounded(ctx context.Context, details map[string]*platfo
 			}
 			if circular {
 				m.Logger.Warn("candidate rejected: circular evidence", "pid", pid, "flag", candidate.Flag)
-				m.recordCandidateRejection(pid, candidate.Flag, "all raw evidence comes from a model-authored script containing the candidate literal; derive it independently from challenge data before submission")
+				m.recordCandidateRejection(pid, candidate.Flag, "circular_evidence", "all raw evidence comes from a model-authored script containing the candidate literal; derive it independently from challenge data")
+				continue
+			}
+			verified, err := m.verifyCandidateEvidence(ctx, pid, candidate)
+			if err != nil {
+				return err
+			}
+			if !verified {
+				m.recordCandidateRejection(pid, candidate.Flag, "derivation", "candidate could not be verified by direct evidence or bounded replay")
 				continue
 			}
 			tried, err := m.Board.WasFlagSubmitted(pid, candidate.Flag)
@@ -935,9 +980,13 @@ func (m *Machine) submitGrounded(ctx context.Context, details map[string]*platfo
 			if updateErr := m.Board.UpdateSubmission(subID, status, score); updateErr != nil {
 				return updateErr
 			}
+			record, _, _ := m.Board.GetFlagCandidate(pid, candidate.Flag)
 			switch status {
 			case "accepted":
 				_ = m.Board.MarkChallenge(pid, "solved", "")
+				if record.ID > 0 {
+					_ = m.Board.SetFlagCandidateStatus(record.ID, "accepted", record.DirectVerified)
+				}
 				if m.Session != nil {
 					_ = m.Session.Append("submission/accepted", pid, map[string]any{
 						"submission_id": subID, "score": score,
@@ -946,13 +995,16 @@ func (m *Machine) submitGrounded(ctx context.Context, details map[string]*platfo
 				m.Logger.Info("flag submitted", "pid", pid, "status", status, "score", score)
 			case "rejected":
 				m.Logger.Warn("flag submitted", "pid", pid, "status", status)
-				m.recordCandidateRejection(pid, candidate.Flag, "platform rejected this candidate; it is disproven, so do not resubmit it and derive a different value from the checker algorithm")
+				if record.ID > 0 {
+					_ = m.Board.SetFlagCandidateStatus(record.ID, "rejected", record.DirectVerified)
+				}
+				m.recordCandidateRejection(pid, candidate.Flag, "platform", "the exact submitted literal was rejected; do not resubmit this exact string; other evidence-grounded literals remain eligible")
 			case "unknown":
 				m.Logger.Warn("flag submission outcome unknown", "pid", pid, "err", submitErr)
 			default:
 				m.Logger.Warn("flag submission error", "pid", pid, "err", submitErr)
 			}
-			notePath, noteErr := m.writeSolutionNote(pid, candidate, subID, status, score, submitErr)
+			notePath, noteErr := m.enqueueSolutionNote(pid, candidate, subID, status, score, submitErr)
 			if noteErr != nil {
 				m.Logger.Warn("solution note write failed", "pid", pid, "submission_id", subID, "err", noteErr)
 				if m.Session != nil {
@@ -960,7 +1012,7 @@ func (m *Machine) submitGrounded(ctx context.Context, details map[string]*platfo
 						"submission_id": subID, "status": status, "error": noteErr.Error(),
 					})
 				}
-			} else if m.Session != nil {
+			} else if m.Session != nil && notePath != "" {
 				_ = m.Session.Append("solution/note_written", pid, map[string]any{
 					"submission_id": subID, "status": status, "path": relativePath(m.Cfg.Workdir, notePath),
 				})
@@ -1008,19 +1060,24 @@ func (m *Machine) candidateEvidenceCircular(pid string, candidate candidateFlag)
 	return true, nil
 }
 
-func (m *Machine) recordCandidateRejection(pid, flag, detail string) {
+func (m *Machine) recordCandidateRejection(pid, flag, origin, detail string) {
 	if m.Board == nil || strings.TrimSpace(pid) == "" || strings.TrimSpace(flag) == "" {
 		return
 	}
 	if m.rejectedCandidates == nil {
 		m.rejectedCandidates = make(map[string]bool)
 	}
-	key := pid + "\x00" + flag + "\x00" + detail
+	key := pid + "\x00" + flag + "\x00" + origin + "\x00" + detail
 	if m.rejectedCandidates[key] {
 		return
 	}
 	m.rejectedCandidates[key] = true
-	content := "candidate flag rejected: " + flag + " - " + detail
+	content := "candidate flag literal rejected: " + flag +
+		" | origin=" + origin +
+		" | scope=literal_only" +
+		" | exact_literal_rejected=true" +
+		" | semantics_preserved=true" +
+		" | " + detail
 	if err := m.Board.AddFact(pid, content, "grounding", 1.0); err != nil {
 		m.Logger.Warn("record candidate rejection", "pid", pid, "flag", flag, "err", err)
 	}

@@ -397,6 +397,9 @@ ExecStart=/opt/cobble/start.sh --no-build
 | `COBBLE_TOKEN_BUDGET` | `0` | 可选软成本监控阈值，达到后只提示，不触发 abandon |
 | `COBBLE_TOTAL_TOKEN_HARD_LIMIT` | 空 | 可选全局硬上限，仅在成本保护需要时设置 |
 | `COBBLE_MODEL_AUDIT_PATH` | `$COBBLE_WORKDIR/data/model-calls/model-calls.jsonl` | 模型完整会话审计日志 |
+| `COBBLE_FLAG_REPLAY_MODE` | `fallback` | flag 推导重放模式；`off`、`fallback` 或 `strict` |
+| `COBBLE_FLAG_REPLAY_TIMEOUT` | `30s` | 派生脚本单次重放上限；直接证据快速路径不会重放 |
+| `COBBLE_AUDIT_ASYNC` | `true` | 平台提交后异步生成完整 solution note；关闭后恢复同步写入 |
 
 Reason 会按证据复杂度分层使用上下文：无复杂证据时从配置窗口的 `1/8`（最低 128K）开始；facts 达到 20 条时升到至少 256K 并最多使用半窗；出现矛盾候选、80 条以上证据或连续无产出时使用完整窗口。深度分析 checkpoint 会持久化为 fact，在后续规划中复用，并保持 system prompt 和题目前缀稳定以利用 provider prompt cache。
 
@@ -576,7 +579,7 @@ candidate 必须：
 
 平台返回 `accepted` 后，challenge 才会被标记为 `solved`。模型的 `solved` verdict 只是候选，不是最终状态。
 
-每次执行 flag 提交并拿到平台结果后，Cobble 会同步刷新 `$COBBLE_WORKDIR/data/solution-notes/<challenge_pid>.md`，记录候选 flag、关键事实、执行时间线、工具审计、原始证据和提交台账，供人工回溯审计。
+每次执行 flag 提交并拿到平台结果后，Cobble 默认在后台刷新 `$COBBLE_WORKDIR/data/solution-notes/<challenge_pid>.md`，记录候选 flag、推导验证、关键事实、执行时间线、工具审计、原始证据和提交台账。平台提交前只同步写入最小候选与推导台账；关闭 `COBBLE_AUDIT_ASYNC` 可恢复同步写文档。
 
 ## 模型会话记录
 

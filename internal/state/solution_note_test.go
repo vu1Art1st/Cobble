@@ -68,6 +68,27 @@ func TestSubmitGroundedWritesAcceptedSolutionNote(t *testing.T) {
 	}
 }
 
+func TestSubmitGroundedAsyncAuditDoesNotBlockSubmission(t *testing.T) {
+	const pid = "65711f4e2b1c3d4e5f607184"
+	workdir := t.TempDir()
+	board := openSolutionNoteBoard(t, workdir)
+	seedSolutionNoteChallenge(t, board, pid, "flag{async}", true)
+	m := &Machine{
+		Board:     board,
+		Submitter: staticSubmitter{result: &platform.SubmitResult{Score: 100}},
+		Cfg:       MachineConfig{Workdir: workdir, AsyncAudit: true},
+		Logger:    slog.New(slog.NewTextHandler(io.Discard, nil)),
+	}
+	details := map[string]*platform.ChallengeDetail{pid: {PID: pid, Title: "Demo", EnableSubmitFlag: true}}
+	if err := m.submitGrounded(context.Background(), details); err != nil {
+		t.Fatalf("submitGrounded: %v", err)
+	}
+	m.auditWG.Wait()
+	if _, err := os.Stat(solutionNotePath(workdir, pid)); err != nil {
+		t.Fatalf("async audit note missing: %v", err)
+	}
+}
+
 func TestSubmitGroundedWritesRejectedSolutionNote(t *testing.T) {
 	const pid = "65711f4e2b1c3d4e5f607183"
 	workdir := t.TempDir()
