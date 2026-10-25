@@ -7,9 +7,10 @@ import (
 )
 
 var (
-	braceSpecRe  = regexp.MustCompile(`(?i)\b([a-z][a-z0-9_.:/+\-]{0,31})\{([^{}\r\n]{0,200})\}`)
-	poaSpecRe    = regexp.MustCompile(`(?i)\b(poa(?:::|\x{ff1a}\x{ff1a}))([a-z0-9][a-z0-9_.:/+=\-]{0,199})`)
-	formatHintRe = regexp.MustCompile(`(?i)(?:(?:flag|answer|submission)\s*format|\x{63d0}\x{4ea4}\x{683c}\x{5f0f}|\x{7b54}\x{6848}\x{683c}\x{5f0f}|\x{683c}\x{5f0f}|\x{5305}\x{88f9}|wrap)`)
+	braceSpecRe    = regexp.MustCompile(`(?i)\b([a-z][a-z0-9_.:/+\-]{0,31})\{([^{}\r\n]{0,200})\}`)
+	poaSpecRe      = regexp.MustCompile(`(?i)\b(poa(?:::|\x{ff1a}\x{ff1a}))([a-z0-9][a-z0-9_.:/+=\-]{0,199})`)
+	formatHintRe   = regexp.MustCompile(`(?i)(?:(?:flag|answer|submission)\s*format|\x{63d0}\x{4ea4}\x{683c}\x{5f0f}|\x{7b54}\x{6848}\x{683c}\x{5f0f}|\x{683c}\x{5f0f}|\x{5305}\x{88f9}|wrap)`)
+	genericBraceRe = regexp.MustCompile(`(?i)^[a-z][a-z0-9_.:/+\-]{0,31}\{[^{}\s]{1,200}\}$`)
 )
 
 // FormatSpec is one authoritative submission template extracted from the
@@ -106,7 +107,7 @@ func (s FormatSpec) Body(candidate string) (string, bool) {
 }
 
 func defaultBrace(candidate string) bool {
-	return strings.HasPrefix(strings.ToLower(candidate), "flag{") || strings.HasPrefix(strings.ToLower(candidate), "ctf{")
+	return genericBraceRe.MatchString(candidate)
 }
 
 func defaultPoa(candidate string) bool {

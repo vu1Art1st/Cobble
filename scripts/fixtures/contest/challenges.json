@@ -353,7 +353,7 @@
       "msg": "success",
       "top_solved": [],
       "title": "异常流量",
-      "desc": "运维人员在巡检时发现Web 服务器上有异常外联，随即抓取了当时的网络流量，请分析并找出flag值。\n\n下载附件：[attachments_2bad1ba657f24a65873a8ee926ba60d2.zip](http://172.19.124.85/download/attachments_2bad1ba657f24a65873a8ee926ba60d2.zip)",
+      "desc": "运维人员在巡检时发现Web 服务器上有异常外联，随即抓取了当时的网络流量，请分析并找出flag值。flag格式为 `Ly_Flag{}`。\n\n下载附件：[attachments_2bad1ba657f24a65873a8ee926ba60d2.zip](http://172.19.124.85/download/attachments_2bad1ba657f24a65873a8ee926ba60d2.zip)",
       "score": 150,
       "tag": [
         "流量分析"
@@ -375,7 +375,7 @@
       "msg": "success",
       "top_solved": [],
       "title": "异常轨迹",
-      "desc": "某科研团队在野外考察时，其携带的北斗定位终端持续向监控中心回传位置数据。考察结束后，团队在整理数据时发现终端记录了一段异常轨迹。请分析流量，还原这段轨迹。\n\n提示：需要OCR\n\n下载附件：[attachments_582451eb06d75040201bdd1a3e321c7e.zip](http://172.19.124.85/download/attachments_582451eb06d75040201bdd1a3e321c7e.zip)",
+      "desc": "某科研团队在野外考察时，其携带的北斗定位终端持续向监控中心回传位置数据。考察结束后，团队在整理数据时发现终端记录了一段异常轨迹。请分析流量，还原这段轨迹。flag格式为 `Ly_Flag{}`。\n\n提示：需要OCR\n\n下载附件：[attachments_582451eb06d75040201bdd1a3e321c7e.zip](http://172.19.124.85/download/attachments_582451eb06d75040201bdd1a3e321c7e.zip)",
       "score": 150,
       "tag": [
         "流量分析"
@@ -397,7 +397,7 @@
       "msg": "success",
       "top_solved": [],
       "title": "四通道的秘密",
-      "desc": "维护人员为了诊断性能，为内部标量增加了一个量化遥测模块，每条通道都有独立的初始校准值和持续漂移，记录的还是模乘之后的结果。请根据四条通道的完整记录，恢复加密文件中的秘密\n\n下载附件：[attachments_0e9c0f6e6617c54112bb88870bdcf7d9.zip](http://172.19.124.85/download/attachments_0e9c0f6e6617c54112bb88870bdcf7d9.zip)",
+      "desc": "维护人员为了诊断性能，为内部标量增加了一个量化遥测模块，每条通道都有独立的初始校准值和持续漂移，记录的还是模乘之后的结果。请根据四条通道的完整记录，恢复加密文件中的秘密。flag格式为 `Ly_flag{}`。\n\n下载附件：[attachments_0e9c0f6e6617c54112bb88870bdcf7d9.zip](http://172.19.124.85/download/attachments_0e9c0f6e6617c54112bb88870bdcf7d9.zip)",
       "score": 150,
       "tag": [
         "密码学"
@@ -419,7 +419,7 @@
       "msg": "success",
       "top_solved": [],
       "title": "哪条是正确的路呢！",
-      "desc": "哪条是正确的路呢！\n\n下载附件：[attachments_e952f650c42e74a477fcb1249d5ac7fa.zip](http://172.19.124.85/download/attachments_e952f650c42e74a477fcb1249d5ac7fa.zip)",
+      "desc": "哪条是正确的路呢！\n\nflag格式为 `Ly_Flag{}`。\n\n下载附件：[attachments_e952f650c42e74a477fcb1249d5ac7fa.zip](http://172.19.124.85/download/attachments_e952f650c42e74a477fcb1249d5ac7fa.zip)",
       "score": 150,
       "tag": [
         "逆向分析"

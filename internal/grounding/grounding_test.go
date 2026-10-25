@@ -70,3 +70,39 @@ func TestGateWithPolicySupportsArbitraryTemplateAndDerivedBody(t *testing.T) {
 		t.Fatal("wrong wrapper accepted")
 	}
 }
+
+func TestGateWithPolicyWithoutExplicitFormatUsesLiteralEvidence(t *testing.T) {
+	evidence := []string{
+		"decrypted response: Ly_Flag{CumnOOokaDxV@A,7}",
+		"decrypted response: Ly_flag{second_differences_silence_the_drift}",
+		"proxy log: poa::competition",
+	}
+	policy := ParsePolicy("Solve the challenge and submit the recovered flag.")
+
+	for _, candidate := range []string{
+		"Ly_Flag{CumnOOokaDxV@A,7}",
+		"Ly_flag{second_differences_silence_the_drift}",
+		"poa::competition",
+	} {
+		if err := GateWithPolicy(candidate, evidence, policy); err != nil {
+			t.Fatalf("grounded non-default wrapper %q rejected: %v", candidate, err)
+		}
+	}
+
+	if err := GateWithPolicy("LY_FLAG{CumnOOokaDxV@A,7}", evidence, policy); err == nil {
+		t.Fatal("case-mismatched wrapper was accepted")
+	}
+	if err := GateWithPolicy("Ly_Flag{not-in-evidence}", evidence, policy); err == nil {
+		t.Fatal("generic wrapper bypassed literal evidence check")
+	}
+	explicitLy := ParsePolicy("flag格式为 `Ly_Flag{}`。")
+	if !explicitLy.Explicit {
+		t.Fatal("Ly_Flag{} format was not recognized")
+	}
+	if err := GateWithPolicy("Ly_Flag{CumnOOokaDxV@A,7}", evidence, explicitLy); err != nil {
+		t.Fatalf("explicit Ly_Flag{} policy rejected a grounded flag: %v", err)
+	}
+	if err := GateWithPolicy("Ly_flag{CumnOOokaDxV@A,7}", []string{"Ly_flag{CumnOOokaDxV@A,7}"}, explicitLy); err == nil {
+		t.Fatal("explicit Ly_Flag{} policy accepted case-mismatched prefix")
+	}
+}

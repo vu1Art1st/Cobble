@@ -531,7 +531,7 @@ func (o *Orchestrator) systemPrompt() string {
 		"- Never verify a flag by printing a guessed candidate from a model-authored script. Circular evidence is rejected; the tool output must independently derive the candidate from challenge bytes.",
 		"- For serial/key checkers, recover the full transformation, including generated digits or per-character steps, and compute the expected input for the supplied name; partial constants are not enough.",
 		"- If the platform rejects a candidate, treat it as disproven and change the derivation method instead of resubmitting it.",
-		"- The challenge's explicit flag format is authoritative; otherwise known formats are flag{...} and poa::...",
+		"- The challenge's explicit flag format is authoritative. Otherwise preserve the complete wrapper exactly as it appears in evidence; never add, remove, or rewrite a prefix (for example Ly_Flag{...}, flag{...}, or poa::...).",
 		"- Keep reasoning concise; it is a decision summary for audit, not the full derivation.",
 	}
 	if o.StepwiseTools {
