@@ -69,7 +69,7 @@ Cobble 由五层组成：
 
 ## 快速开始
 
-> 构建、运行、测试和排查都应在远程 Linux 服务器执行；Windows 本地目录只用于同步和查看代码。以下命令默认在 Linux 项目根目录运行。
+> 构建、运行、测试和排查都必须在远程 Linux 服务器执行。Windows 本地目录仅用于 `git fetch` / `git pull` 和只读查看，禁止在本地修改、构建、运行或测试，也禁止用本地文件覆盖远程工作副本。以下命令默认在远程 Linux 项目根目录运行。
 
 ### 1. 准备依赖
 
@@ -118,6 +118,15 @@ COBBLE_MODEL=deepseek-v4.1-flash
 
 `start.sh` 会自动补齐工作目录、数据库、状态文件、日志、cookie、审计文件和 Python/Go 解释器路径；只有部署目录或运行参数与默认值不同时才需要覆盖。
 
+配置文件中的相对路径统一由 `start.sh` 以项目根目录为基准解析。推荐显式使用项目内相对路径：
+
+```bash
+COBBLE_WORKDIR=var
+COBBLE_COOKIE_PATH=var/data/cookies.json
+```
+
+不要写入 `/home/<user>/...`、`C:\...` 或其他机器专属路径。`cobble.env` 是运行时私密配置，不纳入 Git，也不要从 Windows 本地覆盖远程文件；应直接在远程工作副本中编辑。只有明确部署到项目目录外时，才使用 `/var/lib/cobble` 这类绝对路径。
+
 ### 3. 检查配置和平台连通性
 
 ```bash
@@ -126,20 +135,22 @@ COBBLE_MODEL=deepseek-v4.1-flash
 
 该命令会校验必填变量、worker/工具/技能文件、Python 和 Go 工具链，按需构建 `bin/cobble`，然后调用 `platform-check` 验证平台登录和题目列表。
 
-### 4. 一键启动
+### 4. 启动、重启与比赛运行
+
+正式比赛和最终部署统一使用后台 self-heal。每次更新代码或配置后，推荐按顺序执行 `./start.sh check`、`./start.sh restart`、`./start.sh status` 和 `./start.sh logs`。`restart` 会先停止旧实例，再以后台 self-heal 模式重新启动，适合作为比赛开始的最终操作。
 
 ```bash
 ./start.sh
 ```
 
-默认行为：
+前台默认行为（仅调试或观察）：
 
 - 按需构建 `bin/cobble`；
 - 以前台方式启动 `selfheal run`；
-- 正式运行数据写入 `data/`；
+- 正式运行数据写入 `var/data/`；
 - Ctrl+C 可停止前台进程。
 
-需要后台运行：
+后台管理命令：
 
 ```bash
 ./start.sh --daemon
@@ -154,19 +165,21 @@ COBBLE_MODEL=deepseek-v4.1-flash
 ./start.sh run
 ```
 
+不要使用 `nohup ./start.sh run >/dev/null 2>&1 &`。`start.sh` 的后台模式已经负责 `nohup`、PID 文件和日志写入；重定向到 `/dev/null` 会丢失关键排障信息，`run` 模式也不会提供 self-heal。
+
 常用命令：
 
 | 命令 | 作用 |
 |---|---|
 | `./start.sh` / `./start.sh start` | 前台启动 self-heal 自治运行 |
-| `./start.sh --daemon` | 后台启动 self-heal |
-| `./start.sh run` / `./start.sh debug` | 前台直接运行一轮 `run` |
+| `./start.sh --daemon` | 无旧实例时后台启动 self-heal |
+| `./start.sh run` / `./start.sh debug` | 前台直接运行一轮 `run`，仅调试使用 |
 | `./start.sh check` | 配置检查 + 构建 + 平台连通性检查 |
 | `./start.sh build` | 仅构建 `bin/cobble` |
 | `./start.sh status` | 查看进程、心跳、数据库、日志状态 |
 | `./start.sh logs` / `./start.sh log` | 查看最近 supervisor 日志和最新 agent 日志 |
 | `./start.sh stop` | 停止 start 或 `--daemon` 启动的进程 |
-| `./start.sh restart` | 重启后台 self-heal 进程 |
+| `./start.sh restart` | 停止旧实例并后台重启 self-heal，正式运行推荐 |
 
 默认运行文件：
 
@@ -177,7 +190,7 @@ var/data/logs/cobble.log
 var/data/model-calls/model-calls.jsonl
 var/data/selfheal/
 var/data/solution-notes/<challenge_pid>.md
-data/tool-logs/
+var/data/tool-logs/
 ```
 
 ### 5. 手动执行（排查时）
@@ -284,7 +297,7 @@ tools/bin/cobble-toolcheck
 ./start.sh stop
 ```
 
-前台和后台启动都会把 PID 写入 `var/data/cobble-supervisor.pid`。后台标准输出和错误日志写入 `var/data/logs/cobble.log`；self-heal agent 日志写入 `data/selfheal/rounds/*/agent-*.log`。`./start.sh logs` 会同时展示这两类可用日志。
+前台和后台启动都会把 PID 写入 `var/data/cobble-supervisor.pid`。后台标准输出和错误日志写入 `var/data/logs/cobble.log`；self-heal agent 日志写入 `var/data/selfheal/rounds/*/agent-*.log`。`./start.sh logs` 会同时展示这两类可用日志。
 
 ### 调试单轮
 
@@ -321,14 +334,27 @@ bin/cobble \
 
 ### systemd 运行
 
+如果使用 systemd，不要再手动执行 `./start.sh --daemon` 或 `./start.sh restart`，统一通过 systemd 管理，避免两个入口争用同一个 PID。
+
 参考 [`deploy/cobble.service`](deploy/cobble.service)。生产部署建议设置：
 
 ```ini
 Environment=COBBLE_ENV_FILE=/etc/cobble/env
 ExecStart=/opt/cobble/start.sh --no-build
+Restart=on-failure
+RestartSec=5
 ```
 
-`WorkingDirectory`、`EnvironmentFile` 和数据目录可按部署路径调整。
+需要根据实际目录调整 `User`、`WorkingDirectory`、`EnvironmentFile`、`ExecStart` 和可写数据目录，然后执行：
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now cobble
+sudo systemctl status cobble
+journalctl -u cobble -f
+```
+
+职责边界：Cobble self-heal 负责 agent 子进程异常，systemd 负责 supervisor 或主程序异常以及服务器重启后的恢复。
 
 ## 环境变量
 
@@ -439,6 +465,8 @@ Reason 会按证据复杂度分层使用上下文：无复杂证据时从配置�
 | `COBBLE_SELFHEAL_BUILD_MEMORY_KB` | `524288` | candidate build 内存上限 |
 | `COBBLE_SELFHEAL_DIAGNOSE` | `1` | 是否启用模型诊断和代码修复 |
 
+> `deploy/cobble.env.example` 中显式设置了 `COBBLE_HEARTBEAT_TIMEOUT=120s` 和 `COBBLE_SELFHEAL_STALL_TIMEOUT=180s`，这是更激进的比赛覆盖值；如果 `cobble.env` 未配置这两项，运行时使用上表的 `5m` 和 `10m`。
+
 ## 状态机与数据流
 
 每一轮按以下状态执行：
@@ -476,14 +504,14 @@ ROUND END / EARLY STOP
 查看题目状态：
 
 ```bash
-sqlite3 -header -column cobble.db \
+sqlite3 -header -column var/data/cobble.db \
   "select pid,title,status,score from challenges order by pid;"
 ```
 
 查看提交结果：
 
 ```bash
-sqlite3 -header -column cobble.db \
+sqlite3 -header -column var/data/cobble.db \
   "select challenge_id,flag,status,score,datetime(created_at,'unixepoch') as time
    from submissions order by id;"
 ```
@@ -491,7 +519,7 @@ sqlite3 -header -column cobble.db \
 查看工具调用：
 
 ```bash
-sqlite3 -header -column cobble.db \
+sqlite3 -header -column var/data/cobble.db \
   "select id,challenge_id,tool,exit_code,duration_ms
    from tool_runs order by id;"
 ```
@@ -499,7 +527,7 @@ sqlite3 -header -column cobble.db \
 查看意图时间线：
 
 ```bash
-sqlite3 -header -column cobble.db \
+sqlite3 -header -column var/data/cobble.db \
   "select id,challenge_id,status,
           datetime(created_at,'unixepoch') as created,
           datetime(updated_at,'unixepoch') as updated,
@@ -534,7 +562,7 @@ tools/manifest.json
 4. 子进程继承 `RLIMIT_AS` / `RLIMIT_CPU`；
 5. 超时后杀掉整个进程组；
 6. stdout/stderr 最多保留 256 KB；
-7. 原始输出写入 `data/tool-logs/`；
+7. 原始输出写入 `var/data/tool-logs/`；
 8. 模型只收到摘要和 raw evidence 路径。
 
 ## Flag 判断与提交策略
@@ -633,7 +661,7 @@ export COBBLE_MODEL_AUDIT_PATH=/path/to/model-calls.jsonl
 
 ```bash
 jq -r 'select(.usage.cache_observed) | [.timestamp,.usage.prompt_tokens,.usage.cache_read_tokens,.usage.cache_write_tokens,.usage.cache_hit_tokens,.usage.cache_miss_tokens] | @tsv' \
-  data/model-calls/model-calls.jsonl
+  var/data/model-calls/model-calls.jsonl
 
 cobble metrics | jq '{model_calls, cache_observed_calls, cache_hit_tokens, cache_miss_tokens, cache_hit_rate}'
 ```
@@ -645,32 +673,32 @@ cobble metrics | jq '{model_calls, cache_observed_calls, cache_hit_tokens, cache
 
 ```bash
 jq -r '[.timestamp,.duration_ms,.attempts,.usage.total_tokens] | @tsv' \
-  data/model-calls/model-calls.jsonl
+  var/data/model-calls/model-calls.jsonl
 ```
 
 ### 找出慢调用
 
 ```bash
 jq 'select(.duration_ms > 10000)' \
-  data/model-calls/model-calls.jsonl
+  var/data/model-calls/model-calls.jsonl
 ```
 
 ### 查看完整 system prompt
 
 ```bash
-jq -r '.system' data/model-calls/model-calls.jsonl | less
+jq -r '.system' var/data/model-calls/model-calls.jsonl | less
 ```
 
 ### 查看完整 user prompt
 
 ```bash
-jq -r '.user' data/model-calls/model-calls.jsonl | less
+jq -r '.user' var/data/model-calls/model-calls.jsonl | less
 ```
 
 ### 查看某次模型返回的 plan
 
 ```bash
-jq -r '.response' data/model-calls/model-calls.jsonl | jq .
+jq -r '.response' var/data/model-calls/model-calls.jsonl | jq .
 ```
 
 ### 判断是否发生了超时重试
@@ -704,26 +732,26 @@ error = ""
 一次完整运行的产物通常包括：
 
 ```text
-cobble.db
-state.json
-cookies.json
-data/
+var/data/cobble.db
+var/data/state.json
+var/data/cookies.json
+var/data/
   model-calls/model-calls.jsonl
   solution-notes/<challenge_pid>.md
   tool-logs/*.stdout
   tool-logs/*.stderr
-logs/cobble.log
+var/data/logs/cobble.log
 ```
 
 ### 优先查看顺序
 
-1. `logs/cobble.log`
+1. `var/data/logs/cobble.log`
    - worker 是否成功；
    - flag 是否 accepted；
    - 是否触发早停；
    - 是否出现 warn/error。
 
-2. `data/model-calls/model-calls.jsonl`
+2. `var/data/model-calls/model-calls.jsonl`
    - 每次模型调用耗时；
    - attempts；
    - 完整 prompt；
@@ -735,7 +763,7 @@ logs/cobble.log
    - 每个工具真实耗时；
    - exit code。
 
-4. `data/tool-logs/`
+4. `var/data/tool-logs/`
    - 原始 stdout/stderr；
    - grounding 使用的原始证据。
 
@@ -751,13 +779,13 @@ logs/cobble.log
 
 ```bash
 # 工具总耗时，单位毫秒
-sqlite3 cobble.db "select sum(duration_ms) from tool_runs;"
+sqlite3 var/data/cobble.db "select sum(duration_ms) from tool_runs;"
 
 # 模型调用总耗时，单位毫秒
-jq -s 'map(.duration_ms) | add' data/model-calls/model-calls.jsonl
+jq -s 'map(.duration_ms) | add' var/data/model-calls/model-calls.jsonl
 
 # 模型调用次数
-jq -s 'length' data/model-calls/model-calls.jsonl
+jq -s 'length' var/data/model-calls/model-calls.jsonl
 ```
 
 工具耗时通常应该是毫秒级。如果总耗时明显大于工具总耗时，大概率是模型调用或模型重试导致。
@@ -771,7 +799,7 @@ Cobble 会按批执行模型已经排队的 intent。只有当 pending intent �
 启动 mock：
 
 ```bash
-python3 scripts/mock_contest_platform.py \
+tools/bin/python scripts/mock_contest_platform.py \
   --host 127.0.0.1 \
   --port 18080 \
   --base-url http://127.0.0.1:18080 \
@@ -804,7 +832,7 @@ export COBBLE_PASSWORD=pw
 - `tools/bin/go test ./...`
 - `tools/bin/go vet ./...`
 - `tools/bin/python -m compileall -q worker`
-- 四题 mock 全部 accepted
+- fixture 全部题目 mock 全部 accepted
 - 全部 accepted 后触发早停
 - `model-calls.jsonl` 中能看到完整 prompt/response/耗时/attempts
 
@@ -815,7 +843,7 @@ export COBBLE_PASSWORD=pw
 先确认工具数量和工具耗时：
 
 ```bash
-sqlite3 cobble.db \
+sqlite3 var/data/cobble.db \
   "select count(*), sum(duration_ms) from tool_runs;"
 ```
 
@@ -823,7 +851,7 @@ sqlite3 cobble.db \
 
 ```bash
 jq 'select(.duration_ms > 10000)' \
-  data/model-calls/model-calls.jsonl
+  var/data/model-calls/model-calls.jsonl
 ```
 
 如果看到 `attempts > 1`，说明发生过网络错误、429 或 5xx 重试。如果 `duration_ms` 接近 75 秒，通常是单次请求超时后重试。
@@ -850,7 +878,7 @@ ls -l "$COBBLE_WORKDIR/data/model-calls/"
 检查：
 
 ```bash
-sqlite3 -header -column cobble.db \
+sqlite3 -header -column var/data/cobble.db \
   "select challenge_id,content,source
    from facts
    where content like 'candidate flag:%'
@@ -860,7 +888,7 @@ sqlite3 -header -column cobble.db \
 再检查原始工具输出：
 
 ```bash
-find data/tool-logs -type f -maxdepth 1 -print
+find var/data/tool-logs -type f -maxdepth 1 -print
 ```
 
 candidate 必须与原始输出字面一致，大小写也不能不同。
@@ -870,7 +898,7 @@ candidate 必须与原始输出字面一致，大小写也不能不同。
 查看提交台账：
 
 ```bash
-sqlite3 -header -column cobble.db \
+sqlite3 -header -column var/data/cobble.db \
   "select challenge_id,flag,status,score
    from submissions order by id;"
 ```
@@ -895,7 +923,7 @@ round ended
 也可以直接查看最新 agent 日志：
 
 ```bash
-find data/selfheal/rounds -name 'agent-*.log' -type f | sort | tail -1
+find var/data/selfheal/rounds -name 'agent-*.log' -type f | sort | tail -1
 ```
 
 如果并非全部 accepted，再检查：
@@ -912,17 +940,54 @@ submissions.status = accepted
 查看：
 
 ```bash
-sqlite3 -header -column cobble.db \
+sqlite3 -header -column var/data/cobble.db \
   "select * from tool_runs order by id desc;"
 ```
 
 再查看 stderr：
 
 ```bash
-find data/tool-logs -name '*.stderr' -type f -print
+find var/data/tool-logs -name '*.stderr' -type f -print
 ```
 
 必要时调整 `tools/manifest.json` 中该工具的 `timeout_s` 或 `max_memory_mb`。
+
+### 7. 启动时报 `/home/<user>` 权限错误或找不到 `tools/bin/unzip`
+
+典型现象：
+
+```text
+mkdir: cannot create directory '/home/xue': Permission denied
+```
+
+```text
+load tool manifest
+err: tools: read manifest: open tools/manifest.json: no such file or directory
+```
+
+```text
+[Errno 2] No such file or directory: 'tools/bin/unzip'
+```
+
+这通常不是文件缺失，而是配置中残留了旧机器路径，或者 supervisor 子进程切换工作目录后仍按旧的当前目录解释相对路径。
+
+排查和修复：
+
+```bash
+cd /home/xue/Cobble
+grep -n '^COBBLE_COOKIE_PATH=' cobble.env
+./start.sh check
+./start.sh restart
+./start.sh logs
+```
+
+`cobble.env` 中应使用：
+
+```bash
+COBBLE_COOKIE_PATH=var/data/cookies.json
+```
+
+不要在配置中写 `/home/<user>/...` 或其他机器专属绝对路径。当前版本会由 `start.sh` 将 worker、tools、skills、数据库、状态文件和日志路径统一锚定到项目根目录；工具 manifest 仍保留 `tools/bin/*` 相对形式，由 worker 在加载时解析。不要手工把 manifest 命令改成某台机器上的绝对路径。
 
 ## 安全边界
 
@@ -952,13 +1017,13 @@ skills/manifest.json      技能卡片
 start.sh                  一键启动、检查、后台管理和日志入口
 scripts/                  mock、测试和运维脚本
 deploy/                   native/systemd/Docker 部署
-data/                     运行期附件、工具日志、模型审计日志
+var/data/                 运行期附件、工具日志、模型审计日志和 self-heal 记录
 runs/                     本地测试运行目录，已忽略
 ```
 
 ## 开发约定
 
-所有修改、格式化、编译、测试和排查都必须在远程 Linux 服务器执行，Windows 本地只同步和检索代码。修改代码后建议执行：
+所有修改、格式化、编译、测试和排查都必须在远程 Linux 服务器执行。Windows 本地只允许 `git fetch` / `git pull` 和只读检索，禁止本地修改或向远程回传覆盖。修改代码后建议执行：
 
 ```bash
 tools/bin/gofmt -w <changed .go files>
@@ -967,7 +1032,7 @@ tools/bin/go vet ./...
 tools/bin/python -m compileall -q worker
 ```
 
-涉及 flag、grounding、模型调用、平台提交时，必须增加或更新对应测试，并至少跑一次四题 mock 端到端测试。
+涉及 flag、grounding、模型调用、平台提交时，必须增加或更新对应测试，并至少跑一次 fixture 全部题目的 mock 端到端测试。
 
 ## Harness 增强
 
