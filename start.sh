@@ -104,27 +104,48 @@ EOF
   set +a
 }
 
-prepare_defaults() {
-  export COBBLE_WORKDIR="${COBBLE_WORKDIR:-$ROOT_DIR/var}"
-  case "$COBBLE_WORKDIR" in
+resolve_root_path() {
+  local path="$1"
+  case "$path" in
     /*) ;;
-    *) COBBLE_WORKDIR="$ROOT_DIR/$COBBLE_WORKDIR" ;;
+    *) path="$ROOT_DIR/$path" ;;
   esac
-  export COBBLE_WORKDIR
+  realpath -m -- "$path"
+}
 
-  BIN="${COBBLE_BIN:-$ROOT_DIR/bin/cobble}"
-  DB="${COBBLE_DB:-$COBBLE_WORKDIR/data/cobble.db}"
-  STATE="${COBBLE_STATE:-$COBBLE_WORKDIR/data/state.json}"
-  WORKER="${COBBLE_WORKER:-worker/main.py}"
-  TOOLS="${COBBLE_TOOLS_MANIFEST:-tools/manifest.json}"
-  SKILLS="${COBBLE_SKILLS:-skills/manifest.json}"
-  PID_FILE="${COBBLE_PID_FILE:-$COBBLE_WORKDIR/data/cobble-supervisor.pid}"
-  LOG_FILE="${COBBLE_LOG_FILE:-$COBBLE_WORKDIR/data/logs/cobble.log}"
+resolve_executable_path() {
+  local path="$1"
+  case "$path" in
+    */*) resolve_root_path "$path" ;;
+    *) command -v "$path" 2>/dev/null || printf '%s\n' "$path" ;;
+  esac
+}
 
+# Keep configuration relative; convert only at the process boundary.
+prepare_defaults() {
+  export COBBLE_ROOT="$ROOT_DIR"
+  export COBBLE_WORKDIR="$(resolve_root_path "${COBBLE_WORKDIR:-var}")"
+
+  BIN="$(resolve_root_path "${COBBLE_BIN:-bin/cobble}")"
+  DB="$(resolve_root_path "${COBBLE_DB:-$COBBLE_WORKDIR/data/cobble.db}")"
+  STATE="$(resolve_root_path "${COBBLE_STATE:-$COBBLE_WORKDIR/data/state.json}")"
+  WORKER="$(resolve_root_path "${COBBLE_WORKER:-worker/main.py}")"
+  TOOLS="$(resolve_root_path "${COBBLE_TOOLS_MANIFEST:-tools/manifest.json}")"
+  SKILLS="$(resolve_root_path "${COBBLE_SKILLS:-skills/manifest.json}")"
+  PID_FILE="$(resolve_root_path "${COBBLE_PID_FILE:-$COBBLE_WORKDIR/data/cobble-supervisor.pid}")"
+  LOG_FILE="$(resolve_root_path "${COBBLE_LOG_FILE:-$COBBLE_WORKDIR/data/logs/cobble.log}")"
+
+  export COBBLE_BIN="$BIN"
+  export COBBLE_DB="$DB"
+  export COBBLE_STATE="$STATE"
+  export COBBLE_WORKER="$WORKER"
   export COBBLE_TOOLS_MANIFEST="$TOOLS"
-  export COBBLE_COOKIE_PATH="${COBBLE_COOKIE_PATH:-$COBBLE_WORKDIR/data/cookies.json}"
-  export COBBLE_MODEL_AUDIT_PATH="${COBBLE_MODEL_AUDIT_PATH:-$COBBLE_WORKDIR/data/model-calls/model-calls.jsonl}"
-  export COBBLE_SELFHEAL_LOG_DIR="${COBBLE_SELFHEAL_LOG_DIR:-$COBBLE_WORKDIR/data/selfheal}"
+  export COBBLE_SKILLS="$SKILLS"
+  export COBBLE_PID_FILE="$PID_FILE"
+  export COBBLE_LOG_FILE="$LOG_FILE"
+  export COBBLE_COOKIE_PATH="$(resolve_root_path "${COBBLE_COOKIE_PATH:-$COBBLE_WORKDIR/data/cookies.json}")"
+  export COBBLE_MODEL_AUDIT_PATH="$(resolve_root_path "${COBBLE_MODEL_AUDIT_PATH:-$COBBLE_WORKDIR/data/model-calls/model-calls.jsonl}")"
+  export COBBLE_SELFHEAL_LOG_DIR="$(resolve_root_path "${COBBLE_SELFHEAL_LOG_DIR:-$COBBLE_WORKDIR/data/selfheal}")"
   export COBBLE_MODEL_BASE_URL="${COBBLE_MODEL_BASE_URL:-https://api.deepseek.com}"
   export COBBLE_MODEL="${COBBLE_MODEL:-deepseek-v4.1-flash}"
 
@@ -139,6 +160,7 @@ prepare_defaults() {
       die "找不到 Python 解释器，请设置 COBBLE_PYTHON"
     fi
   fi
+  export COBBLE_PYTHON="$(resolve_executable_path "$COBBLE_PYTHON")"
   PY="$COBBLE_PYTHON"
 
   if [ -z "${COBBLE_GO:-}" ]; then
@@ -148,8 +170,9 @@ prepare_defaults() {
       export COBBLE_GO="$(command -v go)"
     fi
   fi
-
-  export COBBLE_BIN="$BIN"
+  if [ -n "${COBBLE_GO:-}" ]; then
+    export COBBLE_GO="$(resolve_executable_path "$COBBLE_GO")"
+  fi
 }
 
 required_files() {

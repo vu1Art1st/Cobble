@@ -149,8 +149,16 @@ COBBLE_MODEL_BASE_URL=http://127.0.0.1:9
 COBBLE_MODEL_API_KEY=release-check
 COBBLE_MODEL=release-check
 COBBLE_MODEL_STREAM=false
+COBBLE_COOKIE_PATH=var/data/cookies.json
+COBBLE_DB=var/data/cobble.db
+COBBLE_STATE=var/data/state.json
+COBBLE_PID_FILE=var/data/cobble-supervisor.pid
+COBBLE_LOG_FILE=var/data/logs/cobble.log
+COBBLE_MODEL_AUDIT_PATH=var/data/model-calls/model-calls.jsonl
+COBBLE_SELFHEAL_LOG_DIR=var/data/selfheal
 EOF
 (cd "$release_dir" && ./start.sh check)
+(cd "$release_dir/var" && env COBBLE_ROOT="$release_dir" COBBLE_WORKDIR=var COBBLE_TOOLS_MANIFEST=tools/manifest.json PYTHONDONTWRITEBYTECODE=1 "$release_dir/tools/bin/python" "$release_dir/worker/tests/test_run_tool.py" -v)
 rm -f "$release_dir/cobble.env" "$release_dir/mock-release-check.log"
 
 kill -TERM "$MOCK_PID" 2>/dev/null || true

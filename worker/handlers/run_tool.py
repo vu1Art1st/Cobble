@@ -36,6 +36,9 @@ DANGEROUS = set("!$`\"';|&<>(){}\n\r")
 
 
 def _repo_root() -> Path:
+    configured = os.environ.get("COBBLE_ROOT")
+    if configured:
+        return Path(configured).resolve()
     return Path(__file__).resolve().parent.parent.parent
 
 
@@ -89,20 +92,41 @@ def _diagnostics(stdout: bytes, stderr: bytes, out_truncated: bool, err_truncate
 def _manifest_path() -> Path:
     env = os.environ.get("COBBLE_TOOLS_MANIFEST")
     if env:
-        return Path(env)
+        path = Path(env)
+        if not path.is_absolute():
+            path = _repo_root() / path
+        return path.resolve()
     return _repo_root() / "tools" / "manifest.json"
 
 
 def _workdir() -> Path:
     env = os.environ.get("COBBLE_WORKDIR")
-    root = Path(env) if env else _repo_root() / "var"
+    root = Path(env) if env else Path("var")
+    if not root.is_absolute():
+        root = _repo_root() / root
     return root.resolve()
+
+
+def _anchor_manifest_commands(manifest: dict) -> None:
+    """Resolve distribution-relative executables without changing manifest files."""
+    root = _repo_root()
+    for tool in manifest.get("tools", []):
+        command = tool.get("command")
+        if not isinstance(command, list) or not command or not isinstance(command[0], str):
+            continue
+        executable = command[0]
+        if Path(executable).is_absolute():
+            continue
+        if "/" not in executable and "\\" not in executable:
+            continue  # Bare command names intentionally use PATH.
+        command[0] = str((root / executable).absolute())
 
 
 def load_manifest(path: Path | None = None) -> dict:
     manifest_file = path or _manifest_path()
     with open(manifest_file, encoding="utf-8") as f:
         m = json.load(f)
+    _anchor_manifest_commands(m)
     tools = {t["name"]: t for t in m.get("tools", [])}
     return {"raw": m, "tools": tools}
 
