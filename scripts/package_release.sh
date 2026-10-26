@@ -61,6 +61,7 @@ package_paths=(
   internal
   scripts
   skills
+  testing
   tools
   vendor
   worker
@@ -100,6 +101,7 @@ for required in \
   Cobble/tools/bin/cobble-toolcheck \
   Cobble/tools/manifest.json \
   Cobble/skills/manifest.json \
+  Cobble/testing/mockplatform/cli.py \
   Cobble/tools/opt/static-cli \
   Cobble/deploy/cobble.env.example; do
   grep -Fxq "$required" "$manifest" || grep -Fxq "$required/" "$manifest" || {
