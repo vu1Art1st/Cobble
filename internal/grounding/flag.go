@@ -72,6 +72,20 @@ func ParsePolicy(text string) Policy {
 	return Policy{Explicit: true, Examples: examples, Specs: specs}
 }
 
+// PolicyForChallenge prefers a challenge-local explicit format and falls back
+// to the competition-wide template when the challenge text does not specify
+// any wrapper.
+func PolicyForChallenge(description, globalFormat string) Policy {
+	if policy := ParsePolicy(description); policy.Explicit {
+		return policy
+	}
+	globalFormat = strings.TrimSpace(globalFormat)
+	if globalFormat == "" {
+		return Policy{}
+	}
+	return ParsePolicy("submission format: " + globalFormat)
+}
+
 // Match checks a candidate against any authoritative template.
 func normalizePunctuation(s string) string {
 	return strings.ReplaceAll(strings.ReplaceAll(s, "\uFF1A", ":"), "\u3002", ".")
@@ -101,6 +115,9 @@ func (s FormatSpec) Body(candidate string) (string, bool) {
 	}
 	body := candidate[len(s.Prefix) : len(candidate)-len(s.Suffix)]
 	if strings.TrimSpace(body) == "" || strings.ContainsAny(body, " \t\r\n") {
+		return "", false
+	}
+	if s.Suffix == "" && strings.HasPrefix(strings.ToLower(body), strings.ToLower(s.Prefix)) {
 		return "", false
 	}
 	return body, true
@@ -143,8 +160,8 @@ func GateWithPolicy(flag string, evidence []string, policy Policy) error {
 }
 
 // FlagRules renders generic template guidance for model prompts.
-func FlagRules(text string) string {
-	p := ParsePolicy(text)
+func FlagRulesForChallenge(description, globalFormat string) string {
+	p := PolicyForChallenge(description, globalFormat)
 	if !p.Explicit {
 		return ""
 	}
@@ -153,5 +170,11 @@ func FlagRules(text string) string {
 		wrappers = append(wrappers, spec.Prefix+"<literal body>"+spec.Suffix)
 	}
 	return "Use exactly this submission format: " + strings.Join(wrappers, " or ") +
-		". A derived flag is allowed only when <literal body> appears verbatim in raw evidence."
+		". Do not duplicate the wrapper when <literal body> already includes it. " +
+		"A derived flag is allowed only when <literal body> appears verbatim in raw evidence."
+}
+
+// FlagRules preserves the description-only helper for existing callers.
+func FlagRules(text string) string {
+	return FlagRulesForChallenge(text, "")
 }

@@ -55,6 +55,7 @@ type MachineConfig struct {
 	ChallengeRefreshInterval time.Duration
 	ExpectedChallenges       int
 	ChallengeConfirmPolls    int
+	GlobalFlagFormat         string
 	FlagReplayMode           string
 	FlagReplayTimeout        time.Duration
 	AsyncAudit               bool
@@ -584,7 +585,7 @@ func (m *Machine) fetchRound(ctx context.Context) (map[string]ChallengeInput, ma
 		input := ChallengeInput{
 			PID: p.PID, Title: detail.Title, Type: chType, Score: detail.Score,
 			Tags: detail.Tags, SecondaryTypes: labels.Secondary, TypeConfidence: labels.Confidence,
-			Summary: summary, FlagRules: grounding.FlagRules(detail.Description),
+			Summary: summary, FlagRules: grounding.FlagRulesForChallenge(detail.Description, m.Cfg.GlobalFlagFormat),
 			AlreadySolved: p.AlreadySolved || detail.AlreadySolved,
 		}
 		if err := m.Board.UpsertChallenge(challengeRecord(input)); err != nil {
@@ -919,7 +920,7 @@ func (m *Machine) submitGrounded(ctx context.Context, details map[string]*platfo
 		// Tool raw output is authoritative evidence.
 		evidence = append(evidence, m.toolEvidence(pid)...)
 
-		policy := grounding.ParsePolicy(detail.Description)
+		policy := grounding.PolicyForChallenge(detail.Description, m.Cfg.GlobalFlagFormat)
 		artifactCount, _ := m.Board.CountArtifacts(pid)
 		for _, candidate := range m.candidates(facts) {
 			if err := grounding.GateWithPolicy(candidate.Flag, evidence, policy); err != nil {

@@ -390,6 +390,7 @@ journalctl -u cobble -f
 | `COBBLE_PLATFORM_SUBMIT_PATH` | `/api/challenge/submit_flag` | flag 提交接口 |
 | `COBBLE_COOKIE_PATH` | `$COBBLE_WORKDIR/data/cookies.json` | 登录 cookie 持久化路径 |
 | `COBBLE_ALLOW_HOSTS` | 空 | 附件下载额外允许的 host 白名单 |
+| `COBBLE_FLAG_FORMAT` | empty | Competition-wide fallback format when a challenge omits its own wrapper, for example `poa::xxxx` |
 
 ### 模型配置
 

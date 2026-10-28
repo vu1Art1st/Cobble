@@ -1,6 +1,9 @@
 package grounding
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestGate(t *testing.T) {
 	evidence := []string{"strings output: hello flag{real_one} world", "file: ELF"}
@@ -50,6 +53,44 @@ func TestGateWithPolicyUsesChallengeDescriptionAsAuthority(t *testing.T) {
 	}
 	if err := GateWithPolicy("poa::competition", evidence, unknown); err != nil {
 		t.Fatalf("non-explicit policy should accept both known formats: %v", err)
+	}
+}
+
+func TestPolicyForChallengeUsesGlobalFormatAsFallback(t *testing.T) {
+	const (
+		description = "Recover the universal password. The challenge text does not describe a wrapper."
+		global      = "poa::xxxx"
+		password    = "dr0pbe4r_BackD00r_pr0tect_by_Te4"
+	)
+	evidence := []string{"decoded universal password: " + password}
+	policy := PolicyForChallenge(description, global)
+	if !policy.Explicit {
+		t.Fatal("global flag format did not produce an explicit fallback policy")
+	}
+	if err := GateWithPolicy("poa::"+password, evidence, policy); err != nil {
+		t.Fatalf("global poa policy rejected grounded candidate: %v", err)
+	}
+	if err := GateWithPolicy(password, evidence, policy); err == nil {
+		t.Fatal("global poa policy accepted an unprefixed candidate")
+	}
+	alreadyWrapped := []string{"decoded already wrapped value: poa::" + password}
+	if err := GateWithPolicy("poa::"+password, alreadyWrapped, policy); err != nil {
+		t.Fatalf("already wrapped grounded candidate rejected: %v", err)
+	}
+	if err := GateWithPolicy("poa::poa::"+password, alreadyWrapped, policy); err == nil {
+		t.Fatal("duplicated poa prefix was accepted")
+	}
+	rules := FlagRulesForChallenge(description, global)
+	if !strings.Contains(rules, "poa::<literal body>") {
+		t.Fatalf("global poa rule missing from model prompt: %q", rules)
+	}
+
+	explicit := PolicyForChallenge("The flag format is flag{...}", global)
+	if err := GateWithPolicy("flag{demo_value}", []string{"raw: flag{demo_value}"}, explicit); err != nil {
+		t.Fatalf("challenge-local format did not override global format: %v", err)
+	}
+	if err := GateWithPolicy("poa::demo_value", []string{"raw: demo_value"}, explicit); err == nil {
+		t.Fatal("global format overrode an explicit challenge-local format")
 	}
 }
 

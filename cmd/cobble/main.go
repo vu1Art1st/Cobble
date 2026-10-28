@@ -397,6 +397,7 @@ func main() {
 		}
 		flagReplayMode := envOr("COBBLE_FLAG_REPLAY_MODE", "fallback")
 		flagReplayTimeout := durationEnvOr("COBBLE_FLAG_REPLAY_TIMEOUT", 30*time.Second)
+		globalFlagFormat := strings.TrimSpace(os.Getenv("COBBLE_FLAG_FORMAT"))
 		asyncAudit := true
 		if v := os.Getenv("COBBLE_AUDIT_ASYNC"); v != "" {
 			if b, err := strconv.ParseBool(v); err == nil {
@@ -488,6 +489,7 @@ func main() {
 				ChallengeRefreshInterval: challengeRefreshInterval,
 				ExpectedChallenges:       expectedChallenges,
 				ChallengeConfirmPolls:    challengeConfirmPolls,
+				GlobalFlagFormat:         globalFlagFormat,
 				FlagReplayMode:           flagReplayMode,
 				FlagReplayTimeout:        flagReplayTimeout,
 				AsyncAudit:               asyncAudit,
