@@ -178,3 +178,213 @@ profile -> resource policy -> tool limits -> runtime scheduling
 - zsteg
 - outguess
 - stegsolve
+
+### 3.6 Network
+
+- Wireshark
+- tshark
+- capinfos
+- tcpdump
+- scapy
+- Zeek
+- pyshark
+- nmap
+- masscan
+- netcat
+- socat
+- mitmproxy
+
+### 3.7 Web
+
+- Playwright
+- Burp Suite
+- ffuf
+- feroxbuster
+- dirsearch
+- httpx
+- nuclei
+- sqlmap
+- Nikto
+- wappalyzer
+- whatweb
+- gobuster
+- curl
+- httpie
+
+### 3.8 Mobile
+
+- adb
+- apktool
+- jadx
+- Frida
+- Objection
+- MobSF
+- apkleaks
+- dex2jar
+- aapt
+- apksigner
+
+### 3.9 ICS
+
+- Wireshark
+- tshark
+- pymodbus
+- python-snap7
+- python-opcua
+- bacpypes
+- opendnp3
+- pyshark
+- scapy
+
+## 4. 前端与交互形态
+
+### 4.1 决策
+
+继续使用 React + TypeScript + Vite，不重写为 Vue 或 Svelte。以本地 B/S 工作台作为主要 GUI 形态，纯 CLI 作为一等入口，Tauri 仅作为后续可选桌面壳。
+
+这里的 B/S 不是远程 SaaS，而是：
+
+```text
+本地 Cobble 控制面
+→ 托管 React 静态构建产物
+→ 绑定 127.0.0.1
+→ 用户使用系统浏览器访问
+```
+
+生产模式不依赖 Vite Dev Server，不常驻 Node 进程。contest/mini profile 不启动、不打包前端。
+
+### 4.2 框架比较
+
+| 维度 | React | Vue | Svelte |
+| --- | --- | --- | --- |
+| 生态与社区 | 最丰富，长期维护确定性强 | 活跃稳定 | 活跃但专业组件相对少 |
+| 复杂工作台 | 适合时间线、审批、调试器和证据联动 | 可以实现 | 更多能力需要自行整合 |
+| 包体与资源 | 依赖 DOM、数据量和组件实现 | 与 React 接近 | 通常略优 |
+| 当前基础 | CairnRE 已有大量实现 | 需要重写 | 需要重写 |
+| 决策 | 保留 | 不迁移 | 不迁移 |
+
+美观由设计系统、布局、排版和组件状态决定，不通过更换框架解决。
+
+### 4.3 桌面 GUI 取舍
+
+不采用 Electron，避免额外引入 Chromium 和 Node 常驻开销。不使用 Qt 重写工作台，避免形成第二套 UI。
+
+如果后续明确需要单窗口、系统通知、桌面图标和离线安装包，可以增加 Tauri。Tauri 只复用 React 构建产物并启动或连接本地控制面，不复制业务逻辑，也不改变 REST/CLI 契约。
+
+### 4.4 纯 CLI
+
+CLI 是一等使用方式，覆盖无 GUI 服务器、miniCobble、CI、批量导入和人工本地分析。
+
+```bash
+cobble case create --title dropbear --category reverse
+cobble case import ./challenge-bundle
+cobble case list
+cobble case show <case-id>
+cobble run --case <case-id> --profile mini
+cobble task status <task-id>
+cobble task logs <task-id> --follow
+cobble task cancel <task-id>
+cobble evidence search --case <case-id> "flag|password"
+cobble evidence show <evidence-id>
+cobble artifact export <artifact-id> --output ./out
+cobble approval list
+cobble approval approve <approval-id>
+cobble approval reject <approval-id>
+cobble report --case <case-id> --format markdown
+cobble submit --case <case-id> --manual "flag{...}"
+cobble tools list --profile mini
+cobble tools check
+cobble package --profile mini
+cobble ui serve
+```
+
+通用参数：
+
+```text
+--json
+--no-color
+--non-interactive
+--profile full|contest|mini
+```
+
+CLI、UI 和 REST/SSE 必须调用同一套领域应用服务：
+
+```text
+                 ┌→ React UI
+领域应用服务 ────┼→ REST / SSE
+                 ├→ CLI
+                 └→ 可选 Tauri
+```
+
+CLI 不得依赖 FastAPI 启动，不得通过直接修改 SQLite 或解析日志模拟领域操作。contest/mini 直接调用 Cobble 核心应用服务；full 模式下再由控制面提供 REST/SSE。
+
+### 4.5 资源控制
+
+- 生产环境只托管静态 React 文件，不运行 Vite/Node。
+- 不打包 Chromium，默认使用系统浏览器。
+- 大日志、伪代码、反汇编使用虚拟滚动。
+- 原始 Artifact 不进入前端全局状态。
+- SSE 只传状态、摘要和 ID，正文按需读取。
+- 长工具输出先落盘，避免通过浏览器反复传输。
+- UI 未使用时只运行 CLI 和控制面。
+- mini 不构建、不携带前端。
+
+## 5. miniCobble 快速拆分
+
+完整版和轻量版必须共享同一套核心代码，不允许通过代码分叉实现。目标是当再次遇到资源受限比赛时，可以在 30 分钟内从当前仓库产出一个可部署的 `miniCobble`。
+
+### 5.1 拆分原则
+
+1. 同仓库、同内核：保留 `internal/state`、`internal/worker`、`internal/blackboard`、`internal/gateway`、`internal/grounding`、`internal/harness`。
+2. 差异只放在配置和产物层：tool profile、skill subset、resource policy、release packaging target。
+3. 不做代码级分支：不允许复制独立仓库，不允许出现只属于 mini 的孤立内核实现。
+
+### 5.2 建议实现
+
+```text
+COBBLE_PROFILE=full|contest|mini
+```
+
+使用 `profiles/full.yaml`、`profiles/contest.yaml`、`profiles/mini.yaml` 控制依赖、并发、上下文、工具集和发布内容。
+
+### 5.3 发布目标
+
+```bash
+cobble package --profile mini
+cobble package --profile full
+```
+
+mini 保留 SQLite、grounding、审计、CLI 和白名单执行，不包含 DSH、React、Playwright、Frida、Ghidra、Volatility、浏览器内核和设备运行时。
+
+## 6. 里程碑
+
+### 第一阶段：本地比赛模式
+
+- 支持本地 challenge bundle 导入。
+- 支持人工提交 flag 和生成完整解题报告。
+- 保留 API 模式、evidence store 和 grounding gate。
+
+### 第二阶段：统一 CLI 与工作台
+
+- 建立 CLI、REST/SSE、React 共享的领域应用服务。
+- 生产模式静态托管 React，取消 Node 常驻依赖。
+- 补齐 CLI 的 Case、Task、Evidence、Approval、Report 和 Submit 工作流。
+
+### 第三阶段：并行运行时
+
+- 拆分 tool profile，引入并行 worker。
+- 支持长任务后台执行，结果统一进入 evidence store。
+
+### 第四阶段：题型扩展
+
+建议顺序：Web、Pwn、Crypto、Forensics、Mobile、ICS、Stego/Misc。
+
+### 第五阶段：miniCobble
+
+- 建立 full/contest/mini profile 机制。
+- 建立 mini 工具子集、发布流水线和验收测试。
+- 三个 profile 使用同一套测试，mini 只允许因工具缺失而跳过，不允许行为不一致。
+
+## 7. 结论
+
+Cobble 以 React 本地工作台和纯 CLI 双入口演进，同时保持强证据、强审计、强 grounding。full、contest、mini 共享同一内核，通过 profile 组合依赖和工具，不通过框架重写或代码分叉解决交付形态问题。
