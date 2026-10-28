@@ -443,6 +443,9 @@ Reason 会按证据复杂度分层使用上下文：无复杂证据时从配置�
 | `COBBLE_CHALLENGE_REFRESH_INTERVAL` | `60s` | 正式轮次中发现后发布赛题的刷新间隔 |
 | `COBBLE_EXPECTED_CHALLENGES` | `4` | 一轮预期赛题数，用于判断是否可以停止赛题刷新 |
 | `COBBLE_CHALLENGE_CONFIRM_POLLS` | `2` | 连续成功确认赛题详情和附件完整所需的轮询次数 |
+| `COBBLE_CHALLENGE_MAX_POLLS` | `720` | 快速等待轮询次数上限；达到后降为冷却轮询，不退出 |
+| `COBBLE_CHALLENGE_COOLDOWN_INTERVAL` | `5m` | 快速轮询预算耗尽后的题目列表轮询间隔 |
+| `COBBLE_CHALLENGE_ARM_POLICY` | `auto` | 启动题目集合确认策略：`auto` 稳定列表后启动；`on_change` 必须相对首个列表发生变化；`first_nonempty` 恢复旧的非空即启动 |
 
 ### Self-Heal 配置
 

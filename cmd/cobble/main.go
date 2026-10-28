@@ -289,6 +289,9 @@ func main() {
 		challengeRefreshInterval := durationEnvOr("COBBLE_CHALLENGE_REFRESH_INTERVAL", 60*time.Second)
 		expectedChallenges := intEnvOr("COBBLE_EXPECTED_CHALLENGES", 4)
 		challengeConfirmPolls := intEnvOr("COBBLE_CHALLENGE_CONFIRM_POLLS", 2)
+		challengeMaxPolls := intEnvOr("COBBLE_CHALLENGE_MAX_POLLS", 720)
+		challengeCooldownInterval := durationEnvOr("COBBLE_CHALLENGE_COOLDOWN_INTERVAL", 5*time.Minute)
+		challengeArmPolicy := envOr("COBBLE_CHALLENGE_ARM_POLICY", "auto")
 		roundDeadline := time.Time{}
 		roundDeadlineSet := false
 		if raw := strings.TrimSpace(os.Getenv("COBBLE_ROUND_DEADLINE")); raw != "" {
@@ -474,25 +477,28 @@ func main() {
 				Logger:  logger,
 			},
 			Cfg: state.MachineConfig{
-				Workdir:                  workdir,
-				RoundDuration:            roundDuration,
-				RoundDeadline:            roundDeadline,
-				WrapUpLead:               5 * time.Minute,
-				PollInterval:             2 * time.Second,
-				MaxReasonPerRound:        1024,
-				MaxIdleReasonRetries:     360,
-				ParallelReasons:          parallelReasons,
-				ParallelTools:            parallelTools,
-				WaitForChallenges:        waitForChallenges,
-				ChallengePollInterval:    challengePollInterval,
-				ChallengeWaitTimeout:     challengeWaitTimeout,
-				ChallengeRefreshInterval: challengeRefreshInterval,
-				ExpectedChallenges:       expectedChallenges,
-				ChallengeConfirmPolls:    challengeConfirmPolls,
-				GlobalFlagFormat:         globalFlagFormat,
-				FlagReplayMode:           flagReplayMode,
-				FlagReplayTimeout:        flagReplayTimeout,
-				AsyncAudit:               asyncAudit,
+				Workdir:                   workdir,
+				RoundDuration:             roundDuration,
+				RoundDeadline:             roundDeadline,
+				WrapUpLead:                5 * time.Minute,
+				PollInterval:              2 * time.Second,
+				MaxReasonPerRound:         1024,
+				MaxIdleReasonRetries:      360,
+				ParallelReasons:           parallelReasons,
+				ParallelTools:             parallelTools,
+				WaitForChallenges:         waitForChallenges,
+				ChallengePollInterval:     challengePollInterval,
+				ChallengeWaitTimeout:      challengeWaitTimeout,
+				ChallengeRefreshInterval:  challengeRefreshInterval,
+				ExpectedChallenges:        expectedChallenges,
+				ChallengeConfirmPolls:     challengeConfirmPolls,
+				ChallengeMaxPolls:         challengeMaxPolls,
+				ChallengeCooldownInterval: challengeCooldownInterval,
+				ChallengeArmPolicy:        challengeArmPolicy,
+				GlobalFlagFormat:          globalFlagFormat,
+				FlagReplayMode:            flagReplayMode,
+				FlagReplayTimeout:         flagReplayTimeout,
+				AsyncAudit:                asyncAudit,
 			},
 			Logger:    logger,
 			Session:   sessionLog,

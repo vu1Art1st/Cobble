@@ -5,6 +5,8 @@ package state
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -40,49 +42,56 @@ type SubmissionProvider interface {
 
 // MachineConfig configures the round machine.
 type MachineConfig struct {
-	Workdir                  string
-	RoundDuration            time.Duration
-	RoundDeadline            time.Time
-	WrapUpLead               time.Duration
-	PollInterval             time.Duration
-	MaxReasonPerRound        int
-	MaxIdleReasonRetries     int
-	ParallelReasons          int
-	ParallelTools            int
-	WaitForChallenges        bool
-	ChallengePollInterval    time.Duration
-	ChallengeWaitTimeout     time.Duration
-	ChallengeRefreshInterval time.Duration
-	ExpectedChallenges       int
-	ChallengeConfirmPolls    int
-	GlobalFlagFormat         string
-	FlagReplayMode           string
-	FlagReplayTimeout        time.Duration
-	AsyncAudit               bool
+	Workdir                   string
+	RoundDuration             time.Duration
+	RoundDeadline             time.Time
+	WrapUpLead                time.Duration
+	PollInterval              time.Duration
+	MaxReasonPerRound         int
+	MaxIdleReasonRetries      int
+	ParallelReasons           int
+	ParallelTools             int
+	WaitForChallenges         bool
+	ChallengePollInterval     time.Duration
+	ChallengeWaitTimeout      time.Duration
+	ChallengeRefreshInterval  time.Duration
+	ExpectedChallenges        int
+	ChallengeConfirmPolls     int
+	ChallengeMaxPolls         int
+	ChallengeCooldownInterval time.Duration
+	ChallengeArmPolicy        string
+	GlobalFlagFormat          string
+	FlagReplayMode            string
+	FlagReplayTimeout         time.Duration
+	AsyncAudit                bool
 }
 
 // Machine runs one full round. All state lives in SQLite, so a kill -9 just
 // means starting a new Machine with the same database: challenges, intents,
 // facts, tool runs, and the submission ledger survive.
 type Machine struct {
-	Platform           PlatformClient
-	Submitter          SubmissionProvider
-	Board              *blackboard.Blackboard
-	Orch               *Orchestrator
-	Exec               *worker.Executor
-	Cfg                MachineConfig
-	Logger             *slog.Logger
-	Session            *harness.SessionLog
-	Progress           *harness.Progress
-	Heartbeat          *Heartbeat
-	Replay             ReplayProvider
-	auditWG            sync.WaitGroup
-	progressCounts     map[string]progressCounts
-	idleReasonAttempts map[string]int
-	rejectedCandidates map[string]bool
-	recoveryMu         sync.Mutex
-	lastFetchStats     roundFetchStats
-	challengeConfirms  int
+	Platform            PlatformClient
+	Submitter           SubmissionProvider
+	Board               *blackboard.Blackboard
+	Orch                *Orchestrator
+	Exec                *worker.Executor
+	Cfg                 MachineConfig
+	Logger              *slog.Logger
+	Session             *harness.SessionLog
+	Progress            *harness.Progress
+	Heartbeat           *Heartbeat
+	Replay              ReplayProvider
+	auditWG             sync.WaitGroup
+	progressCounts      map[string]progressCounts
+	idleReasonAttempts  map[string]int
+	rejectedCandidates  map[string]bool
+	recoveryMu          sync.Mutex
+	lastFetchStats      roundFetchStats
+	challengeConfirms   int
+	listFingerprint     string
+	baselineFingerprint string
+	stableLists         int
+	challengePolls      int
 }
 
 type progressCounts struct {
@@ -359,13 +368,18 @@ func (m *Machine) RunRound(ctx context.Context) error {
 	}
 }
 
-// waitForInitialChallenges keeps the process alive when the contest platform
-// has not published challenges yet. The round clock starts only after the
-// first successful non-empty list, unless an explicit hard deadline is set.
+// waitForInitialChallenges observes the list until the configured arm policy
+// accepts the current challenge set. The default auto policy accepts a stable
+// list; on_change additionally requires it to differ from the first list seen,
+// which handles debug periods that keep returning the previous round.
 func (m *Machine) waitForInitialChallenges(ctx context.Context) (bool, error) {
 	interval := m.Cfg.ChallengePollInterval
 	if interval <= 0 {
 		interval = 10 * time.Second
+	}
+	cooldown := m.Cfg.ChallengeCooldownInterval
+	if cooldown <= 0 {
+		cooldown = 5 * time.Minute
 	}
 	waitDeadline := m.Cfg.RoundDeadline
 	if waitDeadline.IsZero() && m.Cfg.ChallengeWaitTimeout > 0 {
@@ -377,25 +391,25 @@ func (m *Machine) waitForInitialChallenges(ctx context.Context) (bool, error) {
 			return false, err
 		}
 		problems, err := m.Platform.ListChallenges(ctx)
-		if err == nil && len(problems) > 0 {
-			if m.Cfg.RoundDeadline.IsZero() {
-				m.Cfg.RoundDeadline = time.Now().Add(m.Cfg.RoundDuration)
+		if err == nil {
+			m.challengePolls++
+			fingerprint := challengeListFingerprint(problems)
+			if m.baselineFingerprint == "" && len(problems) > 0 {
+				m.baselineFingerprint = fingerprint
 			}
-			if m.Heartbeat != nil {
-				_ = m.Heartbeat.SetRoundDeadline(m.Cfg.RoundDeadline)
-				_ = m.Heartbeat.SetWork(true)
-				_ = m.Heartbeat.Beat(string(PhaseRunning), 0)
+			switch {
+			case len(problems) == 0:
+				m.stableLists = 0
+				m.listFingerprint = ""
+			case fingerprint == m.listFingerprint:
+				m.stableLists++
+			default:
+				m.stableLists = 1
+				m.listFingerprint = fingerprint
 			}
-			m.Logger.Info("challenges available; round armed",
-				"challenges", len(problems),
-				"deadline", m.Cfg.RoundDeadline.Format(time.RFC3339Nano))
-			if m.Session != nil {
-				_ = m.Session.Append("round/armed", "", map[string]any{
-					"challenges": len(problems),
-					"deadline":   m.Cfg.RoundDeadline.Format(time.RFC3339Nano),
-				})
+			if m.readyToArm(len(problems)) {
+				return m.armInitialRound(problems)
 			}
-			return true, nil
 		}
 		if m.Heartbeat != nil {
 			_ = m.Heartbeat.SetWork(false)
@@ -408,17 +422,99 @@ func (m *Machine) waitForInitialChallenges(ctx context.Context) (bool, error) {
 				backoff = time.Minute
 			}
 		} else {
-			m.Logger.Info("waiting for challenges", "backoff", interval)
 			backoff = interval
+			if cooldown > backoff && m.maxPollsReached() {
+				backoff = cooldown
+			}
+			m.Logger.Info("waiting for current challenge set",
+				"backoff", backoff, "polls", m.challengePolls,
+				"stable", m.stableLists, "fingerprint", shortFingerprint(m.listFingerprint))
 		}
 		if !waitDeadline.IsZero() && !time.Now().Before(waitDeadline) {
-			m.Logger.Warn("challenge wait deadline reached without problems", "deadline", waitDeadline)
+			m.Logger.Warn("challenge wait deadline reached without an accepted challenge set", "deadline", waitDeadline)
 			return false, nil
 		}
 		if err := sleepCtx(ctx, backoff); err != nil {
 			return false, err
 		}
 	}
+}
+
+func (m *Machine) readyToArm(problemCount int) bool {
+	if problemCount == 0 || m.listFingerprint == "" || m.maxPollsReached() {
+		return false
+	}
+	if m.armPolicy() == "first_nonempty" {
+		return true
+	}
+	if m.armPolicy() == "on_change" {
+		return m.baselineFingerprint != "" && m.listFingerprint != m.baselineFingerprint && m.stableLists >= m.requiredListConfirms()
+	}
+	return m.stableLists >= m.requiredListConfirms()
+}
+
+func (m *Machine) armPolicy() string {
+	switch strings.ToLower(strings.TrimSpace(m.Cfg.ChallengeArmPolicy)) {
+	case "on_change":
+		return "on_change"
+	case "first_nonempty":
+		return "first_nonempty"
+	default:
+		return "auto"
+	}
+}
+
+func (m *Machine) requiredListConfirms() int {
+	if m.Cfg.ChallengeConfirmPolls > 0 {
+		return m.Cfg.ChallengeConfirmPolls
+	}
+	return 2
+}
+
+func (m *Machine) maxPollsReached() bool {
+	return m.Cfg.ChallengeMaxPolls > 0 && m.challengePolls >= m.Cfg.ChallengeMaxPolls
+}
+
+func (m *Machine) armInitialRound(problems []platform.Problem) (bool, error) {
+	if m.Cfg.RoundDeadline.IsZero() {
+		m.Cfg.RoundDeadline = time.Now().Add(m.Cfg.RoundDuration)
+	}
+	if m.Heartbeat != nil {
+		_ = m.Heartbeat.SetRoundDeadline(m.Cfg.RoundDeadline)
+		_ = m.Heartbeat.SetWork(true)
+		_ = m.Heartbeat.Beat(string(PhaseRunning), 0)
+	}
+	m.Logger.Info("challenge set confirmed; round armed",
+		"challenges", len(problems), "stable", m.stableLists,
+		"polls", m.challengePolls, "fingerprint", shortFingerprint(m.listFingerprint),
+		"deadline", m.Cfg.RoundDeadline.Format(time.RFC3339Nano))
+	if m.Session != nil {
+		_ = m.Session.Append("round/armed", "", map[string]any{
+			"challenges": len(problems), "stable": m.stableLists,
+			"polls": m.challengePolls, "fingerprint": m.listFingerprint,
+			"deadline": m.Cfg.RoundDeadline.Format(time.RFC3339Nano),
+		})
+	}
+	return true, nil
+}
+
+func challengeListFingerprint(problems []platform.Problem) string {
+	items := make([]string, 0, len(problems))
+	for _, p := range problems {
+		tags := append([]string(nil), p.Tags...)
+		sort.Strings(tags)
+		items = append(items, fmt.Sprintf("%s|%d|%s|%v", p.PID, p.Score, p.Title, tags))
+	}
+	sort.Strings(items)
+	sum := sha256.Sum256([]byte(strings.Join(items, "\n")))
+	return hex.EncodeToString(sum[:])
+}
+
+func shortFingerprint(value string) string {
+	if len(value) <= 12 {
+		return value
+	}
+	return value[:12]
 }
 
 func (m *Machine) challengeRefreshInterval() time.Duration {

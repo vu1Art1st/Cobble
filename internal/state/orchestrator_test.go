@@ -60,6 +60,53 @@ func (solvedPlatform) SubmitFlag(_ context.Context, _, _ string) (*platform.Subm
 	return nil, errors.New("unexpected submit")
 }
 
+type staleRoundPlatform struct {
+	calls int
+}
+
+func (p *staleRoundPlatform) ListChallenges(context.Context) ([]platform.Problem, error) {
+	p.calls++
+	return []platform.Problem{{PID: "65711f4e2b1c3d4e5f607182", Title: "previous", Score: 100}}, nil
+}
+
+func (p *staleRoundPlatform) ChallengeDetail(context.Context, string) (*platform.ChallengeDetail, error) {
+	return nil, errors.New("unexpected detail during wait")
+}
+
+func (p *staleRoundPlatform) DownloadAttachment(context.Context, string, string) (string, error) {
+	return "", errors.New("unexpected download during wait")
+}
+
+func (p *staleRoundPlatform) SubmitFlag(context.Context, string, string) (*platform.SubmitResult, error) {
+	return nil, errors.New("unexpected submit during wait")
+}
+
+type changingRoundPlatform struct {
+	calls        int
+	problems     []platform.Problem
+	keepPrevious bool
+}
+
+func (p *changingRoundPlatform) ListChallenges(context.Context) ([]platform.Problem, error) {
+	p.calls++
+	if p.keepPrevious || p.calls <= 2 {
+		return []platform.Problem{{PID: "65711f4e2b1c3d4e5f607182", Title: "previous", Score: 100}}, nil
+	}
+	return p.problems, nil
+}
+
+func (p *changingRoundPlatform) ChallengeDetail(context.Context, string) (*platform.ChallengeDetail, error) {
+	return nil, errors.New("unexpected detail during wait")
+}
+
+func (p *changingRoundPlatform) DownloadAttachment(context.Context, string, string) (string, error) {
+	return "", errors.New("unexpected download during wait")
+}
+
+func (p *changingRoundPlatform) SubmitFlag(context.Context, string, string) (*platform.SubmitResult, error) {
+	return nil, errors.New("unexpected submit during wait")
+}
+
 type detailFailurePlatform struct{}
 
 func (detailFailurePlatform) ListChallenges(context.Context) ([]platform.Problem, error) {
@@ -908,33 +955,31 @@ func TestFetchRoundPersistsDetailFailure(t *testing.T) {
 	}
 }
 
-func TestWaitForInitialChallengesArmsAfterListPublishes(t *testing.T) {
-	platformClient := &stagedChallengePlatform{
-		emptyPolls: 2,
-		problems:   []platform.Problem{{PID: "65711f4e2b1c3d4e5f607182", Title: "first", Score: 100}},
-	}
+func TestWaitForInitialChallengesWaitsForChangedRound(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	platformClient := &changingRoundPlatform{problems: []platform.Problem{{PID: "65711f4e2b1c3d4e5f607183", Title: "current", Score: 100}}}
+	platformClient.keepPrevious = true
 	m := &Machine{
 		Platform: platformClient,
 		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
 		Cfg: MachineConfig{
 			RoundDuration:         10 * time.Minute,
-			WaitForChallenges:     true,
 			ChallengePollInterval: time.Millisecond,
-			ChallengeWaitTimeout:  time.Second,
+			ChallengeConfirmPolls: 2,
+			ChallengeWaitTimeout:  time.Hour,
+			ChallengeArmPolicy:    "on_change",
 		},
 	}
-	armed, err := m.waitForInitialChallenges(context.Background())
-	if err != nil {
-		t.Fatal(err)
+	armed, err := m.waitForInitialChallenges(ctx)
+	if armed {
+		t.Fatal("unchanged debug-period list armed the round")
 	}
-	if !armed {
-		t.Fatal("empty challenge list was treated as a terminal round")
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("wait error = %v", err)
 	}
-	if platformClient.calls != 3 {
-		t.Fatalf("list calls=%d want 3", platformClient.calls)
-	}
-	if m.Cfg.RoundDeadline.IsZero() {
-		t.Fatal("round deadline was not armed after challenges appeared")
+	if platformClient.calls < 3 {
+		t.Fatalf("did not continue polling after baseline: calls=%d", platformClient.calls)
 	}
 }
 
@@ -1210,5 +1255,92 @@ func TestFoldFactsKeepsHighValueEvidenceWhenHistoryGrows(t *testing.T) {
 		if !strings.Contains(folded, needle) {
 			t.Fatalf("folded facts missing %q: %s", needle, folded)
 		}
+	}
+}
+
+func TestWaitForInitialChallengesArmsAfterChangedStableList(t *testing.T) {
+	platformClient := &changingRoundPlatform{problems: []platform.Problem{{PID: "65711f4e2b1c3d4e5f607183", Title: "current", Score: 100}}}
+	m := &Machine{
+		Platform: platformClient,
+		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Cfg: MachineConfig{
+			RoundDuration:         10 * time.Minute,
+			ChallengePollInterval: time.Millisecond,
+			ChallengeConfirmPolls: 2,
+			ChallengeWaitTimeout:  time.Second,
+			ChallengeArmPolicy:    "on_change",
+		},
+	}
+	armed, err := m.waitForInitialChallenges(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !armed {
+		t.Fatal("changed stable list did not arm the round")
+	}
+	if platformClient.calls < 4 {
+		t.Fatalf("changed list was not confirmed twice: calls=%d", platformClient.calls)
+	}
+	if m.Cfg.RoundDeadline.IsZero() {
+		t.Fatal("round deadline was not armed after a confirmed round")
+	}
+	if len(m.listFingerprint) != 64 {
+		t.Fatalf("round fingerprint was not retained: %q", m.listFingerprint)
+	}
+}
+
+func TestWaitForInitialChallengesDoesNotArmStaleDebugRound(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Millisecond)
+	defer cancel()
+	platformClient := &staleRoundPlatform{}
+	m := &Machine{
+		Platform: platformClient,
+		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Cfg: MachineConfig{
+			RoundDuration:         10 * time.Minute,
+			ChallengePollInterval: time.Millisecond,
+			ChallengeConfirmPolls: 2,
+			ChallengeWaitTimeout:  time.Hour,
+			ChallengeArmPolicy:    "on_change",
+		},
+	}
+	armed, err := m.waitForInitialChallenges(ctx)
+	if armed {
+		t.Fatal("stale debug-period list armed a round")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("wait error = %v", err)
+	}
+	if platformClient.calls < 3 {
+		t.Fatalf("stale list stopped polling: calls=%d", platformClient.calls)
+	}
+}
+
+func TestChallengePollBudgetSwitchesToCooldownWithoutExit(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
+	defer cancel()
+	platformClient := &staleRoundPlatform{}
+	m := &Machine{
+		Platform: platformClient,
+		Logger:   slog.New(slog.NewTextHandler(io.Discard, nil)),
+		Cfg: MachineConfig{
+			RoundDuration:             10 * time.Minute,
+			ChallengePollInterval:     time.Millisecond,
+			ChallengeCooldownInterval: time.Millisecond,
+			ChallengeMaxPolls:         1,
+			ChallengeConfirmPolls:     2,
+			ChallengeWaitTimeout:      time.Hour,
+			ChallengeArmPolicy:        "on_change",
+		},
+	}
+	armed, err := m.waitForInitialChallenges(ctx)
+	if armed {
+		t.Fatal("poll budget exhaustion armed a round")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("cooldown wait exited with %v", err)
+	}
+	if m.challengePolls < 2 {
+		t.Fatalf("cooldown polling did not continue: polls=%d", m.challengePolls)
 	}
 }
