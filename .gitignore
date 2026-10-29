@@ -43,6 +43,12 @@ dist/
 scripts/fixtures/
 tools/opt/static-cli/
 
+# Migrated full-profile local dependencies and caches.
+node_modules/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
 # tools-install.sh caches and generated state.
 tools/downloads/
 tools/.build/

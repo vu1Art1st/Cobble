@@ -1,0 +1,82 @@
+schema_version: "1.0"
+server:
+  host: "127.0.0.1"
+  port: 8765
+  log_level: "info"
+  access_log: false
+storage:
+  data_root: "../data"
+  sqlite_path: "../data/cairnre.sqlite3"
+  migrations_path: "../migrations"
+  busy_timeout_ms: 5000
+  artifact_read_limit_bytes: 1048576
+  artifact_ingest_limit_bytes: 268435456
+  chunk_max_chars: 65536
+  search_default_limit: 20
+  search_max_limit: 100
+events:
+  keepalive_seconds: 15
+  retry_ms: 3000
+device:
+  adb_executable: "adb"
+  frida_executable: "frida"
+  frida_ps_executable: "frida-ps"
+  frida_server_path: "../runtime/device/frida-server-16.7.19-android-x86_64"
+  frida_templates_path: "frida-templates"
+  frida_templates_lock_path: "frida-templates.lock.json"
+  frida_expected_version: "16.7.19"
+  frida_server_sha256: "d27e9eba721e623e6b39186f98cf9f03f77be5ac0e3870edb158db62e24318eb"
+  default_serial: "127.0.0.1:16384"
+  adb_server_host: "127.0.0.1"
+  adb_server_port: 5037
+  emulator_host: "127.0.0.1"
+  emulator_port: 16384
+  frida_server_port: 47042
+  frida_session_ready_seconds: 2.0
+  frida_session_lease_seconds: 43200
+  frida_java_smoke_timeout_seconds: 10.0
+reverse:
+  jadx_executable: "jadx"
+  jadx_expected_version: "1.5.6"
+  jadx_max_source_bytes: 1048576
+tools:
+  catalog_path: "tools.yaml"
+  lock_path: "tools.lock.json"
+prompts:
+  templates_path: "../prompts/templates"
+  lock_path: "prompts.lock.json"
+context_policy:
+  policy_path: "context-policy.yaml"
+  lock_path: "context-policy.lock.json"
+automation:
+  shell:
+    enabled: true
+    executable: "/bin/bash"
+    mode: "posix"
+    max_timeout_ms: 30000
+  web:
+    enabled: true
+    allow_private: true
+    allow_public: false
+    max_response_bytes: 1048576
+    max_redirects: 5
+  subagent:
+    enabled: true
+    max_concurrent: 4
+    default_budget_tokens: 20000
+harness:
+  enabled: false
+  mode: "agent"
+  profile: "cairn-sdk"
+  patches:
+    - "../harness/patches/cairn-sdk-fake-provider.yml"
+  prompt_state_patch: "../harness/patches/cairn-prompt-state.yml"
+  dsh_home: "../runtime/dsh-home"
+  workspace: ".."
+  provider: "cairn-mock"
+  model: "cairn-mock"
+  reasoning_effort: null
+  max_tokens: 4096
+  initialize_timeout_seconds: 30
+  request_timeout_seconds: 600
+  shutdown_timeout_seconds: 5

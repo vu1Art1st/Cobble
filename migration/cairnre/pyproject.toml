@@ -1,0 +1,12 @@
+[project]
+name = "cairnre-workspace"
+version = "0.1.0"
+description = "CairnRE local CTF mobile reverse-engineering agent workspace"
+requires-python = ">=3.12,<3.13"
+dependencies = []
+
+[tool.uv]
+package = false
+
+[tool.uv.workspace]
+members = ["backend", "tools/frida"]

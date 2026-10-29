@@ -1,0 +1,155 @@
+"""Task, timeline, and SSE endpoints."""
+
+import asyncio
+from collections.abc import AsyncIterator
+from typing import Annotated
+
+from fastapi import APIRouter, Depends, Header, Query, Request, status
+from fastapi.responses import StreamingResponse
+from starlette.concurrency import run_in_threadpool
+
+from cobble.api.dependencies import (
+    get_event_settings,
+    get_task_catalog,
+    get_task_event_log,
+)
+from cobble.api.schemas.tasks import (
+    TaskCreateRequest,
+    TaskEventRecordView,
+    TaskEventResponse,
+    TaskResponse,
+    TimelineResponse,
+)
+from cobble.components.task_catalog import TaskCatalog
+from cobble.components.task_events import TaskEventLog
+from cobble.errors import InvalidRequestError
+from cobble.settings import EventStreamSettings
+
+router = APIRouter(prefix="/api/v1", tags=["tasks"])
+
+
+@router.post(
+    "/cases/{case_id}/tasks",
+    response_model=TaskResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def create_task(
+    case_id: str,
+    request: TaskCreateRequest,
+    catalog: Annotated[TaskCatalog, Depends(get_task_catalog)],
+) -> TaskResponse:
+    """Create a task in a case."""
+
+    return TaskResponse.from_record(catalog.create(case_id=case_id, goal=request.goal))
+
+
+@router.get("/tasks/{task_id}", response_model=TaskResponse)
+def get_task(
+    task_id: str,
+    catalog: Annotated[TaskCatalog, Depends(get_task_catalog)],
+) -> TaskResponse:
+    """Read one task."""
+
+    return TaskResponse.from_record(catalog.get(task_id))
+
+
+@router.get("/tasks/{task_id}/timeline", response_model=TimelineResponse)
+def get_timeline(
+    task_id: str,
+    catalog: Annotated[TaskCatalog, Depends(get_task_catalog)],
+    after_seq: int = Query(default=0, ge=0),
+    limit: int = Query(default=200, ge=1, le=500),
+) -> TimelineResponse:
+    """Read a task timeline after an optional sequence number."""
+
+    events = catalog.timeline(task_id=task_id, after_seq=after_seq, limit=limit)
+    return TimelineResponse(events=[TaskEventResponse.from_record(event) for event in events])
+
+
+@router.get("/tasks/{task_id}/events")
+async def stream_task_events(
+    task_id: str,
+    request: Request,
+    catalog: Annotated[TaskCatalog, Depends(get_task_catalog)],
+    event_log: Annotated[TaskEventLog, Depends(get_task_event_log)],
+    event_settings: Annotated[EventStreamSettings, Depends(get_event_settings)],
+    last_event_id: str | None = Header(default=None, alias="Last-Event-ID"),
+) -> StreamingResponse:
+    """Stream persisted task events and resume after Last-Event-ID."""
+
+    catalog.get(task_id)
+    last_seq = _parse_last_event_id(last_event_id)
+    stream = _event_stream(
+        request=request,
+        task_id=task_id,
+        last_seq=last_seq,
+        event_log=event_log,
+        event_settings=event_settings,
+    )
+    return StreamingResponse(
+        stream,
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+async def _event_stream(
+    *,
+    request: Request,
+    task_id: str,
+    last_seq: int,
+    event_log: TaskEventLog,
+    event_settings: EventStreamSettings,
+) -> AsyncIterator[str]:
+    yield f"retry: {event_settings.retry_ms}\n\n"
+    current_seq = last_seq
+    async with event_log.subscribe(task_id) as waiter:
+        while True:
+            if await request.is_disconnected():
+                return
+            records = await run_in_threadpool(
+                event_log.list_after,
+                task_id=task_id,
+                after_seq=current_seq,
+                limit=200,
+            )
+            if records:
+                for record in records:
+                    current_seq = record.seq
+                    yield _format_event(record)
+                continue
+            try:
+                await asyncio.wait_for(
+                    waiter.wait(),
+                    timeout=event_settings.keepalive_seconds,
+                )
+                waiter.clear()
+            except TimeoutError:
+                yield ": keepalive\n\n"
+
+
+def _parse_last_event_id(value: str | None) -> int:
+    if value is None or not value:
+        return 0
+    try:
+        sequence = int(value)
+    except ValueError as exc:
+        raise InvalidRequestError(
+            code="event.last_event_id_invalid",
+            message="Last-Event-ID must be a non-negative integer",
+        ) from exc
+    if sequence < 0:
+        raise InvalidRequestError(
+            code="event.last_event_id_invalid",
+            message="Last-Event-ID must be a non-negative integer",
+        )
+    return sequence
+
+
+def _format_event(record: TaskEventRecordView) -> str:
+    payload = TaskEventResponse.from_record(record)
+    return f"id: {record.seq}\nevent: {record.kind}\ndata: {payload.model_dump_json()}\n\n"

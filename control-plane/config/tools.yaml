@@ -1,0 +1,168 @@
+schema_version: '1.0'
+catalog_version: 2026-10-29.1
+limits:
+  summary_chars: 1500
+  preview_lines: 20
+  preview_bytes: 4096
+  default_timeout_ms: 30000
+  max_timeout_ms: 300000
+  max_output_bytes: 1048576
+tools:
+  case:
+    actions:
+      status:
+        risk: r0
+        lane: evidence
+        writer: false
+        idempotent: true
+        arguments_model: empty
+        timeout_ms: 5000
+  device:
+    actions:
+      info:
+        risk: r1
+        lane: device
+        writer: false
+        idempotent: true
+        arguments_model: device_info
+        timeout_ms: 15000
+      install:
+        risk: r2
+        lane: device
+        writer: true
+        idempotent: true
+        arguments_model: device_install
+        timeout_ms: 120000
+  frida:
+    actions:
+      preflight:
+        risk: r1
+        lane: device
+        writer: false
+        idempotent: true
+        arguments_model: frida_preflight
+        timeout_ms: 30000
+      start:
+        risk: r2
+        lane: device
+        writer: true
+        idempotent: true
+        arguments_model: frida_start
+        timeout_ms: 60000
+      ps:
+        risk: r1
+        lane: device
+        writer: false
+        idempotent: true
+        arguments_model: frida_ps
+        timeout_ms: 30000
+      spawn:
+        risk: r2
+        lane: device
+        writer: true
+        idempotent: true
+        arguments_model: frida_spawn
+        timeout_ms: 60000
+      spawn_template:
+        risk: r2
+        lane: device
+        writer: true
+        idempotent: true
+        arguments_model: frida_spawn_template
+        timeout_ms: 60000
+      attach:
+        risk: r2
+        lane: device
+        writer: true
+        idempotent: true
+        arguments_model: frida_attach
+        timeout_ms: 60000
+      stop:
+        risk: r2
+        lane: device
+        writer: false
+        idempotent: true
+        arguments_model: frida_stop
+        timeout_ms: 30000
+      session:
+        risk: r1
+        lane: device
+        writer: false
+        idempotent: true
+        arguments_model: frida_session
+        timeout_ms: 15000
+      java_smoke:
+        risk: r2
+        lane: device
+        writer: true
+        idempotent: true
+        arguments_model: frida_java_smoke
+        timeout_ms: 60000
+  reverse:
+    actions:
+      jadx_class:
+        risk: r0
+        lane: static
+        writer: false
+        idempotent: true
+        arguments_model: jadx_class
+        timeout_ms: 30000
+  network:
+    actions:
+      summary:
+        risk: r0
+        lane: network
+        writer: false
+        idempotent: true
+        arguments_model: network_summary
+        timeout_ms: 30000
+  evidence:
+    actions:
+      search:
+        risk: r0
+        lane: evidence
+        writer: false
+        idempotent: true
+        arguments_model: evidence_search
+        timeout_ms: 15000
+  shell:
+    actions:
+      run:
+        risk: r3
+        lane: process
+        writer: true
+        idempotent: true
+        arguments_model: shell_run
+        timeout_ms: 30000
+  web:
+    actions:
+      fetch:
+        risk: r2
+        lane: network
+        writer: false
+        idempotent: true
+        arguments_model: web_fetch
+        timeout_ms: 30000
+  subagent:
+    actions:
+      spawn:
+        risk: r2
+        lane: static
+        writer: false
+        idempotent: true
+        arguments_model: subagent_spawn
+        timeout_ms: 15000
+      status:
+        risk: r0
+        lane: static
+        writer: false
+        idempotent: true
+        arguments_model: subagent_status
+        timeout_ms: 5000
+      cancel:
+        risk: r1
+        lane: static
+        writer: false
+        idempotent: true
+        arguments_model: subagent_cancel
+        timeout_ms: 5000

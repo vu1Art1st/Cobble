@@ -1,0 +1,44 @@
+- id: llm-deepseek
+  disabled: true
+
+- id: persistent-pwsh
+  disabled: true
+
+- id: persistent-bash
+  disabled: true
+
+- id: tool-working-directory
+  disabled: true
+
+- id: sessions
+  config:
+    root: !!js dshHomePath('sessions')
+    compression: zstd
+
+- insert:
+    - id: llm-pi-ai
+      name: '@deepseek-ai/dsh-llm-pi-ai'
+      config:
+        providers:
+          local-strata:
+            displayName: Strata Local
+            api: openai-responses
+            baseURL: !!js process.env.CAIRN_STRATA_BASE_URL ?? 'http://127.0.0.1:8080/v1'
+            apiKeyEnv: CAIRN_STRATA_API_KEY
+            defaultContextWindow: 32768
+            defaultMaxTokens: 4096
+            defaultInput:
+              - text
+            models:
+              - id: strata
+                name: Qwen3.8-Flash-Next IQ3_XXS
+                contextWindow: 32768
+                maxTokens: 4096
+                reasoningEfforts:
+                  minimal: none
+                  low: low
+                  medium: medium
+                  high: high
+            retryPolicy:
+              mode: normal
+              maxRetries: 0

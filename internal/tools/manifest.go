@@ -92,6 +92,21 @@ func validateInputSchema(t Tool) error {
 	return nil
 }
 
+// Filter returns a manifest containing only the named tool namespaces.
+func (m *Manifest) Filter(names []string) *Manifest {
+	allowed := make(map[string]bool, len(names))
+	for _, name := range names {
+		allowed[name] = true
+	}
+	filtered := &Manifest{Version: m.Version}
+	for _, tool := range m.Tools {
+		if allowed[tool.Name] {
+			filtered.Tools = append(filtered.Tools, tool)
+		}
+	}
+	return filtered
+}
+
 // Lookup finds a tool by name.
 func (m *Manifest) Lookup(name string) (Tool, bool) {
 	for _, t := range m.Tools {

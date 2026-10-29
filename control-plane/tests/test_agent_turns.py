@@ -1,0 +1,757 @@
+import json
+import sqlite3
+import time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+from threading import Lock
+from types import SimpleNamespace
+
+import pytest
+from deepseek_harness.errors import HarnessError
+from fastapi.testclient import TestClient
+
+from cobble.app import create_app
+from cobble.components.harness_control import HarnessControl
+from cobble.errors import DshRuntimeError
+from cobble.harness.dsh_runtime import DshRuntimeAdapter, DshRuntimeConfig
+from cobble.prompts.registry import PromptRole
+from cobble.settings import HarnessSettings, SettingsStore
+from cobble.storage.database import SqliteDatabase
+from cobble.tools.contracts import ToolExecutionOutput
+
+
+class AgentFakeHarness:
+    def __init__(
+        self,
+        *,
+        fail_start: bool = False,
+        fail_run: bool = False,
+        run_delay_seconds: float = 0,
+        responses: tuple[str, ...] = (),
+    ) -> None:
+        self.fail_start = fail_start
+        self.fail_run = fail_run
+        self.run_delay_seconds = run_delay_seconds
+        self.responses = list(responses)
+        self.run_count = 0
+        self.resumed: list[str] = []
+        self._lock = Lock()
+        self._active_runs = 0
+        self.max_active_runs = 0
+
+    def start(self) -> None:
+        if self.fail_start:
+            raise HarnessError("fake start failed")
+
+    def close(self) -> None:
+        return None
+
+    def run(
+        self,
+        input: str | list[dict[str, object]],
+        *,
+        session_id: str | None = None,
+        on_notification: object = None,
+    ) -> object:
+        del input, on_notification
+        with self._lock:
+            self.run_count += 1
+            self._active_runs += 1
+            self.max_active_runs = max(self.max_active_runs, self._active_runs)
+        try:
+            if self.run_delay_seconds:
+                time.sleep(self.run_delay_seconds)
+            if self.fail_run:
+                raise HarnessError("fake turn failed")
+            response = self.responses.pop(0) if self.responses else "CAIRN_AGENT_TURN_OK"
+            return SimpleNamespace(
+                session_id=session_id or "session-generated",
+                final_response=response,
+                finish_reason="stop",
+                events=[
+                    {
+                        "type": "assistant/message",
+                        "seq": 0,
+                        "data": {
+                            "message": {"role": "assistant", "content": []},
+                            "usage": {
+                                "inputTokens": 10,
+                                "outputTokens": 5,
+                                "totalTokens": 15,
+                                "cacheReadTokens": 2,
+                                "cacheWriteTokens": 1,
+                                "reasoningTokens": 0,
+                            },
+                        },
+                    },
+                    {"type": "turn/end", "seq": 1},
+                ],
+                notifications=[SimpleNamespace(method="session.status")],
+            )
+        finally:
+            with self._lock:
+                self._active_runs -= 1
+
+    def resume_session(self, session_id: str) -> object:
+        self.resumed.append(session_id)
+        return SimpleNamespace(session_id=session_id)
+
+
+class FailingMirror:
+    def mirror_if_present(self, session_id: str) -> object:
+        del session_id
+        raise DshRuntimeError(
+            "fake mirror failed",
+            code="model.session_mirror_read_failed",
+            retryable=False,
+        )
+
+
+class InstallHandler:
+    def execute(
+        self,
+        *,
+        request: object,
+        definition: object,
+        arguments: object,
+        run_id: str,
+    ) -> ToolExecutionOutput:
+        del request, definition, arguments, run_id
+        return ToolExecutionOutput(
+            summary="Test install completed",
+            facts={"installed": True},
+            raw_output=b'{"installed":true}',
+            raw_mime_type="application/json",
+            preview=("installed: true",),
+        )
+
+
+def _control(
+    work_tmp_path: Path,
+    fake: AgentFakeHarness,
+    *,
+    mode: str = "agent",
+) -> HarnessControl:
+    dsh_home = work_tmp_path / "agent-dsh-home"
+    workspace = work_tmp_path / "agent-workspace"
+    dsh_home.mkdir(exist_ok=True)
+    workspace.mkdir(exist_ok=True)
+    patch = work_tmp_path / "agent-fake.yml"
+    patch.write_text("[]\n", encoding="utf-8")
+    state_patch = work_tmp_path / "agent-prompt-state.yml"
+    state_patch.write_text("[]\n", encoding="utf-8")
+    settings = HarnessSettings(
+        enabled=True,
+        mode=mode,
+        profile="cairn-sdk",
+        patches=(patch,),
+        prompt_state_patch=state_patch,
+        dsh_home=dsh_home,
+        workspace=workspace,
+        provider="cairn-mock",
+        model="cairn-mock",
+        reasoning_effort=None,
+        max_tokens=4096,
+        initialize_timeout_seconds=30,
+        request_timeout_seconds=60,
+        shutdown_timeout_seconds=5,
+    )
+    adapter = DshRuntimeAdapter(
+        DshRuntimeConfig(
+            profile=settings.profile,
+            patches=settings.effective_patches,
+            dsh_home=settings.dsh_home,
+            workspace=settings.workspace,
+            provider=settings.provider,
+            model=settings.model,
+            reasoning_effort=settings.reasoning_effort,
+            max_tokens=settings.max_tokens,
+            initialize_timeout_seconds=settings.initialize_timeout_seconds,
+            request_timeout_seconds=settings.request_timeout_seconds,
+            shutdown_timeout_seconds=settings.shutdown_timeout_seconds,
+        ),
+        harness_factory=lambda _: fake,
+    )
+    return HarnessControl(settings=settings, adapter=adapter)
+
+
+def _create_task(client: TestClient, name: str) -> tuple[str, str]:
+    case = client.post(
+        "/api/v1/cases",
+        json={"name": name, "scope": "Local CTF only"},
+    ).json()
+    task = client.post(
+        f"/api/v1/cases/{case['id']}/tasks",
+        json={"goal": "Analyze the local sample"},
+    ).json()
+    return str(case["id"]), str(task["id"])
+
+
+def test_agent_turn_binds_and_reuses_immutable_session(
+    settings_store: SettingsStore,
+    work_tmp_path: Path,
+) -> None:
+    fake = AgentFakeHarness()
+    app = create_app(
+        settings_store,
+        harness_control_override=_control(work_tmp_path, fake),
+    )
+    with TestClient(app) as client:
+        case_id, task_id = _create_task(client, "Agent binding")
+        first = client.post(
+            f"/api/v1/tasks/{task_id}/turns",
+            json={"role": "planner", "user_request": "Plan the first read-only step"},
+        )
+        cancelled = client.post("/api/v1/harness/cancel")
+        second = client.post(
+            f"/api/v1/tasks/{task_id}/turns",
+            json={
+                "role": "planner",
+                "user_request": "Inspect the verifier",
+                "session_id": first.json()["session_id"],
+            },
+        )
+        manual = client.post(f"/api/v1/tasks/{task_id}/checkpoints")
+        checkpoints = client.get(f"/api/v1/tasks/{task_id}/checkpoints").json()["checkpoints"]
+        other_case_id, other_task_id = _create_task(client, "Other case")
+        mismatch = client.post(
+            f"/api/v1/tasks/{other_task_id}/turns",
+            json={
+                "role": "planner",
+                "user_request": "Cross-case attempt",
+                "session_id": first.json()["session_id"],
+            },
+        )
+        timeline = client.get(f"/api/v1/tasks/{task_id}/timeline").json()["events"]
+        verification = client.get(f"/api/v1/audit/cases/{case_id}/verify").json()
+        usage = client.get("/api/v1/usage/summary", params={"case_id": case_id}).json()
+        call = client.get(f"/api/v1/llm/calls/{first.json()['llm_call_id']}").json()
+        database: SqliteDatabase = app.state.database
+        with database.connect() as connection:
+            session_row = connection.execute(
+                "SELECT status, case_id, task_id, role, last_context_plan_id "
+                "FROM agent_sessions WHERE id = ?",
+                (first.json()["session_id"],),
+            ).fetchone()
+        with pytest.raises(sqlite3.IntegrityError), database.connect() as connection:
+            connection.execute(
+                "UPDATE task_checkpoints SET reason = 'manual' WHERE task_id = ?",
+                (task_id,),
+            )
+
+    assert first.status_code == 200
+    assert cancelled.status_code == 200
+    assert cancelled.json()["running"] is False
+    assert second.status_code == 200
+    assert first.json()["session_status"] == "completed"
+    assert first.json()["task_status"] == "planning"
+    assert first.json()["checkpoint_generation"] == 1
+    assert second.json()["session_id"] == first.json()["session_id"]
+    assert second.json()["context_plan_id"] != first.json()["context_plan_id"]
+    assert second.json()["checkpoint_generation"] == 2
+    assert manual.status_code == 201
+    assert manual.json()["generation"] == 3
+    assert [item["reason"] for item in checkpoints] == ["manual", "turn", "turn"]
+    assert fake.resumed == [first.json()["session_id"]]
+    assert mismatch.status_code == 400
+    assert mismatch.json()["error"]["code"] == "agent.session_binding_mismatch"
+    assert session_row is not None
+    assert session_row["status"] == "completed"
+    assert session_row["case_id"] == case_id
+    assert session_row["task_id"] == task_id
+    assert session_row["role"] == "planner"
+    assert session_row["last_context_plan_id"] == second.json()["context_plan_id"]
+    assert [event["kind"] for event in timeline].count("llm.call.started") == 2
+    assert [event["kind"] for event in timeline].count("llm.call.finished") == 2
+    assert [event["kind"] for event in timeline].count("checkpoint.created") == 3
+    assert verification["ok"] is True
+    assert usage["call_count"] == 2
+    assert usage["attempt_count"] == 2
+    assert usage["input_tokens"] == 20
+    assert usage["output_tokens"] == 10
+    assert usage["total_tokens"] == 30
+    assert usage["incomplete_usage_calls"] == 0
+    assert call["usage_source"] == "provider"
+    assert call["cache_read_tokens"] == 2
+    assert other_case_id != case_id
+
+
+def test_agent_turn_requires_agent_mode(
+    settings_store: SettingsStore,
+    work_tmp_path: Path,
+) -> None:
+    fake = AgentFakeHarness()
+    app = create_app(
+        settings_store,
+        harness_control_override=_control(work_tmp_path, fake, mode="diagnostic"),
+    )
+    with TestClient(app) as client:
+        _, task_id = _create_task(client, "Diagnostic mode")
+        response = client.post(
+            f"/api/v1/tasks/{task_id}/turns",
+            json={"role": "planner", "user_request": "Do not run"},
+        )
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "harness.mode_agent_required"
+    assert fake.run_count == 0
+
+
+def test_agent_wrap_up_completes_task_with_reporter_session(
+    settings_store: SettingsStore,
+    work_tmp_path: Path,
+) -> None:
+    fake = AgentFakeHarness()
+    app = create_app(
+        settings_store,
+        harness_control_override=_control(work_tmp_path, fake),
+    )
+    with TestClient(app) as client:
+        case_id, task_id = _create_task(client, "Wrap-up agent")
+        planner_turn = client.post(
+            f"/api/v1/tasks/{task_id}/turns",
+            json={"role": "planner", "user_request": "Plan the local analysis"},
+        )
+        wrapped = client.post(
+            f"/api/v1/tasks/{task_id}/wrap-up",
+            json={"user_request": "Write the final verified report"},
+        )
+        task = client.get(f"/api/v1/tasks/{task_id}").json()
+        checkpoints = client.get(f"/api/v1/tasks/{task_id}/checkpoints").json()["checkpoints"]
+        verification = client.get(f"/api/v1/audit/cases/{case_id}/verify").json()
+
+    assert planner_turn.status_code == 200
+    assert wrapped.status_code == 200
+    assert wrapped.json()["role"] == "reporter"
+    assert wrapped.json()["task_status"] == "done"
+    assert wrapped.json()["session_id"] != planner_turn.json()["session_id"]
+    assert wrapped.json()["checkpoint_generation"] == 2
+    assert task["status"] == "done"
+    assert [item["reason"] for item in checkpoints] == ["wrap_up", "turn"]
+    assert verification["ok"] is True
+
+
+def test_blocked_agent_turn_does_not_create_session(
+    settings_store: SettingsStore,
+    work_tmp_path: Path,
+) -> None:
+    fake = AgentFakeHarness()
+    app = create_app(
+        settings_store,
+        harness_control_override=_control(work_tmp_path, fake),
+    )
+    with TestClient(app) as client:
+        _, task_id = _create_task(client, "Blocked agent")
+        response = client.post(
+            f"/api/v1/tasks/{task_id}/turns",
+            json={"role": "planner", "user_request": "阻" * 27_000},
+        )
+        task_after = client.get(f"/api/v1/tasks/{task_id}").json()
+        checkpoint = client.get(f"/api/v1/tasks/{task_id}/checkpoints").json()["checkpoints"][0]
+        recovered = client.post(f"/api/v1/tasks/{task_id}/recover")
+        database: SqliteDatabase = app.state.database
+        with database.connect() as connection:
+            count = connection.execute(
+                "SELECT COUNT(*) AS count FROM agent_sessions WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+
+    assert response.status_code == 413
+    assert response.json()["error"]["code"] == "context.plan_blocked"
+    assert task_after["status"] == "paused"
+    assert checkpoint["reason"] == "context_blocked"
+    assert recovered.status_code == 200
+    assert recovered.json()["status"] == "planning"
+    assert recovered.json()["latest_checkpoint"]["id"] == checkpoint["id"]
+    assert fake.run_count == 0
+    assert count is not None and count["count"] == 0
+
+
+def test_startup_marks_active_task_interrupted(
+    settings_store: SettingsStore,
+) -> None:
+    first_app = create_app(settings_store)
+    with TestClient(first_app) as client:
+        case_id, task_id = _create_task(client, "Restart recovery")
+        database: SqliteDatabase = first_app.state.database
+        with database.connect() as connection:
+            connection.execute(
+                "UPDATE tasks SET status = 'executing' WHERE id = ?",
+                (task_id,),
+            )
+
+    restarted_app = create_app(settings_store)
+    with TestClient(restarted_app) as client:
+        task = client.get(f"/api/v1/tasks/{task_id}").json()
+        timeline = client.get(f"/api/v1/tasks/{task_id}/timeline").json()["events"]
+        verification = client.get(f"/api/v1/audit/cases/{case_id}/verify").json()
+
+    assert task["status"] == "interrupted"
+    assert any(event["kind"] == "task.interrupted" for event in timeline)
+    assert verification["ok"] is True
+
+
+def test_agent_turn_failure_marks_session_interrupted(
+    settings_store: SettingsStore,
+    work_tmp_path: Path,
+) -> None:
+    fake = AgentFakeHarness(fail_run=True)
+    app = create_app(
+        settings_store,
+        harness_control_override=_control(work_tmp_path, fake),
+    )
+    with TestClient(app) as client:
+        _, task_id = _create_task(client, "Failed agent")
+        response = client.post(
+            f"/api/v1/tasks/{task_id}/turns",
+            json={"role": "planner", "user_request": "Trigger a fake failure"},
+        )
+        database: SqliteDatabase = app.state.database
+        with database.connect() as connection:
+            row = connection.execute(
+                "SELECT status, case_id FROM agent_sessions WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+        usage = client.get(
+            "/api/v1/usage/summary",
+            params={"case_id": row["case_id"] if row else ""},
+        )
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "model.runtime_turn_failed"
+    assert row is not None and row["status"] == "interrupted"
+    assert usage.status_code == 200
+    assert usage.json()["failed_calls"] == 1
+    assert usage.json()["incomplete_usage_calls"] == 1
+
+
+def test_agent_turn_start_failure_marks_session_failed(
+    settings_store: SettingsStore,
+    work_tmp_path: Path,
+) -> None:
+    fake = AgentFakeHarness(fail_start=True)
+    app = create_app(
+        settings_store,
+        harness_control_override=_control(work_tmp_path, fake),
+    )
+    with TestClient(app) as client:
+        _, task_id = _create_task(client, "Startup failed agent")
+        response = client.post(
+            f"/api/v1/tasks/{task_id}/turns",
+            json={"role": "planner", "user_request": "Trigger startup failure"},
+        )
+        database: SqliteDatabase = app.state.database
+        with database.connect() as connection:
+            row = connection.execute(
+                "SELECT status, case_id FROM agent_sessions WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+        usage = client.get(
+            "/api/v1/usage/summary",
+            params={"case_id": row["case_id"] if row else ""},
+        )
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "model.runtime_unavailable"
+    assert row is not None and row["status"] == "failed"
+    assert usage.json()["failed_calls"] == 1
+
+
+def test_agent_turn_mirror_failure_marks_session_interrupted(
+    settings_store: SettingsStore,
+    work_tmp_path: Path,
+) -> None:
+    fake = AgentFakeHarness()
+    app = create_app(
+        settings_store,
+        harness_control_override=_control(work_tmp_path, fake),
+        session_mirror_override=FailingMirror(),  # type: ignore[arg-type]
+    )
+    with TestClient(app) as client:
+        _, task_id = _create_task(client, "Mirror failed agent")
+        response = client.post(
+            f"/api/v1/tasks/{task_id}/turns",
+            json={"role": "planner", "user_request": "Trigger mirror failure"},
+        )
+        database: SqliteDatabase = app.state.database
+        with database.connect() as connection:
+            row = connection.execute(
+                "SELECT status FROM agent_sessions WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "model.session_mirror_read_failed"
+    assert row is not None and row["status"] == "interrupted"
+
+
+def test_agent_turns_are_serialized(
+    settings_store: SettingsStore,
+    work_tmp_path: Path,
+) -> None:
+    fake = AgentFakeHarness(run_delay_seconds=0.05)
+    app = create_app(
+        settings_store,
+        harness_control_override=_control(work_tmp_path, fake),
+    )
+    with TestClient(app) as client:
+        _, task_id = _create_task(client, "Serialized agent")
+        coordinator = app.state.agent_turn_coordinator
+
+        def run_turn(index: int) -> str:
+            result = coordinator.run(
+                task_id=task_id,
+                role=PromptRole.planner,
+                user_request=f"Serialized request {index}",
+            )
+            return result.session.id
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            session_ids = list(executor.map(run_turn, (1, 2)))
+
+    assert fake.run_count == 2
+    assert fake.max_active_runs == 1
+    assert len(set(session_ids)) == 2
+
+
+def test_agent_orchestrator_executes_valid_intent_and_worker_turn(
+    settings_store: SettingsStore,
+    work_tmp_path: Path,
+) -> None:
+    plan = json.dumps(
+        {
+            "intents": [
+                {
+                    "tool": "case",
+                    "action": "status",
+                    "arguments": {},
+                    "reason": "Confirm the local case before further work",
+                }
+            ]
+        }
+    )
+    fake = AgentFakeHarness(responses=(plan, "CAIRN_WORKER_SUMMARY"))
+    app = create_app(
+        settings_store,
+        harness_control_override=_control(work_tmp_path, fake),
+    )
+    with TestClient(app) as client:
+        case_id, task_id = _create_task(client, "Intent loop")
+        response = client.post(
+            f"/api/v1/tasks/{task_id}/orchestrate",
+            json={"user_request": "Plan one local status intent", "max_intents": 2},
+        )
+        usage = client.get("/api/v1/usage/summary", params={"case_id": case_id}).json()
+        checkpoints = client.get(f"/api/v1/tasks/{task_id}/checkpoints").json()["checkpoints"]
+        database: SqliteDatabase = app.state.database
+        with database.connect() as connection:
+            intent = connection.execute(
+                "SELECT status, tool_run_id, worker_session_id, worker_summary "
+                "FROM task_intents WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+
+    assert response.status_code == 200
+    body = response.json()
+    assert body["status"] == "completed"
+    assert body["task_status"] == "planning"
+    assert body["outcomes"][0]["intent"]["tool"] == "case"
+    assert body["outcomes"][0]["tool_status"] == "completed"
+    assert body["outcomes"][0]["worker_call_id"] is not None
+    assert intent is not None
+    assert intent["status"] == "completed"
+    assert intent["tool_run_id"] is not None
+    assert intent["worker_session_id"] is not None
+    assert intent["worker_summary"] == "CAIRN_WORKER_SUMMARY"
+    assert usage["call_count"] == 2
+    assert usage["attempt_count"] == 2
+    assert "intent" in [item["reason"] for item in checkpoints]
+
+
+def test_agent_orchestrator_stops_on_approval_required_intent(
+    settings_store: SettingsStore,
+    work_tmp_path: Path,
+) -> None:
+    plan = json.dumps(
+        {
+            "intents": [
+                {
+                    "tool": "device",
+                    "action": "install",
+                    "arguments": {
+                        "artifact_id": "art_0123456789abcdef0123456789abcdef",
+                        "serial": "127.0.0.1:16384",
+                    },
+                    "reason": "Install the authorized APK",
+                }
+            ]
+        }
+    )
+    fake = AgentFakeHarness(responses=(plan,))
+    app = create_app(
+        settings_store,
+        harness_control_override=_control(work_tmp_path, fake),
+    )
+    with TestClient(app) as client:
+        _, task_id = _create_task(client, "Intent approval")
+        response = client.post(
+            f"/api/v1/tasks/{task_id}/orchestrate",
+            json={"user_request": "Request the install intent"},
+        )
+        task = client.get(f"/api/v1/tasks/{task_id}").json()
+        database: SqliteDatabase = app.state.database
+        with database.connect() as connection:
+            intent = connection.execute(
+                "SELECT status, tool_run_id FROM task_intents WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+
+    assert response.status_code == 200
+    assert response.json()["status"] == "awaiting_approval"
+    assert task["status"] == "paused"
+    assert intent is not None
+    assert intent["status"] == "awaiting_approval"
+    assert intent["tool_run_id"] is not None
+
+
+def test_approval_auto_resumes_and_continues_pending_intents(
+    settings_store: SettingsStore,
+    work_tmp_path: Path,
+) -> None:
+    plan = json.dumps(
+        {
+            "intents": [
+                {
+                    "tool": "device",
+                    "action": "install",
+                    "arguments": {
+                        "artifact_id": "art_0123456789abcdef0123456789abcdef",
+                        "serial": "127.0.0.1:16384",
+                    },
+                    "reason": "Install the authorized APK",
+                },
+                {
+                    "tool": "case",
+                    "action": "status",
+                    "arguments": {},
+                    "reason": "Confirm the case after install",
+                },
+            ]
+        }
+    )
+    fake = AgentFakeHarness(responses=(plan,))
+    app = create_app(
+        settings_store,
+        harness_control_override=_control(work_tmp_path, fake),
+    )
+    app.state.tool_broker._handlers[("device", "install")] = InstallHandler()
+    with TestClient(app) as client:
+        case_id, task_id = _create_task(client, "Approval resume")
+        initial = client.post(
+            f"/api/v1/tasks/{task_id}/orchestrate",
+            json={"user_request": "Install then confirm case status", "max_intents": 2},
+        )
+        pending = client.get(
+            "/api/v1/approvals",
+            params={"case_id": case_id, "status": "pending"},
+        ).json()["approvals"][0]
+        decision = client.post(
+            f"/api/v1/approvals/{pending['id']}/decision",
+            json={
+                "decision": "approved",
+                "actor": "local-operator",
+                "reason": "Authorized local CTF install",
+            },
+        )
+        intents = client.get(f"/api/v1/tasks/{task_id}/intents").json()["intents"]
+        task = client.get(f"/api/v1/tasks/{task_id}").json()
+        usage = client.get("/api/v1/usage/summary", params={"case_id": case_id}).json()
+
+    assert initial.status_code == 200
+    assert initial.json()["status"] == "awaiting_approval"
+    assert decision.status_code == 200
+    assert [item["status"] for item in intents] == ["completed", "completed"]
+    assert task["status"] == "planning"
+    assert usage["call_count"] == 3
+    assert usage["attempt_count"] == 3
+
+
+def test_approval_rejection_marks_intent_failed_without_worker_turn(
+    settings_store: SettingsStore,
+    work_tmp_path: Path,
+) -> None:
+    plan = json.dumps(
+        {
+            "intents": [
+                {
+                    "tool": "device",
+                    "action": "install",
+                    "arguments": {
+                        "artifact_id": "art_0123456789abcdef0123456789abcdef",
+                        "serial": "127.0.0.1:16384",
+                    },
+                    "reason": "Install the authorized APK",
+                }
+            ]
+        }
+    )
+    fake = AgentFakeHarness(responses=(plan,))
+    app = create_app(
+        settings_store,
+        harness_control_override=_control(work_tmp_path, fake),
+    )
+    with TestClient(app) as client:
+        case_id, task_id = _create_task(client, "Approval rejection")
+        client.post(
+            f"/api/v1/tasks/{task_id}/orchestrate",
+            json={"user_request": "Request install"},
+        )
+        pending = client.get(
+            "/api/v1/approvals",
+            params={"case_id": case_id, "status": "pending"},
+        ).json()["approvals"][0]
+        decision = client.post(
+            f"/api/v1/approvals/{pending['id']}/decision",
+            json={
+                "decision": "rejected",
+                "actor": "local-operator",
+                "reason": "Install is not necessary",
+            },
+        )
+        intents = client.get(f"/api/v1/tasks/{task_id}/intents").json()["intents"]
+        task = client.get(f"/api/v1/tasks/{task_id}").json()
+        usage = client.get("/api/v1/usage/summary", params={"case_id": case_id}).json()
+
+    assert decision.status_code == 200
+    assert intents[0]["status"] == "failed"
+    assert intents[0]["worker_session_id"] is None
+    assert intents[0]["error_code"] == "approval.rejected"
+    assert task["status"] == "planning"
+    assert usage["call_count"] == 1
+
+
+def test_agent_orchestrator_rejects_invalid_planner_output_before_tools(
+    settings_store: SettingsStore,
+    work_tmp_path: Path,
+) -> None:
+    fake = AgentFakeHarness(responses=('{"intents":[{"tool":"shell"}]}',))
+    app = create_app(
+        settings_store,
+        harness_control_override=_control(work_tmp_path, fake),
+    )
+    with TestClient(app) as client:
+        _, task_id = _create_task(client, "Invalid plan")
+        response = client.post(
+            f"/api/v1/tasks/{task_id}/orchestrate",
+            json={"user_request": "Return an invalid plan"},
+        )
+        database: SqliteDatabase = app.state.database
+        with database.connect() as connection:
+            count = connection.execute(
+                "SELECT COUNT(*) AS count FROM task_intents WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "agent.planner_output_invalid"
+    assert count is not None and count["count"] == 0

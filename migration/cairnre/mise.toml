@@ -1,0 +1,112 @@
+[tools]
+python = "3.12"
+node = "24.16.0"
+pnpm = "11.6.0"
+java = "liberica17-full-jdk"
+
+[env]
+UV_CACHE_DIR = "{{env.TEMP}}/cairnre-uv-cache"
+UV_PYTHON_INSTALL_DIR = "{{config_root}}/.runtime/python"
+UV_LINK_MODE = "copy"
+
+[tasks.install]
+description = "Install mise tools and synchronize the uv workspace"
+run = [
+  "mise install",
+  "uv sync --all-packages",
+  "pnpm install --frozen-lockfile",
+  "pnpm --dir frontend install --frozen-lockfile",
+  "pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/dsh-profiles.ps1 -Install",
+]
+
+[tasks.sync]
+description = "Synchronize Python dependencies from uv.lock"
+run = [
+  "uv sync --all-packages --locked",
+  "pnpm install --frozen-lockfile",
+  "pnpm --dir frontend install --frozen-lockfile",
+  "pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/dsh-profiles.ps1 -Install",
+]
+
+[tasks.harness-check]
+description = "Verify local DSH, pi-ai, and fake-provider locks"
+run = "pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/verify-harness-manifest.ps1"
+
+[tasks.frida-check]
+description = "Verify Frida workspace, CLI, Python packages, and Android server lock"
+run = "pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/verify-frida-manifest.ps1"
+
+[tasks.prompt-plugin-test]
+description = "Run local DSH Prompt plugin hash and registration tests"
+run = "mise exec -- pnpm --dir harness/plugins/cairn-prompt test"
+
+[tasks.dsh-spike]
+description = "Run deterministic DSH fake-provider success, cancel, and resume checks"
+run = "pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/dsh-spike-check.ps1"
+
+[tasks.dsh-prompt-plugin-smoke]
+description = "Verify CairnRE PromptSection and PromptContext in a fake-provider DSH Session"
+run = "pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/dsh-prompt-plugin-smoke.ps1"
+
+[tasks.dsh-agent-turn-smoke]
+description = "Verify mode-gated Agent turn, Prompt state, DSH turn, and Session mirror"
+run = "pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/dsh-agent-turn-smoke.ps1"
+
+[tasks.dsh-intent-loop-smoke]
+description = "Verify planner intent, ToolBroker execution, worker turn, and Usage Ledger"
+run = "pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/dsh-intent-loop-smoke.ps1"
+
+[tasks.dsh-python-smoke]
+description = "Run the official Python DSH SDK and CairnRE adapter fake-provider smoke"
+run = "pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/dsh-python-sdk-smoke.ps1"
+
+[tasks.dsh-control-api-smoke]
+description = "Run the FastAPI-managed DSH start, turn, cancel, and restart smoke"
+run = "pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/dsh-control-api-smoke.ps1"
+
+[tasks.strata-smoke]
+description = "Run one real DSH turn through the local Strata provider"
+run = "pwsh -NoProfile -ExecutionPolicy Bypass -File ./scripts/strata-smoke.ps1"
+
+[tasks.dev]
+description = "Run the CairnRE API on loopback"
+run = "uv run --package cairnre-backend cairn-api"
+
+[tasks.dev-frontend]
+description = "Run the CairnRE frontend dev server"
+run = "mise exec -- pnpm --dir frontend dev"
+
+[tasks.dev-reload]
+description = "Run the CairnRE API with local file reload"
+run = "uv run --package cairnre-backend cairn-api --reload"
+
+[tasks.test]
+description = "Run backend tests"
+run = "uv run --package cairnre-backend pytest backend/tests"
+
+[tasks.lint]
+description = "Run Ruff checks and formatting verification"
+run = [
+  "uv run --package cairnre-backend ruff check backend",
+  "uv run --package cairnre-backend ruff format --check backend",
+]
+
+[tasks.typecheck]
+description = "Run mypy against backend source"
+run = "uv run --package cairnre-backend mypy backend/src"
+
+[tasks.frontend-typecheck]
+description = "Run TypeScript strict checks for the CairnRE frontend"
+run = "mise exec -- pnpm --dir frontend typecheck"
+
+[tasks.frontend-test]
+description = "Run CairnRE frontend unit tests"
+run = "mise exec -- pnpm --dir frontend test"
+
+[tasks.frontend-build]
+description = "Build the CairnRE frontend"
+run = "mise exec -- pnpm --dir frontend build"
+
+[tasks.check]
+description = "Run all local quality gates"
+depends = ["lint", "typecheck", "test", "frontend-typecheck", "frontend-test", "frontend-build", "harness-check", "prompt-plugin-test"]

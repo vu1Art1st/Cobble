@@ -1,0 +1,130 @@
+import shutil
+from collections.abc import Iterator
+from pathlib import Path
+from uuid import uuid4
+
+import pytest
+
+from cobble.settings import SettingsStore
+
+
+@pytest.fixture
+def work_tmp_path() -> Iterator[Path]:
+    work_root = (Path.cwd() / "data" / "pytest-work").resolve()
+    work_root.mkdir(parents=True, exist_ok=True)
+    case_directory = work_root / uuid4().hex
+    case_directory.mkdir()
+    try:
+        yield case_directory
+    finally:
+        shutil.rmtree(case_directory, ignore_errors=True)
+
+
+@pytest.fixture
+def settings_store(work_tmp_path: Path) -> SettingsStore:
+    config_directory = work_tmp_path / "config"
+    migrations_directory = work_tmp_path / "migrations"
+    data_directory = work_tmp_path / "data"
+    config_directory.mkdir()
+    shutil.copytree(
+        Path(__file__).resolve().parents[1] / "migrations",
+        migrations_directory,
+    )
+    shutil.copy2(
+        Path(__file__).resolve().parents[1] / "config" / "tools.yaml",
+        config_directory / "tools.yaml",
+    )
+    shutil.copy2(
+        Path(__file__).resolve().parents[1] / "config" / "tools.lock.json",
+        config_directory / "tools.lock.json",
+    )
+    shutil.copytree(
+        Path(__file__).resolve().parents[1] / "config" / "frida-templates",
+        config_directory / "frida-templates",
+    )
+    shutil.copy2(
+        Path(__file__).resolve().parents[1] / "config" / "frida-templates.lock.json",
+        config_directory / "frida-templates.lock.json",
+    )
+    shutil.copytree(
+        Path(__file__).resolve().parents[1] / "prompts" / "templates",
+        config_directory.parent / "prompts" / "templates",
+    )
+    for name in ("prompts.lock.json", "context-policy.yaml", "context-policy.lock.json"):
+        shutil.copy2(
+            Path(__file__).resolve().parents[1] / "config" / name,
+            config_directory / name,
+        )
+    config_file = config_directory / "app.yaml"
+    config_file.write_text(
+        """
+schema_version: "1.0"
+server:
+  host: "127.0.0.1"
+  port: 8765
+  log_level: "info"
+  access_log: false
+storage:
+  data_root: "../data"
+  sqlite_path: "../data/cairnre.sqlite3"
+  migrations_path: "../migrations"
+  busy_timeout_ms: 2500
+  artifact_read_limit_bytes: 1048576
+  artifact_ingest_limit_bytes: 8388608
+  chunk_max_chars: 65536
+  search_default_limit: 20
+  search_max_limit: 100
+events:
+  keepalive_seconds: 1
+  retry_ms: 1000
+device:
+  adb_executable: "adb"
+  frida_executable: "frida.exe"
+  frida_ps_executable: "frida-ps.exe"
+  frida_server_path: "frida-server"
+  frida_templates_path: "frida-templates"
+  frida_templates_lock_path: "frida-templates.lock.json"
+  frida_expected_version: "16.7.19"
+  frida_server_sha256: null
+  default_serial: "127.0.0.1:16384"
+  adb_server_host: "127.0.0.1"
+  adb_server_port: 5037
+  emulator_host: "127.0.0.1"
+  emulator_port: 16384
+  frida_server_port: 47042
+  frida_session_ready_seconds: 0.1
+  frida_session_lease_seconds: 3600
+  frida_java_smoke_timeout_seconds: 0.2
+reverse:
+  jadx_executable: "jadx"
+  jadx_expected_version: "1.5.6"
+  jadx_max_source_bytes: 1048576
+tools:
+  catalog_path: "tools.yaml"
+  lock_path: "tools.lock.json"
+prompts:
+  templates_path: "../prompts/templates"
+  lock_path: "prompts.lock.json"
+context_policy:
+  policy_path: "context-policy.yaml"
+  lock_path: "context-policy.lock.json"
+harness:
+  enabled: false
+  mode: "diagnostic"
+  profile: "cairn-sdk"
+  patches: []
+  prompt_state_patch: null
+  dsh_home: "."
+  workspace: "."
+  provider: "cairn-mock"
+  model: "cairn-mock"
+  reasoning_effort: null
+  max_tokens: 4096
+  initialize_timeout_seconds: 30
+  request_timeout_seconds: 120
+  shutdown_timeout_seconds: 5
+""".lstrip(),
+        encoding="utf-8",
+    )
+    data_directory.mkdir()
+    return SettingsStore.load(config_file, environ={})

@@ -1,0 +1,17 @@
+{
+  "name": "dsh-profile-cairn-sdk",
+  "private": true,
+  "dependencies": {
+    "@cairnre/dsh-prompt": "link:../../../../harness/plugins/cairn-prompt",
+    "@deepseek-ai/dsh-llm-pi-ai": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-session-persistence-jsonl": "0.2.1-rc.2",
+    "@deepseek-ai/dsh-session-query-sqlite": "0.2.1-rc.2"
+  },
+  "dsh": {
+    "profile": {
+      "bundles": [
+        "@deepseek-ai/dsh-sdk-minimal"
+      ]
+    }
+  }
+}

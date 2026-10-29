@@ -1,0 +1,167 @@
+from pathlib import Path
+
+import pytest
+
+from cobble.errors import MigrationError
+from cobble.settings import SettingsStore
+from cobble.storage.database import SqliteDatabase
+from cobble.storage.migrations import MigrationRunner
+
+
+def _write_migration(migrations_path: Path) -> Path:
+    migrations_path.mkdir()
+    up_path = migrations_path / "0001_create_items.sql"
+    up_path.write_text(
+        """
+CREATE TABLE items (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL
+) STRICT;
+""".lstrip(),
+        encoding="utf-8",
+    )
+    (migrations_path / "0001_create_items.down.sql").write_text(
+        "DROP TABLE items;\n",
+        encoding="utf-8",
+    )
+    return up_path
+
+
+def _build_runner(work_tmp_path: Path) -> tuple[MigrationRunner, Path, SqliteDatabase]:
+    migrations_path = work_tmp_path / "migrations"
+    up_path = _write_migration(migrations_path)
+    database = SqliteDatabase(work_tmp_path / "cairnre.sqlite3", 2500)
+    return MigrationRunner(database, migrations_path), up_path, database
+
+
+def test_migrations_apply_and_verify_in_order(work_tmp_path: Path) -> None:
+    runner, _, database = _build_runner(work_tmp_path)
+
+    applied = runner.apply_pending()
+    verified = runner.verify()
+
+    assert applied[0].version == 1
+    assert applied[0].applied_at is not None
+    assert verified == applied
+    with database.connect() as connection:
+        table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'items'"
+        ).fetchone()
+    assert table is not None
+
+
+def test_migration_checksum_tampering_is_rejected(work_tmp_path: Path) -> None:
+    runner, up_path, _ = _build_runner(work_tmp_path)
+    runner.apply_pending()
+    up_path.write_text(f"{up_path.read_text(encoding='utf-8')}\n-- changed\n", encoding="utf-8")
+
+    with pytest.raises(MigrationError) as raised:
+        runner.verify()
+
+    assert raised.value.code == "storage.migration_invalid"
+
+
+def test_rollback_latest_runs_down_script(work_tmp_path: Path) -> None:
+    runner, _, database = _build_runner(work_tmp_path)
+    runner.apply_pending()
+
+    rolled_back = runner.rollback_latest()
+    statuses = runner.status()
+
+    assert rolled_back is not None
+    assert rolled_back.applied_at is None
+    assert statuses[0].applied_at is None
+    with database.connect() as connection:
+        table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'items'"
+        ).fetchone()
+    assert table is None
+
+
+def test_migration_requires_down_script(work_tmp_path: Path) -> None:
+    migrations_path = work_tmp_path / "migrations"
+    migrations_path.mkdir()
+    (migrations_path / "0001_create_items.sql").write_text(
+        "CREATE TABLE items (id TEXT PRIMARY KEY) STRICT;\n",
+        encoding="utf-8",
+    )
+    runner = MigrationRunner(
+        SqliteDatabase(work_tmp_path / "cairnre.sqlite3", 2500),
+        migrations_path,
+    )
+
+    with pytest.raises(MigrationError) as raised:
+        runner.apply_pending()
+
+    assert "rollback script" in raised.value.message
+
+
+def test_latest_migrations_roll_back_and_reapply(
+    settings_store: SettingsStore,
+) -> None:
+    storage = settings_store.get_storage()
+    database = SqliteDatabase.from_settings(storage)
+    runner = MigrationRunner(database, Path(__file__).resolve().parents[1] / "migrations")
+    runner.apply_pending()
+
+    rolled_back = runner.rollback_latest()
+
+    assert rolled_back is not None
+    assert rolled_back.version == 12
+    with database.connect() as connection:
+        checkpoint_table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'task_checkpoints'"
+        ).fetchone()
+        usage_table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'llm_calls'"
+        ).fetchone()
+    assert checkpoint_table is not None
+    assert usage_table is not None
+
+    usage_rollback = runner.rollback_latest()
+    assert usage_rollback is not None
+    assert usage_rollback.version == 11
+    with database.connect() as connection:
+        intent_table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'task_intents'"
+        ).fetchone()
+        usage_table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'llm_calls'"
+        ).fetchone()
+    assert intent_table is None
+    assert usage_table is None
+
+    checkpoint_rollback = runner.rollback_latest()
+    assert checkpoint_rollback is not None
+    assert checkpoint_rollback.version == 10
+    with database.connect() as connection:
+        checkpoint_table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'task_checkpoints'"
+        ).fetchone()
+        agent_table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_sessions'"
+        ).fetchone()
+    assert checkpoint_table is None
+    assert agent_table is not None
+
+    agent_rollback = runner.rollback_latest()
+    assert agent_rollback is not None
+    assert agent_rollback.version == 9
+    with database.connect() as connection:
+        agent_table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'agent_sessions'"
+        ).fetchone()
+    assert agent_table is None
+
+    context_rollback = runner.rollback_latest()
+    assert context_rollback is not None
+    assert context_rollback.version == 8
+    with database.connect() as connection:
+        plan_table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'context_plans'"
+        ).fetchone()
+    assert plan_table is None
+
+    reapplied = runner.apply_pending()
+    assert reapplied[-1].version == 12
+    assert reapplied[-1].applied_at is not None
