@@ -1,0 +1,45 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+TOOLS_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=../env.sh
+. "$TOOLS_ROOT/env.sh"
+
+if [ "${1:-}" = "-help" ] || [ "${1:-}" = "--help" ]; then
+    exec "$GHIDRA_HOME/support/analyzeHeadless" -help
+fi
+if [ "$#" -lt 1 ]; then
+    echo "usage: ghidra-headless-capped <binary> [analyzeHeadless args...]" >&2
+    exit 64
+fi
+input="$1"
+shift
+[ -f "$input" ] || { echo "ghidra: input not found: $input" >&2; exit 66; }
+
+size="$(stat -c %s "$input")"
+if [ "$size" -lt 5242880 ]; then
+    heap=384
+elif [ "$size" -lt 26214400 ]; then
+    heap=512
+else
+    heap=640
+fi
+
+mkdir -p "$TOOLS_ROOT/run"
+lock="$TOOLS_ROOT/run/ghidra.lock"
+exec 9>"$lock"
+flock -n 9 || { echo "ghidra: another instance is running" >&2; exit 75; }
+project="$(mktemp -d "${TMPDIR:-/tmp}/ghidra-cobble.XXXXXX")"
+cleanup() { rm -rf "$project"; }
+trap cleanup EXIT INT TERM
+ulimit -v 4194304 || true
+
+export JAVA_HOME
+export MAXMEM="${heap}m"
+export _JAVA_OPTIONS="-Xmx${heap}m -XX:+UseSerialGC -XX:CompressedClassSpaceSize=64m -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=32m -Djava.awt.headless=true"
+set +e
+timeout -k 15s 900s "$GHIDRA_HOME/support/analyzeHeadless" \
+    "$project" CobbleProject -import "$input" -deleteProject "$@"
+rc=$?
+cleanup
+exit "$rc"
