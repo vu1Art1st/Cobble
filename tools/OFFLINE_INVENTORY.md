@@ -1,5 +1,13 @@
 # Cobble 离线工具清单
 
+一键重建或修复全部离线工具：
+
+```bash
+./tools-install.sh
+```
+
+详细参数、国内镜像和离线缓存说明见 [`INSTALL.md`](INSTALL.md)。
+
 目标主机：`xue@10.28.0.132`  
 安装目录：`/home/xue/Cobble`  
 运行方式：正式比赛无需联网、无需 apt/pip/go 在线安装；Python、Go、工具链和 Go 依赖都在 Cobble 目录内。

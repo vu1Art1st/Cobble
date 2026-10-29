@@ -1,0 +1,41 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+TOOLS_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# shellcheck source=../env.sh
+. "$TOOLS_ROOT/env.sh"
+name="${0##*/}"
+rootfs_exec() {
+    local command_name="$1"
+    if [ -x "$COBBLE_ROOTFS/usr/bin/$command_name" ]; then
+        exec "$COBBLE_ROOTFS/usr/bin/$command_name" "$@"
+    elif [ -x "/usr/bin/$command_name" ]; then
+        exec "/usr/bin/$command_name" "$@"
+    fi
+    echo "tools/bin/$name: target missing" >&2
+    exit 127
+}
+case "$name" in
+    python|python3) exec "$TOOLS_ROOT/python/bin/python3" "$@" ;;
+    pip) exec "$TOOLS_ROOT/python/bin/python3" -m pip "$@" ;;
+    go|gofmt) exec "$GOROOT/bin/$name" "$@" ;;
+    7z|7zz)
+        if [ -x "$TOOLS_ROOT/opt/7zip/7zz" ]; then exec "$TOOLS_ROOT/opt/7zip/7zz" "$@"; fi
+        if [ -x "/usr/bin/7z" ]; then exec "/usr/bin/7z" "$@"; fi
+        echo "tools/bin/$name: target missing" >&2; exit 127 ;;
+    upx) exec "$TOOLS_ROOT/opt/upx/upx" "$@" ;;
+    r2|rabin2|radare2) exec "$TOOLS_ROOT/opt/radare2-root/usr/bin/$name" "$@" ;;
+    file|strings|readelf|objdump|unzip|openssl|xxd|tshark|capinfos|exiftool|zbarimg|curl)
+        rootfs_exec "$name" "$@" ;;
+    binwalk)
+        export PYTHONPATH="$COBBLE_ROOTFS/usr/lib/python3/dist-packages:$COBBLE_ROOTFS/usr/lib/python3.10/dist-packages${PYTHONPATH:+:$PYTHONPATH}"
+        if [ -x "$COBBLE_ROOTFS/usr/bin/binwalk" ]; then exec "$COBBLE_ROOTFS/usr/bin/binwalk" "$@"; fi
+        echo "tools/bin/binwalk: target missing" >&2; exit 127 ;;
+    tar|gzip)
+        if [ -x "/usr/bin/$name" ]; then exec "/usr/bin/$name" "$@"; fi
+        exec "$TOOLS_ROOT/opt/static-cli/applets/$name" "$@" ;;
+    *)
+        if [ -x "$TOOLS_ROOT/opt/static-cli/bin/$name" ]; then exec "$TOOLS_ROOT/opt/static-cli/bin/$name" "$@"; fi
+        if [ -x "$TOOLS_ROOT/opt/static-cli/applets/$name" ]; then exec "$TOOLS_ROOT/opt/static-cli/applets/$name" "$@"; fi
+        echo "tools/bin/$name: unknown Cobble command" >&2; exit 127 ;;
+esac

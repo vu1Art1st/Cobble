@@ -50,6 +50,12 @@ silently skip formats whose optional adapter is absent; fall back to `strings`,
 
 ## Build source
 
+From the repository root, rebuild or repair this pack with:
+
+```bash
+./tools-install.sh --static
+```
+
 Official musl/static GitHub release assets are used where available. Missing
 tools are compiled from pinned source on the remote Ubuntu host. Downloads may
 use:

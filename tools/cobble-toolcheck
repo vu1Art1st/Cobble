@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+set -u
+
+SOURCE="${BASH_SOURCE[0]}"
+while [ -L "$SOURCE" ]; do
+    SOURCE_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+    SOURCE="$(readlink "$SOURCE")"
+    [[ "$SOURCE" = /* ]] || SOURCE="$SOURCE_DIR/$SOURCE"
+done
+TOOLS_ROOT="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+# shellcheck source=env.sh
+. "$TOOLS_ROOT/env.sh"
+
+fail=0
+check() {
+    local name="$1"
+    shift
+    printf '== %s\n' "$name"
+    if "$@" >/tmp/cobble-toolcheck.$$ 2>&1; then
+        head -5 /tmp/cobble-toolcheck.$$
+    else
+        cat /tmp/cobble-toolcheck.$$
+        fail=1
+    fi
+}
+
+check python "$TOOLS_ROOT/python/bin/python3" --version
+check java "$JAVA_HOME/bin/java" -version
+check go "$GOROOT/bin/go" version
+check file "$TOOLS_ROOT/bin/file" --version
+check strings "$TOOLS_ROOT/bin/strings" --version
+check readelf "$TOOLS_ROOT/bin/readelf" --version
+check objdump "$TOOLS_ROOT/bin/objdump" --version
+check unzip "$TOOLS_ROOT/bin/unzip" -v
+check seven_zip "$TOOLS_ROOT/bin/7z" i
+check upx "$TOOLS_ROOT/bin/upx" --version
+check radare2 "$TOOLS_ROOT/bin/r2" -v
+check rabin2 "$TOOLS_ROOT/bin/rabin2" -v
+check binwalk "$TOOLS_ROOT/bin/binwalk" --help
+check tshark "$TOOLS_ROOT/bin/tshark" -v
+check capinfos "$TOOLS_ROOT/bin/capinfos" -v
+check exiftool "$TOOLS_ROOT/bin/exiftool" -ver
+check zbar "$TOOLS_ROOT/bin/zbarimg" --version
+check curl "$TOOLS_ROOT/bin/curl" --version
+check python_smoke "$TOOLS_ROOT/python/bin/python3" -c \
+    'import Crypto, gmpy2, scapy, bs4, pwn, z3, numpy, sympy, cryptography, scipy, PIL, cv2, pymupdf, pypdf, magic, yara, pytsk3, qrcode, pyzbar, oletools, xdis, ddddocr, qiling, frida, androguard, lief, unicorn, capstone, pefile, bitstring, construct; print("Python CTF imports OK")'
+check static_cli bash -c 'set -eu; for c in busybox rg fd fdfind jq yq sqlite3 tree bat batcat zstd bsdtar lsof strace socat pstree fuser killall dasel mlr qsv sd choose hexyl fzf sponge pv rga scc diff xz bzip2 cpio ps free top watch nc wget less grep find xargs sed awk; do command -v "$c" >/dev/null || { echo "missing static CLI: $c"; exit 1; }; done; echo "static CLI pack OK"'
+check static_linkage bash -c 'set -eu; for c in busybox rg fd jq yq sqlite3 tree bat zstd xz bsdtar lsof strace socat pstree dasel mlr qsv sd choose hexyl fzf sponge pv rga scc; do file "$(command -v "$c")" | grep -Eq "statically linked|static-pie linked" || { echo "not static: $c"; exit 1; }; done; echo "static linkage OK"'
+check ghidra_headless "$TOOLS_ROOT/bin/ghidra-headless-capped" /bin/true -noanalysis
+
+rm -f /tmp/cobble-toolcheck.$$
+if [ "$fail" -eq 0 ]; then
+    echo "toolcheck: OK"
+else
+    echo "toolcheck: FAILED" >&2
+fi
+exit "$fail"

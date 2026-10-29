@@ -49,3 +49,8 @@ node_modules/
 .pytest_cache/
 .ruff_cache/
 .mypy_cache/
+# tools-install.sh caches and generated state.
+tools/downloads/
+tools/.build/
+tools/logs/
+tools/run/tools-install.lock
