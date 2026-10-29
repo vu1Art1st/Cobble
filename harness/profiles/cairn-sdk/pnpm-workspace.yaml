@@ -1,0 +1,14 @@
+packages:
+  - .
+
+nodeLinker: hoisted
+autoInstallPeers: false
+supportedArchitectures:
+  os:
+    - win32
+  cpu:
+    - x64
+allowBuilds:
+  '@google/genai': false
+  koffi: true
+  protobufjs: true

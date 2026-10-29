@@ -1,0 +1,5 @@
+- insert:
+    - id: cairn-prompt
+      name: '@cairnre/dsh-prompt'
+      config:
+        statePath: !!js process.env.CAIRN_PROMPT_STATE_PATH ?? dshHomePath('cairn-prompt/state.json')

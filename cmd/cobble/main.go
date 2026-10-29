@@ -20,6 +20,7 @@ import (
 	"cobble/internal/harness"
 	"cobble/internal/mcp"
 	"cobble/internal/platform"
+	"cobble/internal/profiles"
 	"cobble/internal/selfheal"
 	"cobble/internal/skills"
 	"cobble/internal/state"
@@ -228,6 +229,18 @@ func main() {
 		toolManifest, err := tools.LoadManifest(*toolsPath)
 		if err != nil {
 			logger.Error("load tool manifest", "err", err)
+			os.Exit(1)
+		}
+		profileName := envOr("COBBLE_PROFILE", "contest")
+		profileRoot := envOr("COBBLE_ROOT", ".")
+		profile, err := profiles.Load(filepath.Join(profileRoot, "profiles"), profileName)
+		if err != nil {
+			logger.Error("load profile", "err", err)
+			os.Exit(1)
+		}
+		toolManifest = toolManifest.Filter(profile.Tools)
+		if len(toolManifest.Tools) == 0 {
+			logger.Error("profile exposes no tools", "profile", profileName)
 			os.Exit(1)
 		}
 		workdir := resolveWorkdir()

@@ -1,0 +1,42 @@
+# Architecture Decision Records
+
+Use an ADR when a change affects architecture, a public contract, data schema, Prompt structure, permissions, concurrency, or a pinned upstream.
+
+## Process
+
+1. Copy `0000-template.md` to the next four-digit identifier.
+2. Record context, alternatives, decision, consequences, migration, and verification.
+3. Link the ADR from the affected plan or specification.
+4. Do not rewrite an accepted ADR; supersede it with a new one.
+
+## Status values
+
+- `proposed`
+- `accepted`
+- `rejected`
+- `superseded`
+- `deprecated`
+
+## Current Harness Decisions
+
+- `0007-local-dsh-pi-ai-runtime.md`
+- `0008-dsh-python-runtime-client.md`
+- `0010-harness-runtime-api.md`
+- `0011-dsh-session-mirror.md`
+- `0012-dsh-session-mirror-verify.md`
+- `0013-strata-local-runtime.md`
+- `0014-prompt-context-registry.md`
+- `0015-context-planning-and-summaries.md`
+- `0016-dsh-prompt-state-bridge.md`
+- `0017-agent-turn-coordinator.md`
+- `0018-task-state-checkpoints-recovery.md`
+- `0019-intent-loop-and-usage-ledger.md`
+- `0020-adb-frida-device-handlers.md`
+- `0021-managed-frida-sessions.md`
+- `0022-apk-ingest-tool-calls-jadx.md`
+- `0023-frontend-lockfile-isolation.md`
+- `0024-tool-evidence-materialization.md`
+- `0025-frida-session-inspection-api.md`
+
+- `0026-cobble-native-runtime-boundary.md`
+- `0027-native-subagent-shell-web.md`

@@ -1,0 +1,40 @@
+{
+  "schema_version": "1.0",
+  "common": {
+    "file": "common/1.0.0.yaml",
+    "version": "1.0.0",
+    "sha256": "790f29179bf825b92d0caa9ae750883e9cae313b3bca77b9d3816d0d02139b05"
+  },
+  "roles": {
+    "planner": {
+      "file": "planner/1.0.0.yaml",
+      "version": "1.0.0",
+      "sha256": "64fb3f79f6565c4d192a1ba285f40db4a99cc2c7769de4b05c16e29ead3e9eae"
+    },
+    "device_worker": {
+      "file": "device_worker/1.0.0.yaml",
+      "version": "1.0.0",
+      "sha256": "e71be0e320380108f577aa3066d4e35ce23c50cffd1c14eaec8ac18cd7dff2c3"
+    },
+    "static_worker": {
+      "file": "static_worker/1.0.0.yaml",
+      "version": "1.0.0",
+      "sha256": "602cea02318fe32d241b5a2aaeb5ea3ac53ce01edb2423de4109affffce988ee"
+    },
+    "network_worker": {
+      "file": "network_worker/1.0.0.yaml",
+      "version": "1.0.0",
+      "sha256": "fc26bc0193d41abcea2e8df6be81edc6fd64bb9b4fe9c3e5b7a84417d824a77e"
+    },
+    "summarizer": {
+      "file": "summarizer/1.0.0.yaml",
+      "version": "1.0.0",
+      "sha256": "16173ac716295885e294390d3c87cd7fa3c80b4d0d43a3b821bef4e6666c45c1"
+    },
+    "reporter": {
+      "file": "reporter/1.0.0.yaml",
+      "version": "1.0.0",
+      "sha256": "03c661219eb6e7ca1214f5ad9e57d7ccfd7b03a5d0ac95845fecff8f004c0842"
+    }
+  }
+}

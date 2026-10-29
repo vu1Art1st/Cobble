@@ -42,3 +42,10 @@ dist/
 # Local fixture and static CLI caches.
 scripts/fixtures/
 tools/opt/static-cli/
+
+# Migrated full-profile local dependencies and caches.
+node_modules/
+.venv/
+.pytest_cache/
+.ruff_cache/
+.mypy_cache/
