@@ -46,7 +46,6 @@ mkdir -p "$OUT_DIR" dist
 rm -f "$ARCHIVE" "$SHA_FILE"
 
 package_paths=(
-  Agent_Dev_Plan.md
   README.md
   go.mod
   go.sum

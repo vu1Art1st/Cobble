@@ -1,6 +1,6 @@
 # Cobble
 
-Cobble 是一个面向 1 vCPU / 1 GB 内存比赛环境的自主 CTF Agent。它把任务拆成安全、可恢复、可审计的执行流水线：
+Cobble 是面向 CTF 与授权安全研究的本地优先分析平台，提供 full、contest、mini 三种 profile。它把任务拆成安全、可恢复、可审计的执行流水线：
 
 ```text
 平台拉题 → 模型规划 → 白名单工具执行 → 原始证据落盘 → 模型再规划 → flag grounding → 平台提交
@@ -8,7 +8,7 @@ Cobble 是一个面向 1 vCPU / 1 GB 内存比赛环境的自主 CTF Agent。它
 
 设计目标是：在严格限制 CPU、内存、路径和网络访问的前提下，让模型能够持续分析赛题、保留原始证据，并且只在有字面证据时提交 flag。
 
-完整设计背景见 [`Agent_Dev_Plan.md`](Agent_Dev_Plan.md)，最近一次 harness 评估见 [`docs/COBBLE_HARNESS_CONTEXT_EVALUATION.md`](docs/COBBLE_HARNESS_CONTEXT_EVALUATION.md)。
+当前功能路线见 [`docs/NEXT_ITERATION_PLAN.md`](docs/NEXT_ITERATION_PLAN.md)，早期设计、harness 演进和 CairnRE 吸收记录已统一整理到 [`docs/PROJECT_HISTORY.md`](docs/PROJECT_HISTORY.md)。
 
 ## 目录
 
@@ -1052,5 +1052,5 @@ Cobble 已内置 DSH-inspired harness 模式，不引入 Node/DSH 运行时：
 
 详见：
 
-- [`docs/P0_DSH_PATTERN_ENHANCEMENTS.md`](docs/P0_DSH_PATTERN_ENHANCEMENTS.md)
-- [`docs/P1_P2_ADVANCED_HARNESS.md`](docs/P1_P2_ADVANCED_HARNESS.md)
+- [`docs/PROJECT_HISTORY.md`](docs/PROJECT_HISTORY.md)
+- [`docs/README.md`](docs/README.md)
