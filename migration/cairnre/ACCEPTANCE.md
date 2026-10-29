@@ -2,6 +2,14 @@
 
 Date: 2026-10-29
 
+## Absorption Status
+
+- Status: Complete.
+- Completion baseline: `155f231 Merge CairnRE integration into main`.
+- The source inventory contains 101 backend Python files, 26 backend test files, 41 frontend source files, and 27 ADRs; every relative source path is represented in Cobble.
+- Cobble retains additional backend, test, frontend, and ADR files introduced during integration.
+- Remaining product capabilities are functional iterations tracked in `docs/NEXT_ITERATION_PLAN.md`; they are not migration blockers.
+
 ## Recoverability
 
 - Checkpoint commit: `572f3c991c05727e82c3f6bc181ac5b613bd9f26`
@@ -36,8 +44,9 @@ Date: 2026-10-29
 - Full UI smoke: static page and health endpoint passed.
 - Shell smoke: request stopped at approval gate and returned an approval ID.
 
-## Not Yet Claimed Complete
+## Functional Follow-ups
 
 - Real Android device/Frida execution was not available in this slice; fake-provider tests remain the deterministic gate.
 - Persistent interactive shell sessions and full browser automation remain future native adapters.
-- The entire CairnRE feature set has not been declared complete; deferred capabilities remain recoverable in the checkpoint.
+- Deferred product capabilities remain recoverable in the checkpoint and are scheduled in `docs/NEXT_ITERATION_PLAN.md`.
+- These follow-ups extend the absorbed platform and do not reopen the CairnRE absorption task.

@@ -1,5 +1,10 @@
 # Cobble 后续迭代规划
 
+> 状态：CairnRE 代码吸收后的功能迭代基线
+> 更新：2026-10-29
+> 合并基线：`155f231 Merge CairnRE integration into main`
+> 边界：CairnRE 代码吸收已经完成；本文只记录后续产品功能迭代，不把功能缺口视为迁移阻塞项。
+
 ## 1. 背景
 
 当前 Cobble 已经完成从平台 API 拉题、自动分析、flag grounding、到平台提交的完整闭环。随着比赛节奏和环境变化，后续迭代需要同时满足三类需求：
@@ -385,6 +390,58 @@ mini 保留 SQLite、grounding、审计、CLI 和白名单执行，不包含 DSH
 - 建立 mini 工具子集、发布流水线和验收测试。
 - 三个 profile 使用同一套测试，mini 只允许因工具缺失而跳过，不允许行为不一致。
 
-## 7. 结论
+## 7. 吸收完成后的功能迭代
+
+本节承接已完成的 CairnRE 代码吸收，按产品能力补齐剩余闭环。实施前仍需用户明确指示，不因本文存在清单而自动启动开发。
+
+### 7.1 P0：本地 Challenge 工作流
+
+- 为 `CobbleProjection.import_bundle` 提供 REST、CLI 和工作台入口，三者复用同一领域应用服务。
+- 保持 bundle 路径约束和幂等导入，补拒绝路径穿越、重复附件和重复导入测试。
+- 打通“导入附件 -> 创建分析任务 -> 查看证据 -> 生成报告 -> 人工确认提交”。
+- 人工提交必须留下可审计记录，并保留 Cobble literal flag grounding；平台 API 模式不得回归。
+
+验收：不启动平台、不依赖公网，仅使用本地 bundle 即可完成一次完整人工分析闭环。
+
+### 7.2 P0：统一 Cobble 与控制面状态
+
+- 明确 Cobble 原生 SQLite 为单一写入事实源，通过事件投影为 full 工作台提供 Case、Task、Tool Run、Artifact、Evidence 和 Submission 视图。
+- 建立 Challenge/Case、Round/Task、Candidate Flag/Verification 的稳定 ID 映射。
+- 禁止控制面与 Cobble 内核双写同一业务事实；投影必须支持重放、幂等和按 Case 隔离。
+
+验收：重启、重放同一事件流不会产生重复 Case 或证据；删除投影数据后可仅凭 Cobble 事实源重建。
+
+### 7.3 P0：统一 CLI 与领域服务
+
+- 补齐 `case`、`task`、`evidence`、`artifact`、`approval`、`report`、`submit`、`tools`、`package` 和 `ui` 命令组。
+- CLI 不得直接修改 SQLite，不得通过解析日志模拟领域操作，也不得要求 FastAPI/Node 常驻。
+- CLI、REST/SSE 和 React 必须调用相同的领域应用服务及错误契约。
+
+验收：无 GUI 环境下可通过 CLI 完成本地导入、任务执行、证据检索、审批、报告和人工提交。
+
+### 7.4 P1：Profile 构建与依赖隔离
+
+- 打包流水线必须自行构建并校验 React 静态产物，不能依赖未跟踪的 `frontend/dist`。
+- mini 不得携带 DSH、React、FastAPI、Frida、Ghidra、Volatility、Playwright 或浏览器/设备运行时。
+- full、contest、mini 使用同一源码版本构建；打包清单、文件体积和启动内存进入自动化验收。
+
+验收：从干净检出分别构建三个 profile；mini 不含上述重型组件，并能在 1 GB 内存环境启动核心任务。
+
+### 7.5 P1：真实设备与动态分析验收
+
+- 保留 fake provider/fake tool 作为确定性门禁。
+- 增加真实 Android、ADB、Frida Server、JADX 的单次验收记录，覆盖审批、租约、超时、取消、Artifact 和审计链。
+- 明确设备序列号、凭据、样本和日志不得进入 Git。
+
+验收：真实设备闭环可重复执行，失败时产生 failed run 和错误 Artifact，不伪造成功。
+
+### 7.6 P2：CairnRE 源仓库归档
+
+- 在用户明确确认后，将 CairnRE 原仓库标记为只读归档并保留迁移说明。
+- 不再在 CairnRE 增加新功能；新功能、修复和发布只进入 Cobble。
+
+验收：任意开发者从 CairnRE 仓库首页即可找到 Cobble 入口、迁移映射和备份恢复说明。
+
+## 8. 结论
 
 Cobble 以 React 本地工作台和纯 CLI 双入口演进，同时保持强证据、强审计、强 grounding。full、contest、mini 共享同一内核，通过 profile 组合依赖和工具，不通过框架重写或代码分叉解决交付形态问题。

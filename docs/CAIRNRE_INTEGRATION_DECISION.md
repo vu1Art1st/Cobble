@@ -1,7 +1,8 @@
 # Cobble 吸收 CairnRE 的整合决策
 
-> 状态：已决策
+> 状态：代码吸收已完成
 > 日期：2026-10-29
+> 完成基线：`155f231 Merge CairnRE integration into main`
 > 关联文档：`NEXT_ITERATION_PLAN.md`、`Agent_Dev_Plan.md`
 
 ## 1. 决策
@@ -226,8 +227,8 @@ timeout、resource limit、approval、artifact binding
 
 ## 11. 后续动作
 
-首个实施任务应为“CairnRE 成果封存与迁移清单”，而不是直接移动目录。
+首个实施任务“CairnRE 成果封存与迁移清单”已经完成，源码、测试、前端、ADR 和备份均已纳入可追溯记录。
 
-在该任务完成前，不删除、不重置、不覆盖 CairnRE 当前本地工作区。
+CairnRE 原工作区继续保留用于审计和恢复，但不再作为新功能开发入口。
 
 后续开发均以本文和 `NEXT_ITERATION_PLAN.md` 为准：Cobble 吸收 CairnRE，形成全功能 CTF 分析平台，同时保留可独立运行的 contest 和 mini 形态。
