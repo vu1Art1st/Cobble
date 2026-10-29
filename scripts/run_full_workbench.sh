@@ -13,4 +13,4 @@ if [[ "${COBBLE_ENABLE_DSH:-0}" == "1" ]]; then
   SYNC_ARGS+=(--extra harness)
 fi
 "$UV" "${SYNC_ARGS[@]}"
-exec "$UV" run --locked cobble-api "$@"
+exec "$UV" run --locked --no-dev cobble-api "$@"
