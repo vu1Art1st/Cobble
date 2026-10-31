@@ -203,13 +203,15 @@ class ModelTurnError(CairnError):
         self,
         message: str,
         *,
+        code: str = "model.runtime_turn_failed",
         hint: str | None = None,
+        retryable: bool = False,
     ) -> None:
         super().__init__(
-            code="model.runtime_turn_failed",
+            code=code,
             category=ErrorCategory.model,
             message=message,
             http_status=502,
             hint=hint,
-            retryable=False,
+            retryable=retryable,
         )

@@ -14,9 +14,13 @@ class FakeHarness:
         *,
         fail_start: bool = False,
         usage: dict[str, int] | None = None,
+        events: list[dict[str, object]] | None = None,
+        finish_reason: str = "stop",
     ) -> None:
         self.fail_start = fail_start
         self.usage = usage
+        self.events = events
+        self.finish_reason = finish_reason
         self.start_count = 0
         self.close_count = 0
         self.run_prompts: list[str] = []
@@ -53,8 +57,10 @@ class FakeHarness:
         return SimpleNamespace(
             session_id=session_id or "session-generated",
             final_response="CAIRN_ADAPTER_OK",
-            finish_reason="stop",
-            events=[
+            finish_reason=self.finish_reason,
+            events=self.events
+            if self.events is not None
+            else [
                 assistant_event,
                 {"type": "turn/end", "seq": 1},
             ],
@@ -127,6 +133,150 @@ def test_runtime_adapter_extracts_provider_usage(work_tmp_path: Path) -> None:
     assert result.usage.reasoning_tokens == 3
     assert result.usage.usage_source == "provider"
     assert result.usage.usage_complete is True
+
+
+def test_runtime_adapter_aggregates_usage_across_model_steps(
+    work_tmp_path: Path,
+) -> None:
+    fake = FakeHarness(
+        events=[
+            {
+                "type": "assistant/attempt",
+                "seq": 0,
+                "data": {
+                    "stream": [
+                        {
+                            "chunk": {
+                                "type": "usage",
+                                "usage": {
+                                    "inputTokens": 10,
+                                    "outputTokens": 5,
+                                    "totalTokens": 15,
+                                    "cacheReadTokens": 2,
+                                    "cacheWriteTokens": 1,
+                                },
+                            }
+                        }
+                    ]
+                },
+            },
+            {
+                "type": "assistant/attempt",
+                "seq": 1,
+                "data": {
+                    "stream": [
+                        {
+                            "chunk": {
+                                "type": "usage",
+                                "usage": {
+                                    "inputTokens": 7,
+                                    "outputTokens": 3,
+                                    "totalTokens": 10,
+                                    "cacheReadTokens": 1,
+                                    "cacheWriteTokens": 0,
+                                    "reasoningTokens": 2,
+                                },
+                            }
+                        }
+                    ]
+                },
+            },
+            {
+                "type": "assistant/attempt",
+                "seq": 2,
+                "data": {
+                    "stream": [
+                        {
+                            "chunk": {
+                                "type": "usage",
+                                "usage": {
+                                    "inputTokens": 0,
+                                    "outputTokens": 0,
+                                    "totalTokens": 0,
+                                },
+                            }
+                        }
+                    ]
+                },
+            },
+            {
+                "type": "turn/end",
+                "seq": 3,
+                "data": {"reason": {"kind": "stop"}},
+            },
+        ]
+    )
+    adapter = DshRuntimeAdapter(_config(work_tmp_path), harness_factory=lambda _: fake)
+
+    result = adapter.run("hello", session_id="session-input")
+
+    assert result.usage.input_tokens == 17
+    assert result.usage.output_tokens == 8
+    assert result.usage.total_tokens == 25
+    assert result.usage.cache_read_tokens == 3
+    assert result.usage.cache_write_tokens == 1
+    assert result.usage.reasoning_tokens == 2
+    assert result.usage.usage_source == "provider"
+    assert result.usage.usage_complete is True
+
+
+def test_runtime_adapter_surfaces_provider_turn_error(work_tmp_path: Path) -> None:
+    fake = FakeHarness(
+        finish_reason="error",
+        events=[
+            {
+                "type": "assistant/message",
+                "seq": 0,
+                "data": {
+                    "usage": {
+                        "inputTokens": 11,
+                        "outputTokens": 4,
+                        "totalTokens": 15,
+                    }
+                },
+            },
+            {
+                "type": "turn/end",
+                "seq": 1,
+                "data": {
+                    "reason": {
+                        "kind": "error",
+                        "message": "PI_AI_ERROR: VM memory limit exceeded",
+                    }
+                },
+            },
+        ],
+    )
+    adapter = DshRuntimeAdapter(_config(work_tmp_path), harness_factory=lambda _: fake)
+
+    result = adapter.run("hello", session_id="session-input")
+
+    assert result.error_code == "model.provider_turn_failed"
+    assert result.error_message == "PI_AI_ERROR: VM memory limit exceeded"
+    assert result.usage.total_tokens == 15
+
+
+def test_runtime_adapter_rejects_builtin_tool_execution(work_tmp_path: Path) -> None:
+    fake = FakeHarness(
+        events=[
+            {
+                "type": "tool/call",
+                "seq": 0,
+                "data": {"tool": "bash", "input": {"command": "id"}},
+            },
+            {
+                "type": "turn/end",
+                "seq": 1,
+                "data": {"reason": {"kind": "stop"}},
+            },
+        ]
+    )
+    adapter = DshRuntimeAdapter(_config(work_tmp_path), harness_factory=lambda _: fake)
+
+    result = adapter.run("hello", session_id="session-input")
+
+    assert result.error_code == "model.tool_bypass_rejected"
+    assert result.error_message == "DSH attempted to execute builtin tool bash"
 
 
 def test_runtime_adapter_cancel_and_restart_replace_process(

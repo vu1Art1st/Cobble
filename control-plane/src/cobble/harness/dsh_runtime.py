@@ -94,6 +94,8 @@ class DshTurnResult:
     events: tuple[dict[str, object], ...]
     notification_count: int
     usage: DshTokenUsage
+    error_code: str | None
+    error_message: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -296,18 +298,24 @@ def _project_result(value: object) -> DshTurnResult:
         for event in events
         if isinstance(event, Mapping)
     )
+    result_finish_reason = None if finish_reason is None else str(finish_reason)
+    turn_error = _extract_turn_error(projected_events, result_finish_reason)
     return DshTurnResult(
         session_id=session_id,
         final_response=final_response,
-        finish_reason=None if finish_reason is None else str(finish_reason),
+        finish_reason=result_finish_reason,
         events=projected_events,
         notification_count=len(notifications),
         usage=_extract_usage(projected_events),
+        error_code=None if turn_error is None else turn_error[0],
+        error_message=None if turn_error is None else turn_error[1],
     )
 
 
 def _extract_usage(events: tuple[dict[str, object], ...]) -> DshTokenUsage:
-    for event in reversed(events):
+    attempt_usage: list[Mapping[str, object]] = []
+    message_usage: list[Mapping[str, object]] = []
+    for event in events:
         event_type = event.get("type")
         data = event.get("data")
         if not isinstance(data, dict):
@@ -315,19 +323,37 @@ def _extract_usage(events: tuple[dict[str, object], ...]) -> DshTokenUsage:
         usage = data.get("usage")
         if event_type == "assistant/attempt":
             stream = data.get("stream")
-            if isinstance(stream, list):
-                for chunk in reversed(stream):
-                    if not isinstance(chunk, dict):
-                        continue
-                    chunk_value = chunk.get("chunk")
-                    if not isinstance(chunk_value, dict) or chunk_value.get("type") != "usage":
-                        continue
-                    candidate = chunk_value.get("usage")
-                    if isinstance(candidate, dict):
-                        usage = candidate
-                        break
-        if isinstance(usage, dict):
-            return _usage_from_mapping(usage)
+            if not isinstance(stream, list):
+                continue
+            usage = None
+            for chunk in reversed(stream):
+                if not isinstance(chunk, dict):
+                    continue
+                chunk_value = chunk.get("chunk")
+                if not isinstance(chunk_value, dict) or chunk_value.get("type") != "usage":
+                    continue
+                candidate = chunk_value.get("usage")
+                if isinstance(candidate, dict):
+                    usage = candidate
+                    break
+            if isinstance(usage, dict) and not _usage_is_zero(usage):
+                attempt_usage.append(usage)
+        elif isinstance(usage, dict) and not _usage_is_zero(usage):
+            message_usage.append(usage)
+
+    selected = attempt_usage or message_usage
+    if selected:
+        projected = tuple(_usage_from_mapping(usage) for usage in selected)
+        return DshTokenUsage(
+            input_tokens=sum(usage.input_tokens for usage in projected),
+            output_tokens=sum(usage.output_tokens for usage in projected),
+            total_tokens=sum(usage.total_tokens for usage in projected),
+            cache_read_tokens=sum(usage.cache_read_tokens for usage in projected),
+            cache_write_tokens=sum(usage.cache_write_tokens for usage in projected),
+            reasoning_tokens=sum(usage.reasoning_tokens for usage in projected),
+            usage_source="provider",
+            usage_complete=all(usage.usage_complete for usage in projected),
+        )
     return DshTokenUsage(
         input_tokens=0,
         output_tokens=0,
@@ -338,6 +364,96 @@ def _extract_usage(events: tuple[dict[str, object], ...]) -> DshTokenUsage:
         usage_source="unavailable",
         usage_complete=False,
     )
+
+
+def _usage_is_zero(value: Mapping[str, object]) -> bool:
+    names = (
+        "inputTokens",
+        "input_tokens",
+        "outputTokens",
+        "output_tokens",
+        "totalTokens",
+        "total_tokens",
+        "cacheReadTokens",
+        "cache_read_tokens",
+        "cacheWriteTokens",
+        "cache_write_tokens",
+        "reasoningTokens",
+        "reasoning_tokens",
+    )
+    for name in names:
+        candidate = value.get(name)
+        if isinstance(candidate, int) and not isinstance(candidate, bool) and candidate > 0:
+            return False
+    return True
+
+
+def _extract_turn_error(
+    events: tuple[dict[str, object], ...],
+    finish_reason: str | None,
+) -> tuple[str, str] | None:
+    for event in events:
+        event_type = event.get("type")
+        if event_type not in {"tool/call", "tool/call/request", "tool/execute"}:
+            continue
+        data = event.get("data")
+        tool = _tool_name(data if isinstance(data, dict) else None)
+        return (
+            "model.tool_bypass_rejected",
+            f"DSH attempted to execute builtin tool {tool or 'unknown'}",
+        )
+
+    for event in reversed(events):
+        event_type = event.get("type")
+        data = event.get("data")
+        if event_type == "turn/end" and isinstance(data, dict):
+            reason = data.get("reason")
+            if not isinstance(reason, dict):
+                continue
+            kind = reason.get("kind")
+            if kind in {"error", "failed", "provider_error", "runtime_error"}:
+                message = _error_message(reason) or _error_message(data)
+                return (
+                    "model.provider_turn_failed",
+                    message or "Provider turn failed",
+                )
+        if event_type in {"turn/error", "provider/error", "assistant/error", "session/error"}:
+            message = _error_message(data if isinstance(data, dict) else None)
+            return (
+                "model.provider_turn_failed",
+                message or "Provider turn failed",
+            )
+
+    if finish_reason in {"error", "failed", "provider_error", "runtime_error"}:
+        return ("model.provider_turn_failed", "Provider turn failed")
+    return None
+
+
+def _tool_name(data: Mapping[str, object] | None) -> str | None:
+    if data is None:
+        return None
+    for container in (data, data.get("call"), data.get("request")):
+        if not isinstance(container, Mapping):
+            continue
+        for key in ("tool", "name"):
+            value = container.get(key)
+            if isinstance(value, str) and value:
+                return value
+    return None
+
+
+def _error_message(data: Mapping[str, object] | None) -> str | None:
+    if data is None:
+        return None
+    for key in ("message", "error", "detail", "reason"):
+        value = data.get(key)
+        if isinstance(value, str) and value:
+            return value
+        if isinstance(value, Mapping):
+            nested = _error_message(value)
+            if nested is not None:
+                return nested
+    return None
 
 
 def _usage_from_mapping(value: Mapping[str, object]) -> DshTokenUsage:

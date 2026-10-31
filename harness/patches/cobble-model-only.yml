@@ -1,0 +1,34 @@
+# Product DSH policy: model inference and structured intent only.
+# The runtime may describe tool work, but Cobble ToolBroker owns execution.
+
+- id: bash-sandbox
+  disabled: true
+- id: pwsh-sandbox
+  disabled: true
+- id: tool-bash
+  disabled: true
+- id: persistent-bash
+  disabled: true
+- id: tool-pwsh
+  disabled: true
+- id: persistent-pwsh
+  disabled: true
+- id: fs-sandbox
+  disabled: true
+- id: fs-observation-policy
+  disabled: true
+- id: tool-fs
+  disabled: true
+- id: tool-fs-search
+  disabled: true
+- id: tool-working-directory
+  disabled: true
+- id: web
+  disabled: true
+- id: web-search-deepseek
+  disabled: true
+- id: web-deepseek-api
+- id: web-fetch-http
+  disabled: true
+- id: tool-web
+  disabled: true

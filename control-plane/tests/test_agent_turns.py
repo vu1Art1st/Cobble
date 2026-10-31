@@ -15,7 +15,7 @@ from cobble.components.harness_control import HarnessControl
 from cobble.errors import DshRuntimeError
 from cobble.harness.dsh_runtime import DshRuntimeAdapter, DshRuntimeConfig
 from cobble.prompts.registry import PromptRole
-from cobble.settings import HarnessSettings, SettingsStore
+from cobble.settings import MODEL_ONLY_PATCH, HarnessSettings, SettingsStore
 from cobble.storage.database import SqliteDatabase
 from cobble.tools.contracts import ToolExecutionOutput
 
@@ -28,11 +28,15 @@ class AgentFakeHarness:
         fail_run: bool = False,
         run_delay_seconds: float = 0,
         responses: tuple[str, ...] = (),
+        events: list[dict[str, object]] | None = None,
+        finish_reason: str = "stop",
     ) -> None:
         self.fail_start = fail_start
         self.fail_run = fail_run
         self.run_delay_seconds = run_delay_seconds
         self.responses = list(responses)
+        self.events = events
+        self.finish_reason = finish_reason
         self.run_count = 0
         self.resumed: list[str] = []
         self._lock = Lock()
@@ -67,8 +71,10 @@ class AgentFakeHarness:
             return SimpleNamespace(
                 session_id=session_id or "session-generated",
                 final_response=response,
-                finish_reason="stop",
-                events=[
+                finish_reason=self.finish_reason,
+                events=self.events
+                if self.events is not None
+                else [
                     {
                         "type": "assistant/message",
                         "seq": 0,
@@ -185,6 +191,24 @@ def _create_task(client: TestClient, name: str) -> tuple[str, str]:
         json={"goal": "Analyze the local sample"},
     ).json()
     return str(case["id"]), str(task["id"])
+
+
+def test_agent_mode_includes_mandatory_model_only_policy(
+    settings_store: SettingsStore,
+) -> None:
+    settings = settings_store.get_harness().model_copy(update={"mode": "agent"})
+
+    assert MODEL_ONLY_PATCH in settings.effective_patches
+    policy = MODEL_ONLY_PATCH.read_text(encoding="utf-8")
+    for tool_id in (
+        "tool-bash",
+        "tool-pwsh",
+        "tool-fs",
+        "tool-fs-search",
+        "tool-web",
+        "web-fetch-http",
+    ):
+        assert f"- id: {tool_id}\n  disabled: true" in policy
 
 
 def test_agent_turn_binds_and_reuses_immutable_session(
@@ -391,7 +415,7 @@ def test_startup_marks_active_task_interrupted(
     assert verification["ok"] is True
 
 
-def test_agent_turn_failure_marks_session_interrupted(
+def test_agent_turn_failure_marks_session_failed(
     settings_store: SettingsStore,
     work_tmp_path: Path,
 ) -> None:
@@ -419,7 +443,7 @@ def test_agent_turn_failure_marks_session_interrupted(
 
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "model.runtime_turn_failed"
-    assert row is not None and row["status"] == "interrupted"
+    assert row is not None and row["status"] == "failed"
     assert usage.status_code == 200
     assert usage.json()["failed_calls"] == 1
     assert usage.json()["incomplete_usage_calls"] == 1
@@ -457,7 +481,131 @@ def test_agent_turn_start_failure_marks_session_failed(
     assert usage.json()["failed_calls"] == 1
 
 
-def test_agent_turn_mirror_failure_marks_session_interrupted(
+def test_agent_turn_provider_error_marks_task_and_session_failed(
+    settings_store: SettingsStore,
+    work_tmp_path: Path,
+) -> None:
+    fake = AgentFakeHarness(
+        finish_reason="error",
+        events=[
+            {
+                "type": "assistant/message",
+                "seq": 0,
+                "data": {
+                    "usage": {
+                        "inputTokens": 11,
+                        "outputTokens": 4,
+                        "totalTokens": 15,
+                    }
+                },
+            },
+            {
+                "type": "turn/end",
+                "seq": 1,
+                "data": {
+                    "reason": {
+                        "kind": "error",
+                        "message": "PI_AI_ERROR: VM memory limit exceeded",
+                    }
+                },
+            },
+        ],
+    )
+    app = create_app(
+        settings_store,
+        harness_control_override=_control(work_tmp_path, fake),
+    )
+    with TestClient(app) as client:
+        case_id, task_id = _create_task(client, "Provider error")
+        response = client.post(
+            f"/api/v1/tasks/{task_id}/turns",
+            json={"role": "planner", "user_request": "Trigger provider error"},
+        )
+        task = client.get(f"/api/v1/tasks/{task_id}").json()
+        database: SqliteDatabase = app.state.database
+        with database.connect() as connection:
+            session = connection.execute(
+                "SELECT status FROM agent_sessions WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+            call = connection.execute(
+                "SELECT id, status, error_code, total_tokens FROM llm_calls WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+            attempt = connection.execute(
+                "SELECT status, error_code, total_tokens FROM llm_attempts WHERE call_id = ?",
+                (call["id"] if call is not None else "",),
+            ).fetchone()
+        usage = client.get("/api/v1/usage/summary", params={"case_id": case_id}).json()
+        timeline = client.get(f"/api/v1/tasks/{task_id}/timeline").json()["events"]
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "model.provider_turn_failed"
+    assert task["status"] == "failed"
+    assert session is not None and session["status"] == "failed"
+    assert call is not None
+    assert call["status"] == "failed"
+    assert call["error_code"] == "model.provider_turn_failed"
+    assert call["total_tokens"] == 15
+    assert attempt is not None
+    assert attempt["status"] == "failed"
+    assert attempt["error_code"] == "model.provider_turn_failed"
+    assert attempt["total_tokens"] == 15
+    assert usage["failed_calls"] == 1
+    assert usage["total_tokens"] == 15
+    assert any(event["kind"] == "task.failed" for event in timeline)
+
+
+def test_agent_turn_builtin_tool_bypass_marks_failed(
+    settings_store: SettingsStore,
+    work_tmp_path: Path,
+) -> None:
+    fake = AgentFakeHarness(
+        events=[
+            {
+                "type": "tool/call",
+                "seq": 0,
+                "data": {"tool": "bash", "input": {"command": "id"}},
+            },
+            {
+                "type": "turn/end",
+                "seq": 1,
+                "data": {"reason": {"kind": "stop"}},
+            },
+        ]
+    )
+    app = create_app(
+        settings_store,
+        harness_control_override=_control(work_tmp_path, fake),
+    )
+    with TestClient(app) as client:
+        _, task_id = _create_task(client, "Tool bypass")
+        response = client.post(
+            f"/api/v1/tasks/{task_id}/turns",
+            json={"role": "planner", "user_request": "Try direct shell"},
+        )
+        task = client.get(f"/api/v1/tasks/{task_id}").json()
+        database: SqliteDatabase = app.state.database
+        with database.connect() as connection:
+            session = connection.execute(
+                "SELECT status FROM agent_sessions WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+            call = connection.execute(
+                "SELECT status, error_code FROM llm_calls WHERE task_id = ?",
+                (task_id,),
+            ).fetchone()
+
+    assert response.status_code == 502
+    assert response.json()["error"]["code"] == "model.tool_bypass_rejected"
+    assert task["status"] == "failed"
+    assert session is not None and session["status"] == "failed"
+    assert call is not None
+    assert call["status"] == "failed"
+    assert call["error_code"] == "model.tool_bypass_rejected"
+
+
+def test_agent_turn_mirror_failure_marks_session_failed(
     settings_store: SettingsStore,
     work_tmp_path: Path,
 ) -> None:
@@ -482,7 +630,7 @@ def test_agent_turn_mirror_failure_marks_session_interrupted(
 
     assert response.status_code == 503
     assert response.json()["error"]["code"] == "model.session_mirror_read_failed"
-    assert row is not None and row["status"] == "interrupted"
+    assert row is not None and row["status"] == "failed"
 
 
 def test_agent_turns_are_serialized(
