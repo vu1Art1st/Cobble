@@ -5,6 +5,7 @@ from cobble.settings import SettingsStore
 from cobble.storage.artifacts import ArtifactStore
 from cobble.storage.database import SqliteDatabase
 from cobble.storage.evidence import EvidenceStore
+from cobble.storage.tasks import TaskRepository
 from cobble.tools.contracts import ToolCallRequest, ToolName, ToolRole
 
 
@@ -279,3 +280,65 @@ def test_approval_rejection_is_visible_through_review_api(
     assert run.json()["error"]["code"] == "approval.rejected"
     assert listed_runs.status_code == 200
     assert listed_runs.json()["tool_runs"][0]["id"] == pending.run_id
+
+
+def test_completed_task_projects_case_status_and_flag_evidence(
+    settings_store: SettingsStore,
+) -> None:
+    app = create_app(settings_store)
+
+    with TestClient(app) as client:
+        case = client.post(
+            "/api/v1/cases",
+            json={"name": "Solved PCAP", "scope": "flag{...}"},
+        ).json()
+        task = client.post(
+            f"/api/v1/cases/{case['id']}/tasks",
+            json={"goal": "Recover the flag"},
+        ).json()
+        database: SqliteDatabase = app.state.database
+        tasks = TaskRepository(database)
+        tasks.transition(
+            task_id=task["id"],
+            from_state="created",
+            to_state="done",
+        )
+
+        completed_case = client.get(f"/api/v1/cases/{case['id']}")
+        captured = client.post(
+            f"/api/v1/tasks/{task['id']}/flag-evidence",
+            json={
+                "flag": "flag{confirmed}",
+                "note": "Confirmed in the captured Modbus stream",
+            },
+        )
+        captured_again = client.post(
+            f"/api/v1/tasks/{task['id']}/flag-evidence",
+            json={
+                "flag": "flag{confirmed}",
+                "note": "Confirmed in the captured Modbus stream",
+            },
+        )
+        evidence = client.get(
+            "/api/v1/evidence",
+            params={"case_id": case["id"]},
+        )
+        artifact = client.get(
+            f"/api/v1/artifacts/{captured.json()['artifact_id']}/content",
+            params={"case_id": case["id"]},
+        )
+
+    assert completed_case.json()["status"] == "completed"
+    assert captured.status_code == 201
+    assert captured.json()["confidence"] == "observed"
+    assert captured_again.status_code == 201
+    assert captured_again.json()["id"] == captured.json()["id"]
+    assert [item["id"] for item in evidence.json()["evidence"]] == [captured.json()["id"]]
+    assert (
+        artifact.content
+        == (
+            f"task_id: {task['id']}\n"
+            "flag: flag{confirmed}\n"
+            "note: Confirmed in the captured Modbus stream\n"
+        ).encode()
+    )

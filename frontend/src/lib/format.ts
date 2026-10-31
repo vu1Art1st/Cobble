@@ -85,6 +85,7 @@ export function humanStatus(status: string): string {
     paused: "暂停",
     interrupted: "已中断",
     completed: "已完成",
+    archived: "已归档",
     active: "活跃",
   };
   return labels[status] ?? status;

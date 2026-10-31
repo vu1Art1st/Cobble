@@ -30,7 +30,7 @@ export function StatusBar({
       </span>
       <span className="ml-auto flex min-w-0 items-center gap-1">
         <Activity className="h-3 w-3 shrink-0" />
-        <span className="truncate">解题记录 {streamState === "active" ? "进行中" : "待机"}</span>
+        <span className="truncate">任务记录 {streamState === "active" ? "已连接" : "待机"}</span>
       </span>
       {!online ? (
         <span className="hidden items-center gap-1 text-destructive xl:flex">

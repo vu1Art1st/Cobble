@@ -72,6 +72,15 @@ class TaskCreateRequest(BaseModel):
     goal: str = Field(min_length=1, max_length=4000)
 
 
+class TaskFlagEvidenceRequest(BaseModel):
+    """Persist a user-confirmed Flag as local evidence."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    flag: str = Field(min_length=1, max_length=512)
+    note: str = Field(default="", max_length=4000)
+
+
 class TaskResponse(BaseModel):
     """Task summary returned to local clients."""
 

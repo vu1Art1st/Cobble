@@ -7,6 +7,8 @@ import {
   PlayCircle,
   RotateCcw,
   ArrowUp,
+  Flag,
+  CheckCircle2,
   StopCircle,
 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -26,6 +28,7 @@ import {
   listToolRuns,
   recoverTask,
   runCobbleTurn,
+  saveTaskFlagEvidence,
   wrapUpTask,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -48,6 +51,8 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
   const draftGoal = useWorkspaceStore((state) => state.draftGoal);
   const setDraftGoal = useWorkspaceStore((state) => state.setDraftGoal);
   const [draft, setDraft] = useState(draftGoal);
+  const [flagDraft, setFlagDraft] = useState("");
+  const [flagEvidenceId, setFlagEvidenceId] = useState<string | null>(null);
   const [turnError, setTurnError] = useState<string | null>(null);
 
   const timeline = useQuery({
@@ -151,7 +156,27 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
       setLastTurn(turn);
       void queryClient.invalidateQueries({ queryKey: ["timeline", turn.task_id] });
       void queryClient.invalidateQueries({ queryKey: ["checkpoints", turn.task_id] });
+      void queryClient.invalidateQueries({ queryKey: ["cases"] });
     },
+  });
+  const saveFlag = useMutation({
+    mutationFn: () => {
+      if (taskId === null) {
+        throw new Error("没有可关联的解题任务");
+      }
+      const value = flagDraft.trim();
+      if (value.length === 0) {
+        throw new Error("请输入已确认的 Flag");
+      }
+      return saveTaskFlagEvidence(taskId, { flag: value });
+    },
+    onSuccess: (record) => {
+      setFlagDraft("");
+      setFlagEvidenceId(record.id);
+      void queryClient.invalidateQueries({ queryKey: ["evidence", record.case_id] });
+      void queryClient.invalidateQueries({ queryKey: ["cases"] });
+    },
+    onError: () => setFlagEvidenceId(null),
   });
 
   const onSend = (event: FormEvent<HTMLFormElement>): void => {
@@ -207,6 +232,18 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
             ) : (
               events.map((event) => <TimelineEvent key={event.event_id} event={event} />)
             )}
+
+            {lastTurn?.final_response ? (
+              <div className="mx-3 mt-3 rounded-lg border border-border bg-card p-3">
+                <div className="mb-2 flex items-center gap-2 text-xs font-semibold">
+                  <MessageSquare className="h-3.5 w-3.5 text-primary" />
+                  模型结论
+                </div>
+                <pre className="whitespace-pre-wrap break-words font-sans text-sm leading-relaxed">
+                  {lastTurn.final_response}
+                </pre>
+              </div>
+            ) : null}
 
             {runs.length > 0 ? (
               <div className="flex flex-col gap-2 p-3">
@@ -268,11 +305,52 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
                 onClick={() => wrapUp.mutate()}
               >
                 <CheckSquare2 className="h-3.5 w-3.5" />
-                汇总 Flag Flag
+                汇总 Flag
               </Button>
             </div>
             {recover.error ? <ErrorText message={recover.error.message} /> : null}
             {wrapUp.error ? <ErrorText message={wrapUp.error.message} /> : null}
+
+            <form
+              onSubmit={(event) => {
+                event.preventDefault();
+                saveFlag.mutate();
+              }}
+              className="rounded-lg border border-border bg-background p-3"
+            >
+              <label htmlFor="flag-evidence" className="flex items-center gap-2 text-xs font-semibold">
+                <Flag className="h-3.5 w-3.5 text-primary" />
+                确认 Flag 证据
+              </label>
+              <input
+                id="flag-evidence"
+                value={flagDraft}
+                onChange={(event) => {
+                  setFlagDraft(event.target.value);
+                  setFlagEvidenceId(null);
+                }}
+                placeholder="粘贴已确认的 Flag"
+                maxLength={512}
+                className="mt-2 h-9 w-full rounded-md border border-input bg-card px-3 font-mono text-xs outline-none focus:border-ring"
+              />
+              <Button
+                type="submit"
+                size="sm"
+                className="mt-2 w-full"
+                disabled={taskId === null || flagDraft.trim().length === 0 || saveFlag.isPending}
+              >
+                {saveFlag.isPending ? (
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                ) : (
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                )}
+                保存证据
+              </Button>
+              {flagEvidenceId ? (
+                <p className="mt-2 break-all text-xs text-primary">已保存证据 {flagEvidenceId}</p>
+              ) : null}
+              {saveFlag.error ? <ErrorText message={saveFlag.error.message} /> : null}
+            </form>
           </div>
         </section>
       </div>

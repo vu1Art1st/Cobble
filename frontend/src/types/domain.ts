@@ -93,6 +93,11 @@ export interface EvidenceListResponse {
   evidence: Evidence[];
 }
 
+export interface TaskFlagEvidenceRequest {
+  flag: string;
+  note?: string;
+}
+
 export interface EvidenceSearchResult {
   chunk_id: string;
   evidence_id: string | null;
