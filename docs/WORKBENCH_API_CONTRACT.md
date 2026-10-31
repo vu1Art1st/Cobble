@@ -1,0 +1,602 @@
+# Cobble Workbench API Contract
+
+> Status: authoritative for the workbench backend
+> Date: 2026-10-31
+> Scope: Cobble core domain services and the migration-period Workbench BFF
+> Related: `ARCHITECTURE_REALIGNMENT.md`, ADR-0029, `PLATFORM_CONTRACT.md`
+
+## 1. Purpose and authority
+
+The Workbench API is the single application boundary used by the React workbench,
+the CLI, and REST/SSE clients. All three call the same Cobble domain services.
+
+The Go Cobble core remains the owner of execution and business facts. The Python
+`control-plane` may serve this API as a migration-period BFF, but it must only
+call Cobble domain services or read replayable projections. It must not create a
+second Task, Turn, ToolRun, Artifact, Evidence, CandidateFlag, Submission,
+Usage, or Report authority.
+
+This contract describes stable API semantics. It does not require every resource
+to move to the Go HTTP server in one release. Moving a route between the BFF and
+the Go server must not change its path, ID, state, error, permission, or event
+semantics.
+
+## 2. Common HTTP rules
+
+### 2.1 Base path and media types
+
+- Base path: `/api/v1/workbench`.
+- JSON requests and responses: `application/json; charset=utf-8`.
+- Artifact download: the stored MIME type; Markdown reports are `text/markdown`.
+- SSE: `text/event-stream; charset=utf-8`.
+- Times are UTC RFC 3339 strings. Duration and token fields are non-negative
+  integers. Money is not part of this contract.
+
+### 2.2 Success envelope
+
+Collections use an explicit item key and cursor fields:
+
+```json
+{
+  "items": [],
+  "next_cursor": null,
+  "has_more": false
+}
+```
+
+Single resources return the resource object directly. Mutations that create a
+resource return `201`; replay of an idempotent mutation returns the original
+status and representation. Async work returns `202` with a resource ID and
+`Location`.
+
+### 2.3 Error envelope
+
+Errors use the existing stable envelope:
+
+```json
+{
+  "ok": false,
+  "error": {
+    "code": "model.runtime_turn_failed",
+    "category": "model",
+    "message": "Model turn failed",
+    "hint": "Inspect the provider and runtime diagnostics",
+    "retryable": false,
+    "failoverable": false,
+    "request_id": "req_..."
+  }
+}
+```
+
+Stable categories are `invalid_request`, `not_found`, `conflict`,
+`configuration`, `storage`, `model`, `tool`, `budget`, `approval`, `audit`, and
+`internal`. `request_id` is also returned in `X-Request-ID`.
+
+Required status mapping:
+
+| HTTP | Meaning |
+| --- | --- |
+| 400 | Semantically invalid or unsafe request |
+| 401 | Missing authentication |
+| 403 | Authenticated principal lacks capability |
+| 404 | Resource does not exist in the caller's scope |
+| 409 | State conflict or idempotency key reused with a different request |
+| 413 | Upload or output limit exceeded |
+| 422 | Request schema validation failed |
+| 429 | Rate limit or concurrency limit exceeded |
+| 502 | Provider, runtime, MCP, or tool execution failed after dispatch |
+| 503 | A required dependency is unavailable or a configuration is not active |
+
+Provider/runtime failures must never be represented by a successful HTTP
+response containing `completed`, `done`, or an empty output.
+
+### 2.4 Pagination, filtering, and ordering
+
+- Query: `limit` (default 50, maximum 200), `cursor`, `order=asc|desc`.
+- `cursor` is opaque and includes the sort key and stable ID tie-breaker.
+- Responses return `next_cursor` and `has_more`; clients must not construct a
+  cursor.
+- Lists are scoped by at least one of `project_id`, `case_id`, or
+  `challenge_id`. Cross-scope enumeration is forbidden.
+- Text search uses `q`; state and source filters use repeatable explicit query
+  parameters such as `status=running&status=failed`.
+- Default ordering is newest first with ID as the final tie-breaker.
+
+### 2.5 Idempotency and optimistic concurrency
+
+- Every state-changing request except approval decisions requires
+  `Idempotency-Key`. The key is scoped to principal, method, and route.
+- The request body hash is stored with the key. Reuse with an identical body
+  replays the original response; reuse with a different body returns
+  `409 idempotency.key_conflict`.
+- Keys are retained for at least 24 hours and through restart.
+- Mutable configuration resources include `revision`. Updates require
+  `If-Match: "<revision>"`; a mismatch returns `409 resource.revision_conflict`.
+- Approval decisions additionally require the approval's `arguments_sha256` in
+  the request body so approval cannot be moved to changed arguments.
+
+### 2.6 Test and production isolation
+
+
+Every persisted domain row has `environment` with `production` or `test`.
+Workbench API scope carries `environment`; production routes reject `test` by
+default. Smoke and fixture creation must set `test` explicitly and must not use
+the production storage database. Dashboard and normal lists exclude `test`
+unless `environment=test` is explicitly requested by an authorized test
+principal.
+
+## 3. Stable identifiers and relationships
+
+IDs are opaque strings, immutable after creation, and stable across projection
+rebuilds. Recommended prefixes are shown below. Existing UUID-based IDs remain
+compatible and must not be re-keyed during migration.
+
+| Entity | Prefix | Primary owner and required relationships |
+| --- | --- | --- |
+| Project | `prj_` | Root organizational scope |
+| Challenge | `chal_` | `project_id` |
+| Case | `case_` | `project_id`, `challenge_id` |
+| Session | `sess_` | `project_id`, `challenge_id`, `case_id`; optional primary task |
+| Task | `task_` | `case_id`; optional `session_id`, `challenge_id` |
+| Turn | `turn_` | `session_id`; optional `task_id` |
+| ToolRun | `tool_` | `case_id`; optional `task_id`, `turn_id` |
+| Artifact | `art_` | `case_id` or `project_id`; immutable content address |
+| Evidence | `evd_` | `case_id`, `artifact_id`; optional ToolRun/Turn/Task |
+| CandidateFlag | `flag_` | `case_id`, `challenge_id`, `task_id`, Evidence IDs |
+| Submission | `sub_` | `case_id`, `challenge_id`, `candidate_flag_id` |
+| Report | `rpt_` | `case_id`, `challenge_id`, Artifact ID; optional task/session |
+| ModelProfile | `mdp_` | global or `project_id` |
+| McpServer | `mcp_` | global or `project_id` |
+| AgentProfile | `agt_` | global or `project_id`, `model_profile_id` |
+
+Relationship rules:
+
+```text
+Project 1--N Challenge 1--N Case 1--N Session 1--N Turn
+                                  |             |
+                                  +--N Task -----+--N ToolRun
+                                  |                  |
+                                  +--N Artifact -----+--N Evidence
+                                  +--N CandidateFlag --1 Submission
+                                  +--N Report -------1 Artifact
+AgentProfile 1--N Session
+ModelProfile 1--N AgentProfile
+McpServer 1--N ToolDefinition
+```
+
+- `Case` is an analysis boundary, not a challenge. `Challenge` is the problem.
+- `Task` is a recoverable execution unit. It is never a conversation.
+- `Turn` is one user/model interaction and belongs to a Session. A Turn may
+  trigger zero or more ToolRuns.
+- A ToolRun has exactly one persisted intent and at most one approval record.
+- Artifacts are immutable and content-addressed. Report revisions reference new
+  Artifacts rather than mutating an existing report Artifact.
+- Evidence references an Artifact/chunk and may cite the producing ToolRun and
+  Turn. Deletion of source evidence is prohibited; supersession is additive.
+- `Submission` stores the authoritative platform/manual result. An accepted
+  CandidateFlag is never re-submitted after restart.
+- A Report failure is recorded on the Report resource; it never replaces the
+  last successful Report Artifact with empty content.
+
+## 4. Resource contracts and routes
+
+All generated resources include `id`, `schema_version`, `environment`,
+`created_at`, `updated_at`, and `revision` unless explicitly stated otherwise.
+List routes accept the common pagination and filtering rules.
+
+### 4.1 Project
+
+Fields: `name`, `description`, `status` (`active|archived`), `default_model_id`,
+`default_agent_id`, `default_case_id`.
+
+- `GET /projects`
+- `POST /projects`
+- `GET /projects/{project_id}`
+- `PATCH /projects/{project_id}`
+- `POST /projects/{project_id}/archive`
+
+### 4.2 Challenge
+
+Fields: `project_id`, `source` (`platform|local|import`), `external_id`,
+`title`, `category`, `description`, `score`, `status`
+(`unseen|active|solved|failed|archived`), `flag_format`, `attachment_ids`, and
+`submission_policy`.
+
+- `GET /challenges`
+- `POST /challenges`
+- `GET /challenges/{challenge_id}`
+- `PATCH /challenges/{challenge_id}`
+- `POST /challenges/import-bundle` (`202`, idempotent)
+- `GET /challenges/{challenge_id}/attachments`
+
+Platform responses are normalized by Cobble. The workbench never consumes raw
+platform challenge fields.
+
+### 4.3 Case
+
+Fields: `project_id`, `challenge_id`, `name`, `scope`, `status`
+(`active|archived`), `session_count`, `task_count`, `last_activity_at`.
+
+- `GET /cases`
+- `POST /cases`
+- `GET /cases/{case_id}`
+- `PATCH /cases/{case_id}`
+- `POST /cases/{case_id}/archive`
+- `POST /cases/{case_id}/replay` (`202`, rebuilds projections only)
+
+### 4.4 Session and Conversation
+
+Fields: `case_id`, `task_id`, `title`, `status`
+(`active|running|waiting_approval|completed|failed|cancelled|interrupted`),
+`agent_profile_id`, `model_profile_id`, `turn_count`, `last_turn_id`,
+`error`, `usage_summary`.
+
+- `GET /sessions`
+- `POST /sessions`
+- `GET /sessions/{session_id}`
+- `PATCH /sessions/{session_id}`
+- `POST /sessions/{session_id}/turns`
+- `GET /sessions/{session_id}/turns`
+- `GET /turns/{turn_id}`
+- `GET /turns/{turn_id}/messages`
+- `POST /turns/{turn_id}/cancel`
+- `GET /sessions/{session_id}/events` (SSE)
+
+Session completion requires a terminal successful Turn. A failed Turn makes the
+affected Session and Task terminal state failed unless a later explicit retry or
+recovery transitions them forward.
+
+### 4.5 Task
+
+Fields: `case_id`, `session_id`, `challenge_id`, `goal`, `status`
+(`created|planning|dispatching|executing|checkpointing|reporting|waiting_approval|done|paused|failed|cancelled|interrupted`),
+`progress`, `current_turn_id`, `budget`, `usage_summary`, `last_error`,
+`can_retry`, `can_cancel`.
+
+- `GET /tasks` (cursor-paginated table)
+- `POST /tasks`
+- `GET /tasks/{task_id}`
+- `PATCH /tasks/{task_id}`
+- `POST /tasks/{task_id}/retry`
+- `POST /tasks/{task_id}/cancel`
+- `GET /tasks/{task_id}/events` (SSE)
+- `GET /tasks/{task_id}/timeline`
+
+`done` is allowed only after the required report/commit policy succeeds. Model,
+runtime, provider, tool, approval-timeout, and cancellation failures are
+terminal failures for that attempt and must carry `last_error`.
+
+### 4.6 Turn
+
+Fields: `session_id`, `task_id`, `role`, `input_summary`, `status`
+(`queued|running|waiting_approval|completed|failed|cancelled|interrupted`),
+`finish_reason`, `usage`, `llm_call_id`, `tool_run_ids`, `error`.
+
+Turn usage aggregates every provider attempt and model step in the Turn,
+including failed attempts that consumed tokens. A later zero-usage error
+attempt must not overwrite earlier nonzero usage.
+
+### 4.7 ToolRun, Approval, and ToolDefinition
+
+ToolRun fields: `tool`, `action`, `risk` (`r0|r1|r2|r3`), `status`
+(`awaiting_approval|running|completed|failed|cancelled|interrupted`),
+`requester`, `arguments_sha256`, `request_summary`, `result_summary`,
+`artifact_ids`, `evidence_ids`, `error`, timings.
+
+- `GET /tool-runs`
+- `GET /tool-runs/{tool_run_id}`
+- `POST /tool-runs` (Cobble ToolBroker only; idempotent intent)
+- `POST /tool-runs/{tool_run_id}/cancel`
+- `GET /approvals`
+- `POST /approvals/{approval_id}/approve`
+- `POST /approvals/{approval_id}/reject`
+- `GET /tool-definitions`
+
+Execution order is intent -> policy/allowlist -> ToolRun -> optional Approval ->
+lease/limits -> handler/MCP -> Artifact -> Evidence -> Audit -> terminal event.
+Raw arguments and outputs are available only through bounded, scoped previews.
+
+### 4.8 Artifact and Evidence
+
+Artifact fields: `sha256`, `mime_type`, `size_bytes`, `source_kind`, `created_by`,
+`retention`, `preview_available`.
+Evidence fields: `artifact_id`, `chunk_id`, `locator`, `confidence`
+(`observed|inferred|assumed`), `note`, `tool_run_id`, `turn_id`, `task_id`.
+
+- `GET /artifacts/{artifact_id}`
+- `GET /artifacts/{artifact_id}/content`
+- `GET /evidence`
+- `GET /evidence/search`
+- `GET /evidence/{evidence_id}`
+
+### 4.9 CandidateFlag and Submission
+
+CandidateFlag fields: `challenge_id`, `task_id`, `value` (masked by default),
+`grounding_status` (`ungrounded|grounded|rejected`), `evidence_ids`,
+`verification`, `created_by`.
+Submission fields: `candidate_flag_id`, `transport` (`platform|manual`),
+`status` (`pending|accepted|rejected|already_solved|not_found|error`),
+`authoritative_result`, `score`, `submitted_at`.
+
+- `GET /candidate-flags`
+- `POST /candidate-flags`
+- `POST /candidate-flags/{flag_id}/ground`
+- `POST /candidate-flags/{flag_id}/submit`
+- `GET /submissions`
+- `GET /submissions/{submission_id}`
+
+Submission requires a grounded CandidateFlag and explicit human confirmation.
+
+### 4.10 Report
+
+Report fields: `challenge_id`, `task_id`, `session_id`, `agent_profile_id`,
+`status` (`queued|running|completed|failed`), `version`, `title`,
+`artifact_id`, `input_evidence_ids`, `failure`, `generated_at`.
+
+- `GET /reports`
+- `POST /reports` (`202`)
+- `GET /reports/{report_id}`
+- `GET /reports/{report_id}/revisions`
+- `POST /reports/{report_id}/retry`
+- `GET /reports/{report_id}/content`
+
+The Report service invokes a dedicated read-only Reporter AgentProfile. Its
+input allowlist is Challenge summary, Task summary, Evidence IDs, ToolRun
+summaries, and CandidateFlags. It has no shell, filesystem, network, or MCP
+execution permission. Only a non-empty, validated Markdown Artifact can become
+`completed`.
+
+### 4.11 ModelProfile
+
+Fields: `name`, `provider`, `base_url`, `model`, `context_window`,
+`max_output_tokens`, `reasoning_effort`, `request_timeout_seconds`,
+`idle_timeout_seconds`, `max_retries`, `rate_limit`, `proxy`, `enabled`,
+`credential_configured`, `credential_hint`, `revision`, `scope`.
+
+- `GET /model-profiles`
+- `POST /model-profiles`
+- `GET /model-profiles/{profile_id}`
+- `PATCH /model-profiles/{profile_id}`
+- `DELETE /model-profiles/{profile_id}` (reject if referenced)
+- `POST /model-profiles/{profile_id}/test`
+- `GET /model-profiles/{profile_id}/models`
+- `GET /model-profiles/{profile_id}/versions`
+- `POST /model-profiles/{profile_id}/rollback`
+
+API keys are write-only. Responses expose only `credential_configured` and a
+bounded `credential_hint`; no route or audit payload contains the secret.
+
+### 4.12 McpServer
+
+Fields: `name`, `transport` (`stdio|http|sse`), `endpoint_summary`,
+`environment_key_names`, `header_names`, `enabled`, `timeout_seconds`,
+`max_concurrency`, `failure_threshold`, `cooldown_seconds`, `health`, `revision`.
+
+- `GET /mcp-servers`
+- `POST /mcp-servers`
+- `GET /mcp-servers/{server_id}`
+- `PATCH /mcp-servers/{server_id}`
+- `DELETE /mcp-servers/{server_id}` (reject if referenced)
+- `POST /mcp-servers/{server_id}/test`
+- `POST /mcp-servers/{server_id}/discover`
+- `POST /mcp-servers/{server_id}/enable`
+- `POST /mcp-servers/{server_id}/disable`
+- `GET /mcp-servers/{server_id}/health`
+- `GET /mcp-servers/{server_id}/versions`
+
+Discovered MCP tools enter ToolDefinition and are executed only through
+ToolBroker. UI-supplied headers and environment values are write-only.
+
+### 4.13 AgentProfile
+
+Fields: `name`, `role`, `system_prompt`, `model_profile_id`, `tool_allowlist`,
+`budget`, `timeout_seconds`, `max_concurrency`, `max_children`,
+`permission_mode` (`read_only|executable`), `output_schema`, `enabled`,
+`revision`, `scope`.
+
+- `GET /agent-profiles`
+- `POST /agent-profiles`
+- `GET /agent-profiles/{profile_id}`
+- `PATCH /agent-profiles/{profile_id}`
+- `DELETE /agent-profiles/{profile_id}` (reject if referenced)
+- `POST /agent-profiles/{profile_id}/validate`
+- `GET /agent-profiles/{profile_id}/versions`
+- `POST /agent-profiles/{profile_id}/rollback`
+
+Every configuration mutation records actor, revision, before/after hashes,
+validation result, effective scope, and activation status in Audit.
+
+### 4.14 Dashboard and Usage
+
+- `GET /dashboard?project_id=...&case_id=...`
+- `GET /usage/summary`
+- `GET /usage/calls`
+- `GET /usage/calls/{call_id}`
+- `GET /usage/calls/{call_id}/attempts`
+
+Dashboard fields are projected from Cobble facts: active tasks, solved
+challenges, token/cache totals, tool success rate, pending approvals, recent
+activity, failed runs, and report status. Fixture/smoke rows are never included
+unless the caller explicitly requests the test environment.
+
+## 5. SSE contract
+
+### 5.1 Endpoints
+
+- `/api/v1/workbench/events?scope=project|case|session|task`
+- `/api/v1/workbench/sessions/{session_id}/events`
+- `/api/v1/workbench/tasks/{task_id}/events`
+
+`Last-Event-ID` is required for reliable reconnect and has the form
+`<stream_epoch>:<seq>`. Replay is bounded and ordered. Keepalive comments are
+sent at the configured interval. The browser must tolerate reconnect and
+duplicate delivery; clients deduplicate by `event_id`.
+
+### 5.2 Event envelope
+
+```json
+{
+  "event_id": "evt_...",
+  "stream_epoch": "epoch_...",
+  "seq": 42,
+  "type": "task.failed",
+  "occurred_at": "2026-10-31T00:00:00Z",
+  "scope": {"project_id": "prj_...", "case_id": "case_..."},
+  "subject": {"type": "task", "id": "task_..."},
+  "correlation_id": "req_...",
+  "data": {}
+}
+```
+
+Required event families:
+
+- `project.updated`, `challenge.updated`, `case.updated`
+- `session.created|updated|completed|failed`
+- `turn.queued|started|usage|completed|failed|cancelled`
+- `task.created|updated|waiting_approval|completed|failed|cancelled`
+- `tool.intent.accepted|denied`, `tool.run.started|completed|failed`
+- `approval.requested|approved|rejected|expired`
+- `artifact.created`, `evidence.created`
+- `candidate_flag.created|grounded|rejected`
+- `submission.updated`
+- `report.started|completed|failed`
+- `usage.updated`, `audit.appended`
+
+Transient token deltas may use `turn.delta` and are not authoritative. Clients
+must recover final text from persisted Turn messages after reconnect.
+
+## 6. DSH tool intent boundary
+
+DSH may perform provider adaptation, streaming inference, Agent turns, and
+structured tool-intent generation only. It may not execute shell, filesystem,
+network, MCP, or host tools in product mode.
+
+The DSH runtime is launched with built-in execution tools disabled. A product
+runtime configuration that enables `bash`, shell, filesystem write, network, or
+ungoverned MCP is rejected before start.
+
+A model tool request uses a normalized intent:
+
+```json
+{
+  "schema_version": "1.0",
+  "intent_id": "intent_...",
+  "turn_id": "turn_...",
+  "tool": "case|device|frida|reverse|network|evidence|mcp",
+  "action": "bounded_action_name",
+  "arguments": {},
+  "arguments_sha256": "...",
+  "requested_by": "model_agent"
+}
+```
+
+Processing path:
+
+1. DSH emits an intent; it does not execute the tool.
+2. Cobble validates Session/Turn binding, AgentProfile allowlist, tool schema,
+   project policy, and idempotency.
+3. Cobble creates or returns the idempotent ToolRun.
+4. R2/R3 intent enters Approval; the requesting model cannot approve itself.
+5. ToolBroker acquires leases, applies timeout/output/resource limits, and runs
+   the native or MCP handler.
+6. ToolBroker persists Artifact and Evidence links, audits the decision and
+   result, then emits the terminal event.
+7. The model receives only a bounded result projection and Evidence IDs.
+
+Disallowed or malformed intent is persisted as an audit/event with
+`tool.intent.denied` and returns a structured policy error. A direct DSH tool
+execution counter must remain zero in product-mode acceptance tests.
+
+## 7. Permissions and scopes
+
+The API is local-first but must use a principal object with stable capability
+checks. A principal has `id`, `kind` (`human|agent|service`), roles, project
+scopes, and environment scopes.
+
+| Capability | Operator | Reviewer | Admin | Agent |
+| --- | --- | --- | --- | --- |
+| Read project/case/task/evidence | yes | yes | yes | scoped |
+| Create Session/Task/Turn | yes | no | yes | scoped |
+| Create ToolRun intent | yes | no | yes | allowlisted |
+| Approve own ToolRun | yes | no | yes | never |
+| Decide another ToolRun approval | no | yes | yes | never |
+| Submit CandidateFlag | yes | no | yes | never |
+| Manage ModelProfile/McpServer/AgentProfile | no | no | yes | never |
+| Read masked credentials | no | no | hint only | never |
+| Read production audit | no | yes | yes | scoped denial records |
+
+Default local development may map unauthenticated loopback calls to an operator
+principal, but the route-level capability checks remain active. Missing or
+invalid credentials never fall back to admin.
+
+## 8. Sensitive fields and data minimization
+
+Write-only fields:
+
+- ModelProfile API keys and proxy credentials.
+- McpServer headers, environment values, stdio secret arguments.
+- Provider/MCP tokens and cookies.
+
+Rules:
+
+- Never return a write-only value in JSON, errors, logs, audit payloads, SSE,
+  trace spans, or test snapshots.
+- Responses may return `configured=true`, key names, and a hint no longer than
+  the last four characters. Hints never apply to short secrets.
+- Redact URL userinfo, query tokens, `Authorization`, `Cookie`, `Set-Cookie`,
+  API-key headers, and common secret query parameters before persistence.
+- Tool arguments are stored only under the ToolRun retention scope; list APIs
+  expose a summary and SHA-256, not raw secrets.
+- Artifact content requires case-scoped authorization and bounded range reads.
+- CandidateFlag values are masked in list responses by default. Reveal requires
+  `evidence.read_sensitive` and is audited.
+- Reporter input excludes raw secrets, full prompts, credentials, and unbounded
+  tool output. It receives summaries and Evidence IDs.
+
+## 9. Configuration lifecycle
+
+ModelProfile, McpServer, and AgentProfile use immutable versions plus one active
+pointer:
+
+1. Draft mutation validates schema and secret references.
+2. Validation checks connectivity/tool schema/prompt/tool permissions as
+   applicable.
+3. Activation records actor, scope, version, and effective time in Audit.
+4. Running Sessions retain their pinned versions until an explicit new Turn
+   picks up an active version.
+5. Rollback creates a new active version pointing at an earlier validated
+   snapshot; history is not mutated.
+
+Users configure these resources through the API. YAML, patches, and environment
+variables remain deployment defaults or emergency bootstrap inputs only, not the
+normal product workflow.
+
+## 10. Compatibility and migration
+
+- Existing `/api/v1/cases`, `/api/v1/tasks`, `/api/v1/evidence`,
+  `/api/v1/usage`, and tool routes remain compatibility adapters.
+- Compatibility adapters delegate to the same domain services as Workbench
+  routes and cannot create alternate facts.
+- Existing UUID IDs remain valid. New IDs may use prefixes.
+- New columns/tables use additive migrations with safe defaults.
+- Projection tables carry source ID, source sequence, source hash, environment,
+  and projection version, and can be rebuilt from Cobble events.
+- Control-plane Task/Evidence/Usage/Report writes that are not projections are
+  frozen and removed only after replay parity is verified.
+
+## 11. Contract acceptance tests
+
+The contract is not implemented unless automated tests cover:
+
+- ID relationship and case/challenge scope validation.
+- Cursor pagination stability and invalid cursor errors.
+- Idempotent replay and conflicting-key rejection.
+- Error propagation from provider/runtime to Call, Attempt, Turn, Session, Task.
+- Aggregated usage across multiple steps and failed retry attempts.
+- Cancellation and process-restart recovery without false completion.
+- DSH shell/fs/network bypass rejection and ToolBroker intent accounting.
+- ToolRun -> Approval -> Artifact -> Evidence -> Audit ordering.
+- Credential write-only responses and audit/log redaction.
+- Production/test list isolation.
+- Session -> Task -> ToolBroker -> Evidence -> Report mock flow with zero direct
+  DSH tool calls.
