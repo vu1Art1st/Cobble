@@ -7,8 +7,10 @@ from cobble.components.agent_turn import AgentTurnCoordinator
 from cobble.components.artifact_catalog import ArtifactCatalog
 from cobble.components.audit_log import AuditLog
 from cobble.components.case_catalog import CaseCatalog
+from cobble.components.configuration import ConfigurationService
 from cobble.components.evidence_catalog import EvidenceCatalog
 from cobble.components.harness_control import HarnessControl
+from cobble.components.reports import ReportService
 from cobble.components.task_catalog import TaskCatalog
 from cobble.components.task_events import TaskEventLog
 from cobble.components.task_recovery import TaskRecoveryCoordinator
@@ -167,6 +169,13 @@ def get_task_recovery_coordinator(request: Request) -> TaskRecoveryCoordinator:
     return coordinator
 
 
+def get_configuration_service(request: Request) -> ConfigurationService:
+    """Return the versioned backend configuration service."""
+
+    service: ConfigurationService = request.app.state.configuration_service
+    return service
+
+
 def get_usage_ledger_repository(request: Request) -> UsageLedgerRepository:
     """Return the persistent Usage Ledger repository."""
 
@@ -193,3 +202,10 @@ def get_frida_templates(request: Request) -> FridaTemplateRegistry:
 
     templates: FridaTemplateRegistry = request.app.state.frida_templates
     return templates
+
+
+def get_report_service(request: Request) -> ReportService:
+    """Return the durable Markdown report service."""
+
+    service: ReportService = request.app.state.report_service
+    return service

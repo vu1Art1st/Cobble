@@ -15,6 +15,7 @@ from cobble.api.routers.agent_turns import router as agent_turns_router
 from cobble.api.routers.artifacts import router as artifacts_router
 from cobble.api.routers.audit import router as audit_router
 from cobble.api.routers.cases import router as cases_router
+from cobble.api.routers.configuration import router as configuration_router
 from cobble.api.routers.context import router as context_router
 from cobble.api.routers.context_policy import router as context_policy_router
 from cobble.api.routers.evidence import router as evidence_router
@@ -23,6 +24,7 @@ from cobble.api.routers.harness import router as harness_router
 from cobble.api.routers.harness_diagnostics import router as harness_diagnostics_router
 from cobble.api.routers.orchestration import router as orchestration_router
 from cobble.api.routers.prompts import router as prompts_router
+from cobble.api.routers.reports import router as reports_router
 from cobble.api.routers.tasks import router as tasks_router
 from cobble.api.routers.tool_calls import router as tool_calls_router
 from cobble.api.routers.tool_readiness import router as tool_readiness_router
@@ -35,8 +37,10 @@ from cobble.components.agent_turn import AgentTurnCoordinator
 from cobble.components.artifact_catalog import ArtifactCatalog
 from cobble.components.audit_log import AuditLog
 from cobble.components.case_catalog import CaseCatalog
+from cobble.components.configuration import ConfigurationService
 from cobble.components.evidence_catalog import EvidenceCatalog
 from cobble.components.harness_control import HarnessControl
+from cobble.components.reports import ReportService
 from cobble.components.task_catalog import TaskCatalog
 from cobble.components.task_events import TaskEventLog
 from cobble.components.task_execution import TaskExecutionJournal
@@ -268,6 +272,12 @@ def create_app(
     )
 
     workbench_service = WorkbenchService(database)
+    configuration_service = ConfigurationService(database)
+    report_service = ReportService(
+        database,
+        configurations=configuration_service,
+        artifacts=artifact_store,
+    )
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
@@ -306,6 +316,8 @@ def create_app(
         application.state.usage_ledger_repository = usage_ledger_repository
         application.state.agent_orchestrator = agent_orchestrator
         application.state.workbench_service = workbench_service
+        application.state.configuration_service = configuration_service
+        application.state.report_service = report_service
         application.state.frida_session_manager = frida_session_manager
         application.state.frida_templates = frida_templates
         try:
@@ -347,6 +359,8 @@ def create_app(
     application.state.usage_ledger_repository = usage_ledger_repository
     application.state.agent_orchestrator = agent_orchestrator
     application.state.workbench_service = workbench_service
+    application.state.configuration_service = configuration_service
+    application.state.report_service = report_service
     application.state.frida_session_manager = frida_session_manager
     application.state.frida_templates = frida_templates
     register_error_handling(application)
@@ -368,6 +382,8 @@ def create_app(
     application.include_router(harness_diagnostics_router)
     application.include_router(usage_router)
     application.include_router(workbench_router)
+    application.include_router(configuration_router)
+    application.include_router(reports_router)
 
     frontend_dist = Path(__file__).resolve().parents[3] / "frontend" / "dist"
     if frontend_dist.is_dir():
