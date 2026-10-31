@@ -18,6 +18,12 @@ from cobble.errors import DshRuntimeError, ModelTurnError
 _DSH_AVAILABLE = find_spec("deepseek_harness") is not None
 
 
+def dsh_import_available() -> bool:
+    """Report whether the optional SDK can be imported at runtime."""
+
+    return _DSH_AVAILABLE
+
+
 def _dsh_module() -> Any:
     """Import the optional SDK only at the execution boundary."""
 

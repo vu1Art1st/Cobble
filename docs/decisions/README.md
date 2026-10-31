@@ -40,3 +40,4 @@ Use an ADR when a change affects architecture, a public contract, data schema, P
 
 - `0026-cobble-native-runtime-boundary.md`
 - `0027-native-subagent-shell-web.md`
+- `0028-harness-diagnostics-tool-readiness.md`
