@@ -104,8 +104,26 @@ def test_latest_migrations_roll_back_and_reapply(
     runner = MigrationRunner(database, Path(__file__).resolve().parents[1] / "migrations")
     runner.apply_pending()
 
-    environment_rollback = runner.rollback_latest()
+    report_rollback = runner.rollback_latest()
+    assert report_rollback is not None
+    assert report_rollback.version == 15
+    with database.connect() as connection:
+        report_table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'reports'"
+        ).fetchone()
+    assert report_table is None
+    configuration_rollback = runner.rollback_latest()
 
+    assert configuration_rollback is not None
+    assert configuration_rollback.version == 14
+    with database.connect() as connection:
+        configuration_table = connection.execute(
+            "SELECT name FROM sqlite_master "
+            "WHERE type = 'table' AND name = 'configuration_resources'"
+        ).fetchone()
+    assert configuration_table is None
+
+    environment_rollback = runner.rollback_latest()
     assert environment_rollback is not None
     assert environment_rollback.version == 13
     with database.connect() as connection:
@@ -180,5 +198,5 @@ def test_latest_migrations_roll_back_and_reapply(
     assert plan_table is None
 
     reapplied = runner.apply_pending()
-    assert reapplied[-1].version == 13
+    assert reapplied[-1].version == 15
     assert reapplied[-1].applied_at is not None
