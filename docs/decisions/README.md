@@ -41,3 +41,8 @@ Use an ADR when a change affects architecture, a public contract, data schema, P
 - `0026-cobble-native-runtime-boundary.md`
 - `0027-native-subagent-shell-web.md`
 - `0028-harness-diagnostics-tool-readiness.md`
+- `0029-cobble-native-backend-workbench.md`
+
+## Binding Architecture Baseline
+
+ADR-0029 is the current binding decision for backend ownership and workbench scope. It reinforces ADR-0026 and ADR-0027 and prohibits treating the Python control plane or DSH as an independent task/tool/evidence authority. Older ADRs remain valid only where they do not conflict with ADR-0029.

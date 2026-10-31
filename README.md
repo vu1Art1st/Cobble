@@ -8,11 +8,14 @@ Cobble 是面向 CTF 与授权安全研究的本地优先分析平台，提供 f
 
 设计目标是：在严格限制 CPU、内存、路径和网络访问的前提下，让模型能够持续分析赛题、保留原始证据，并且只在有字面证据时提交 flag。
 
+> **当前纠偏基线（2026-10-31）**：Cobble Go core 是唯一执行与业务事实源。现有 Python control-plane 和 DSH 工作台属于过渡实现，不得独立持有任务、工具、证据或报告事实。当前实现与目标状态见 [`docs/ARCHITECTURE_REALIGNMENT.md`](docs/ARCHITECTURE_REALIGNMENT.md)，交互规格见 [`docs/WORKBENCH_UX_SPEC.md`](docs/WORKBENCH_UX_SPEC.md)。
+
 当前功能路线见 [`docs/NEXT_ITERATION_PLAN.md`](docs/NEXT_ITERATION_PLAN.md)，早期设计、harness 演进和 CairnRE 吸收记录已统一整理到 [`docs/PROJECT_HISTORY.md`](docs/PROJECT_HISTORY.md)。
 
 ## 目录
 
 - [架构总览](#架构总览)
+- [架构与产品纠偏](#架构与产品纠偏)
 - [快速开始](#快速开始)
 - [构建与测试](#构建与测试)
 - [运行方式](#运行方式)
@@ -28,6 +31,8 @@ Cobble 是面向 CTF 与授权安全研究的本地优先分析平台，提供 f
 - [目录结构](#目录结构)
 
 ## 架构总览
+
+以下五层构成 Cobble core 的权威执行链。任何 Web、control-plane、DSH 或外部 Agent 都只能调用这些能力，不得复制其任务、工具、证据、用量或提交事实。
 
 Cobble 由五层组成：
 
@@ -66,6 +71,12 @@ Cobble 由五层组成：
    - 还必须符合赛题说明中的显式格式；
    - 同一 flag 不重复提交；
    - 全部可提交题目 accepted 后自动早停。
+
+## 架构与产品纠偏
+
+当前工作台的方向、已有实现偏差、目标领域模型、Cobble/DSH 边界和迁移顺序以 [`docs/ARCHITECTURE_REALIGNMENT.md`](docs/ARCHITECTURE_REALIGNMENT.md) 为准。任何与“Cobble core 是唯一后端”冲突的 control-plane 功能都不得继续扩展。
+
+工作台页面和交互以 [`docs/WORKBENCH_UX_SPEC.md`](docs/WORKBENCH_UX_SPEC.md) 为准，参考 DSH Web UI、ARTEX 和 CyberStrikeAI 的信息架构，但不复制其领域事实源。
 
 ## 快速开始
 
@@ -1040,7 +1051,7 @@ tools/bin/python -m compileall -q worker
 
 ## Harness 增强
 
-Cobble 已内置 DSH-inspired harness 模式，不引入 Node/DSH 运行时：
+Cobble core 内部的 evidence-first harness 不依赖 Node/DSH 常驻进程。full workbench 可以额外安装 DSH 作为模型与 Agent turn 适配层，但 DSH 不得直接执行产品工具或成为任务/证据事实源：
 
 - `var/data/sessions/<session_id>/events.jsonl` 追加式会话事件；
 - 对原始 stdout/stderr 建立不可变 artifact/chunk 索引；

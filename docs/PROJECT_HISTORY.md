@@ -124,8 +124,22 @@ Cobble 曾同时保留多份阶段性计划和已实现里程碑说明，内容�
 
 吸收时未覆盖的范围已经转为功能迭代：真实 Android/Frida 验收、持久交互式 Shell、完整浏览器自动化、统一状态投影、完整 CLI、profile 打包隔离和 1 GB mini 实测。
 
-## 5. 后续信息
+## 5. 2026-10-31 工作台偏移与纠偏
+
+2026-10-29 后，full workbench 的实现逐步把 Python control-plane 和 DSH 放到了主执行路径，偏离了 ADR-0026 与 ADR-0027 的原生边界。
+
+实测发现：
+
+- 同一道 PCAP 题产生 39 次 DSH 内部工具调用，Cobble ToolBroker 记录为 0。
+- 工作台路径总 Token 为 418,572，自动解题基线为 66,907。
+- DSH provider 流错误出现后，上层仍把调用和会话记录为 `completed`。
+- 控制面用量账本为 0，准确数据只能从 DSH Session 日志反算。
+- 工作台缺少 Session 主对话、LLM/MCP/Agent 配置和独立报告子代理。
+
+纠偏结论已写入 `docs/ARCHITECTURE_REALIGNMENT.md`、`docs/WORKBENCH_UX_SPEC.md` 和 ADR-0029。该事件不代表 CairnRE 吸收失败，而是后续 full workbench 未遵守已接受的 Cobble-native runtime boundary。
+
+## 6. 后续信息
 
 CairnRE 源码和备份清理后，不再保留独立 CairnRE 开发入口。所有新功能、修复、发布和迁移记录都进入 Cobble。
 
-当前任务、优先级和验收口径以 `docs/NEXT_ITERATION_PLAN.md` 为准；架构决策历史仍以 `docs/decisions/` 为准。
+当前任务、优先级和验收口径以 `docs/ARCHITECTURE_REALIGNMENT.md`、`docs/WORKBENCH_UX_SPEC.md` 和 `docs/NEXT_ITERATION_PLAN.md` 为准；架构决策历史仍以 `docs/decisions/` 为准。
