@@ -1,12 +1,12 @@
 import { FormEvent, useEffect, useMemo, useState } from "react";
 import {
-  AlertCircle,
+  FolderOpen,
   CheckSquare2,
-  CornerDownLeft,
+  MessageSquare,
   Loader2,
   PlayCircle,
   RotateCcw,
-  Send,
+  ArrowUp,
   StopCircle,
 } from "lucide-react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
@@ -25,7 +25,7 @@ import {
   listTimeline,
   listToolRuns,
   recoverTask,
-  runAgentTurn,
+  runCobbleTurn,
   wrapUpTask,
 } from "@/lib/api";
 import { cn } from "@/lib/utils";
@@ -45,7 +45,9 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
     taskId === null ? undefined : state.lastTurnByTask[taskId],
   );
   const setLastTurn = useWorkspaceStore((state) => state.setLastTurn);
-  const [draft, setDraft] = useState("");
+  const draftGoal = useWorkspaceStore((state) => state.draftGoal);
+  const setDraftGoal = useWorkspaceStore((state) => state.setDraftGoal);
+  const [draft, setDraft] = useState(draftGoal);
   const [turnError, setTurnError] = useState<string | null>(null);
 
   const timeline = useQuery({
@@ -81,6 +83,10 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
   const lastEvent = events.at(-1);
 
   useEffect(() => {
+    if (draftGoal.length > 0) { setDraft(draftGoal); setDraftGoal(""); }
+  }, [draftGoal, setDraftGoal]);
+
+  useEffect(() => {
     if (lastTurn !== undefined) {
       void queryClient.invalidateQueries({ queryKey: ["timeline", lastTurn.task_id] });
       void queryClient.invalidateQueries({ queryKey: ["evidence", lastTurn.case_id] });
@@ -90,7 +96,7 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
   const sendTurn = useMutation({
     mutationFn: async (userRequest: string) => {
       if (caseId === null) {
-        throw new Error("请先选择或创建案件");
+        throw new Error("请先选择或创建题目");
       }
       const activeTaskId =
         taskId ??
@@ -102,7 +108,7 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
       if (taskId === null) {
         setActiveTask(caseId, activeTaskId);
       }
-      return runAgentTurn(activeTaskId, {
+      return runCobbleTurn(activeTaskId, {
         role: "planner",
         user_request: userRequest,
       });
@@ -118,7 +124,7 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
       void queryClient.invalidateQueries({ queryKey: ["approvals", turn.case_id] });
       void queryClient.invalidateQueries({ queryKey: ["evidence", turn.case_id] });
     },
-    onError: (error) => setTurnError(error instanceof Error ? error.message : "Agent turn 失败"),
+    onError: (error) => setTurnError(error instanceof Error ? error.message : "解题轮次 失败"),
   });
 
   const cancel = useMutation({
@@ -137,9 +143,9 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
   const wrapUp = useMutation({
     mutationFn: () => {
       if (taskId === null) {
-        throw new Error("没有可 wrap-up 的任务");
+        throw new Error("没有可汇总的题目");
       }
-      return wrapUpTask(taskId, "请汇总当前证据、结论和未验证风险，生成本地报告草稿。");
+      return wrapUpTask(taskId, "请汇总 Flag当前证据、结论和未验证风险，生成本地报告草稿。");
     },
     onSuccess: (turn) => {
       setLastTurn(turn);
@@ -161,13 +167,13 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
     return (
       <div className="grid-noise flex min-h-0 flex-1 place-items-center bg-background">
         <EmptyState
-          icon={AlertCircle}
-          title="选择案件后开始分析"
-          description="Cobble 将先建立本地授权边界，再创建任务、执行 Agent turn，并把工具调用和证据放入同一条可审计时间线。"
+          icon={FolderOpen}
+          title="开始解题"
+          description="选择题目的附件与 Flag 格式，开始分析。"
           action={
             <Button onClick={() => setActiveView("cases")}>
               <CheckSquare2 className="h-3.5 w-3.5" />
-              创建案件
+              创建题目
             </Button>
           }
         />
@@ -180,13 +186,13 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
       <div className="flex min-h-0 flex-1 flex-col xl:flex-row">
         <section className="flex min-h-0 min-w-0 flex-1 flex-col border-border xl:border-r">
           <div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-border px-3 py-1.5">
-            <span className="min-w-0 flex-1 truncate text-sm font-semibold">Agent 会话</span>
+            <span className="min-w-0 flex-1 truncate text-sm font-semibold">解题会话</span>
             <StatusPill tone={live.state === "open" ? "success" : live.state === "error" ? "danger" : "warning"}>
-              事件流 {live.state}
+              实时记录
             </StatusPill>
             {lastTurn ? (
               <StatusPill tone={lastTurn.state === "blocked" ? "danger" : "primary"}>
-                {lastTurn.estimated_tokens}/{lastTurn.input_budget_tokens} tokens
+                上下文 {Math.round(lastTurn.estimated_tokens / lastTurn.input_budget_tokens * 100)}%
               </StatusPill>
             ) : null}
           </div>
@@ -195,8 +201,8 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
             {events.length === 0 ? (
               <EmptyState
                 icon={PlayCircle}
-                title={timeline.isLoading ? "正在恢复时间线" : "等待分析目标"}
-                description="输入目标后，Cobble 会创建任务并展示 intent、checkpoint、工具调用和证据摘要。"
+                title={timeline.isLoading ? "正在恢复时间线" : "等待解题目标"}
+                description="在下方输入解题目标。"
               />
             ) : (
               events.map((event) => <TimelineEvent key={event.event_id} event={event} />)
@@ -204,7 +210,7 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
 
             {runs.length > 0 ? (
               <div className="flex flex-col gap-2 p-3">
-                <div className="text-xs font-semibold text-muted-foreground">Tool Runs</div>
+                <div className="text-xs font-semibold text-muted-foreground">工具执行</div>
                 {runs.slice(0, 8).map((run) => (
                   <ToolRunCard key={run.id} run={run} />
                 ))}
@@ -215,20 +221,20 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
 
         <section className="flex min-h-0 w-full shrink-0 flex-col border-t border-border xl:w-80 xl:border-t-0">
           <div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-border px-3 py-1.5">
-            <span className="min-w-0 flex-1 truncate text-sm font-semibold">任务控制</span>
-            <StatusPill tone={taskId ? "primary" : "neutral"}>{taskId ?? "未创建任务"}</StatusPill>
+            <span className="min-w-0 flex-1 truncate text-sm font-semibold">解题控制</span>
+            <StatusPill tone={taskId ? "primary" : "neutral"}>{taskId ?? "未开始解题"}</StatusPill>
           </div>
           <div className="thin-scrollbar flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-3">
             {pendingApprovals.length > 0 ? (
               <div className="flex flex-col gap-2">
-                <div className="text-xs font-semibold text-muted-foreground">待审批动作</div>
+                <div className="text-xs font-semibold text-muted-foreground">待确认</div>
                 {pendingApprovals.map((approval) => (
                   <ApprovalCard key={approval.id} approval={approval} />
                 ))}
               </div>
             ) : (
               <div className="rounded-lg border border-border bg-card p-3 text-xs text-muted-foreground">
-                当前没有待审批动作。高危设备、Frida、重打包和网络变更会在这里出现。
+                暂无待确认命令。
               </div>
             )}
 
@@ -240,7 +246,7 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
                 onClick={() => cancel.mutate()}
               >
                 <StopCircle className="h-3.5 w-3.5" />
-                取消运行
+                停止解题
               </Button>
               <Button
                 size="sm"
@@ -253,7 +259,7 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
                 }}
               >
                 <RotateCcw className="h-3.5 w-3.5" />
-                恢复任务
+                恢复解题
               </Button>
               <Button
                 size="sm"
@@ -262,7 +268,7 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
                 onClick={() => wrapUp.mutate()}
               >
                 <CheckSquare2 className="h-3.5 w-3.5" />
-                生成报告
+                汇总 Flag Flag
               </Button>
             </div>
             {recover.error ? <ErrorText message={recover.error.message} /> : null}
@@ -274,7 +280,7 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
       <form onSubmit={onSend} className="shrink-0 border-t border-border bg-card p-2">
         <div
           className={cn(
-            "rounded-lg border bg-background transition-colors focus-within:ring-2 focus-within:ring-ring/40",
+            "rounded-lg border bg-background transition-colors focus-within:border-ring",
             turnError ? "border-destructive" : "border-input",
           )}
         >
@@ -286,16 +292,16 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
                 event.currentTarget.form?.requestSubmit();
               }
             }}
-            placeholder="输入 CTF 样本目标、授权范围约束或需要审阅的假设…"
+            placeholder="输入解题目标或需要验证的问题"
             className="thin-scrollbar min-h-20 w-full resize-none bg-transparent px-3 py-2 text-sm outline-none placeholder:text-muted-foreground"
             disabled={caseId === null}
           />
           <div className="flex items-center gap-2 border-t border-border px-2 py-1.5">
-            <span className="hidden items-center gap-1 text-[11px] text-muted-foreground sm:flex">
-              <CornerDownLeft className="h-3 w-3" />
+            <span className="hidden items-center gap-1 text-xs text-muted-foreground sm:flex">
+              <MessageSquare className="h-3 w-3" />
               Ctrl+Enter 发送
             </span>
-            <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
+            <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
               {caseId}
             </span>
             {turnError ? <ErrorText message={turnError} /> : null}
@@ -303,7 +309,7 @@ export function ChatPanel({ caseId, taskId }: ChatPanelProps): JSX.Element {
               {sendTurn.isPending ? (
                 <Loader2 className="h-3.5 w-3.5 animate-spin" />
               ) : (
-                <Send className="h-3.5 w-3.5" />
+                <ArrowUp className="h-3.5 w-3.5" />
               )}
               发送
             </Button>
@@ -324,5 +330,5 @@ function mergeEvents(base: TaskEvent[], live: TaskEvent[]): TaskEvent[] {
 }
 
 function ErrorText({ message }: { message: string }): JSX.Element {
-  return <span className="truncate text-[11px] text-destructive">{message}</span>;
+  return <span className="truncate text-xs text-destructive">{message}</span>;
 }

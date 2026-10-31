@@ -71,7 +71,7 @@ export function errorSummary(error: JsonObject | null): string {
 export function humanStatus(status: string): string {
   const labels: Record<string, string> = {
     requested: "已请求",
-    awaiting_approval: "等待审批",
+    awaiting_approval: "等待确认",
     running: "运行中",
     succeeded: "成功",
     failed: "失败",

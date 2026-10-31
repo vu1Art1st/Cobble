@@ -39,12 +39,12 @@ export const ApprovalCard = memo(function ApprovalCard({ approval }: { approval:
         <p className="line-clamp-3 whitespace-pre-wrap break-words text-muted-foreground">
           {approval.arguments_summary}
         </p>
-        <div className="grid grid-cols-[70px_minmax(0,1fr)] gap-x-2 gap-y-1 text-[11px] text-muted-foreground">
-          <span>Run</span>
+        <div className="grid grid-cols-[70px_minmax(0,1fr)] gap-x-2 gap-y-1 text-xs text-muted-foreground">
+          <span>执行编号</span>
           <span className="truncate font-mono">{approval.run_id}</span>
-          <span>Role</span>
+          <span>角色</span>
           <span className="truncate">{approval.role}</span>
-          <span>Requested</span>
+          <span>申请时间</span>
           <span>{formatTime(approval.created_at)}</span>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -67,11 +67,11 @@ export const ApprovalCard = memo(function ApprovalCard({ approval }: { approval:
             拒绝
           </Button>
           {decision.error ? (
-            <span className="text-[11px] text-destructive">{decision.error.message}</span>
+            <span className="text-xs text-destructive">{decision.error.message}</span>
           ) : null}
         </div>
-        <p className="text-[11px] text-muted-foreground">
-          批准只消费当前 run 的一次调用；目标设备、参数摘要和回退路径已在审批上下文中绑定。
+        <p className="text-xs text-muted-foreground">
+          仅批准本次执行。
         </p>
       </div>
     </article>

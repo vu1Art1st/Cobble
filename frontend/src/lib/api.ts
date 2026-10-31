@@ -1,6 +1,6 @@
 import type {
-  AgentTurnRequest,
-  AgentTurnResponse,
+  CobbleTurnRequest,
+  CobbleTurnResponse,
   ApiErrorEnvelope,
   Approval,
   ApprovalDecisionRequest,
@@ -261,11 +261,11 @@ export function cancelHarness(): Promise<HarnessStatus> {
   return requestVoid<HarnessStatus>("/api/v1/harness/cancel", { method: "POST" });
 }
 
-export function runAgentTurn(
+export function runCobbleTurn(
   taskId: string,
-  input: AgentTurnRequest,
-): Promise<AgentTurnResponse> {
-  return requestJson<AgentTurnResponse>(`/api/v1/tasks/${taskId}/turns`, {
+  input: CobbleTurnRequest,
+): Promise<CobbleTurnResponse> {
+  return requestJson<CobbleTurnResponse>(`/api/v1/tasks/${taskId}/turns`, {
     method: "POST",
     body: JSON.stringify(input),
   });
@@ -287,8 +287,8 @@ export function recoverTask(taskId: string): Promise<TaskRecoveryResponse> {
   });
 }
 
-export function wrapUpTask(taskId: string, userRequest: string): Promise<AgentTurnResponse> {
-  return requestJson<AgentTurnResponse>(`/api/v1/tasks/${taskId}/wrap-up`, {
+export function wrapUpTask(taskId: string, userRequest: string): Promise<CobbleTurnResponse> {
+  return requestJson<CobbleTurnResponse>(`/api/v1/tasks/${taskId}/wrap-up`, {
     method: "POST",
     body: JSON.stringify({ user_request: userRequest }),
   });

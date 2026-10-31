@@ -63,7 +63,7 @@ export function ToolConfigSummary({
           重置快照
         </Button>
       </div>
-      <div className="text-[11px] text-muted-foreground">
+      <div className="text-xs text-muted-foreground">
         最近保存：{updatedAt ?? "未保存"}
       </div>
     </section>
@@ -81,7 +81,7 @@ function Metric({
 }): JSX.Element {
   return (
     <div className="rounded-md border border-border bg-background/45 p-2">
-      <div className="text-[11px] text-muted-foreground">{label}</div>
+      <div className="text-xs text-muted-foreground">{label}</div>
       <div
         className={
           tone === "danger"

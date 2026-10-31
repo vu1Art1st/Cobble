@@ -14,7 +14,7 @@ export function ProgressBar({
   const bounded = Math.max(0, Math.min(100, value));
   return (
     <div className="flex items-center gap-2">
-      {label ? <span className="w-20 shrink-0 text-[11px] text-muted-foreground">{label}</span> : null}
+      {label ? <span className="w-20 shrink-0 text-xs text-muted-foreground">{label}</span> : null}
       <div className="h-1.5 min-w-0 flex-1 overflow-hidden rounded-full bg-secondary">
         <div
           className={cn(
@@ -26,7 +26,7 @@ export function ProgressBar({
           style={{ width: `${bounded}%` }}
         />
       </div>
-      <span className="w-10 shrink-0 text-right text-[11px] text-muted-foreground">
+      <span className="w-10 shrink-0 text-right text-xs text-muted-foreground">
         {Math.round(bounded)}%
       </span>
     </div>

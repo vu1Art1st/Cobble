@@ -31,8 +31,8 @@ export function EvidenceView(): JSX.Element {
     return (
       <EmptyState
         icon={FileSearch}
-        title="未选择案件"
-        description="证据列表按 case 隔离，选择案件后才能浏览 Artifact 和证据引用。"
+        title="未选择题目"
+        description="选择题目后查看证据。"
       />
     );
   }
@@ -41,7 +41,7 @@ export function EvidenceView(): JSX.Element {
     <div className="flex min-h-0 flex-1 flex-col bg-background">
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
         <FileSearch className="h-4 w-4 text-primary" />
-        <span className="text-sm font-semibold">Evidence Browser</span>
+        <span className="text-sm font-semibold">Flag 证据</span>
         <StatusPill tone="neutral">{evidence.data?.evidence.length ?? 0} 条</StatusPill>
       </div>
       <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden lg:grid-cols-[360px_minmax(0,1fr)]">
@@ -99,13 +99,13 @@ export function EvidenceView(): JSX.Element {
           ) : null}
           {search.data ? (
             <div className="mb-3 space-y-2">
-              <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-                <span className="font-medium text-foreground">FTS 结果</span>
+              <div className="flex items-center gap-2 text-xs text-muted-foreground">
+                <span className="font-medium text-foreground">检索结果</span>
                 <span>{search.data.results.length} 条</span>
               </div>
               {search.data.results.length === 0 ? (
                 <p className="rounded-md border border-dashed border-border px-3 py-3 text-xs text-muted-foreground">
-                  当前 case 没有匹配文本。
+                  当前题目没有匹配文本。
                 </p>
               ) : (
                 search.data.results.map((result) => (
@@ -124,13 +124,13 @@ export function EvidenceView(): JSX.Element {
                       <span className="min-w-0 flex-1 truncate text-xs">
                         {result.locator}
                       </span>
-                      <span className="font-mono text-[10px] text-muted-foreground">
+                      <span className="font-mono text-xs text-muted-foreground">
                         {Math.abs(result.rank) < 0.0005
                           ? "0.000"
                           : result.rank.toFixed(3)}
                       </span>
                     </div>
-                    <p className="mt-1 line-clamp-4 whitespace-pre-wrap break-words font-mono text-[10px] leading-relaxed text-muted-foreground">
+                    <p className="mt-1 line-clamp-4 whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-muted-foreground">
                       {result.snippet}
                     </p>
                   </button>
@@ -139,7 +139,7 @@ export function EvidenceView(): JSX.Element {
             </div>
           ) : null}
           {evidence.isLoading ? (
-            <p className="text-xs text-muted-foreground">读取证据…</p>
+            <p className="text-xs text-muted-foreground">读取证据...</p>
           ) : evidence.isError ? (
             <p className="text-xs text-destructive">{evidence.error.message}</p>
           ) : evidence.data?.evidence.length ? (
@@ -159,11 +159,11 @@ export function EvidenceView(): JSX.Element {
                   <div className="flex items-center gap-2">
                     <span className="min-w-0 flex-1 truncate font-mono text-xs">{item.id}</span>
                     <StatusPill tone={item.confidence === "observed" ? "success" : item.confidence === "inferred" ? "warning" : "neutral"}>
-                      {item.confidence}
+                      {confidenceLabel(item.confidence)}
                     </StatusPill>
                   </div>
                   <div className="mt-2 truncate text-xs text-muted-foreground">{item.locator}</div>
-                  <div className="mt-2 flex items-center gap-2 text-[11px] text-muted-foreground">
+                  <div className="mt-2 flex items-center gap-2 text-xs text-muted-foreground">
                     <Link2 className="h-3 w-3" />
                     <span className="truncate font-mono">{shortenHash(item.artifact_id, 16)}</span>
                   </div>
@@ -173,8 +173,8 @@ export function EvidenceView(): JSX.Element {
           ) : (
             <EmptyState
               icon={Fingerprint}
-              title="尚无证据引用"
-              description="ToolBroker 完成工具运行后会登记 Artifact、证据 chunk 和置信度。"
+              title="暂无 Flag 证据"
+              description="工具输出与 Flag 线索将保存在这里。"
             />
           )}
         </section>
@@ -189,13 +189,13 @@ export function EvidenceView(): JSX.Element {
                     <div className="mt-1 text-xs text-muted-foreground">{selected.locator}</div>
                   </div>
                   <StatusPill tone={selected.confidence === "observed" ? "success" : selected.confidence === "inferred" ? "warning" : "neutral"}>
-                    {selected.confidence}
+                    {confidenceLabel(selected.confidence)}
                   </StatusPill>
                 </div>
                 <div className="mt-3 grid grid-cols-1 gap-2 text-xs md:grid-cols-3">
-                  <Detail label="Artifact" value={selected.artifact_id} mono />
-                  <Detail label="Chunk" value={selected.chunk_id ?? "未绑定"} mono />
-                  <Detail label="Created" value={formatTime(selected.created_at)} />
+                  <Detail label="附件" value={selected.artifact_id} mono />
+                  <Detail label="片段" value={selected.chunk_id ?? "未绑定"} mono />
+                  <Detail label="创建时间" value={formatTime(selected.created_at)} />
                 </div>
                 <p className="mt-3 whitespace-pre-wrap text-xs leading-relaxed text-muted-foreground">
                   {selected.note || "无备注"}
@@ -207,7 +207,7 @@ export function EvidenceView(): JSX.Element {
             <EmptyState
               icon={Fingerprint}
               title="未选择证据"
-              description="从左侧选择 evidence reference 后，这里展示 Artifact 元数据和有界十六进制预览。"
+              description="选择证据查看附件信息与内容预览。"
             />
           )}
         </section>
@@ -215,6 +215,8 @@ export function EvidenceView(): JSX.Element {
     </div>
   );
 }
+
+function confidenceLabel(value: string): string { return value === "observed" ? "直接证据" : value === "inferred" ? "推断证据" : "待验证线索"; }
 
 function Detail({
   label,
@@ -227,8 +229,8 @@ function Detail({
 }): JSX.Element {
   return (
     <div className="min-w-0 rounded-md border border-border bg-background/45 p-2">
-      <div className="text-[11px] text-muted-foreground">{label}</div>
-      <div className={cn("mt-0.5 truncate text-[11px]", mono && "font-mono")}>{value}</div>
+      <div className="text-xs text-muted-foreground">{label}</div>
+      <div className={cn("mt-0.5 truncate text-xs", mono && "font-mono")}>{value}</div>
     </div>
   );
 }

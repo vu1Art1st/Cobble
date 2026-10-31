@@ -30,26 +30,26 @@ export const TimelineEvent = memo(function TimelineEvent({ event }: { event: Tas
       </div>
       <div className="min-w-0 border-b border-border pb-2">
         <div className="flex min-w-0 items-center gap-2">
-          <span className="min-w-0 flex-1 truncate text-xs font-medium">{event.kind}</span>
-          <span className="shrink-0 font-mono text-[10px] text-muted-foreground">#{event.seq}</span>
-          <span className="hidden shrink-0 text-[10px] text-muted-foreground sm:inline">
+          <span className="min-w-0 flex-1 truncate text-xs font-medium">{eventLabel(event.kind)}</span>
+          <span className="shrink-0 font-mono text-xs text-muted-foreground">#{event.seq}</span>
+          <span className="hidden shrink-0 text-xs text-muted-foreground sm:inline">
             {formatTime(event.created_at)}
           </span>
         </div>
-        <div className="mt-1 flex items-center gap-2 text-[11px] text-muted-foreground">
+        <div className="mt-1 flex items-center gap-2 text-xs text-muted-foreground">
           <span className="truncate">actor {event.actor}</span>
           <StatusPill tone={tone === "primary" ? "primary" : tone}>
-            {event.kind.startsWith("approval") ? "审批" : event.kind.startsWith("tool_run") ? "工具" : "任务"}
+            {event.kind.startsWith("approval") ? "确认" : event.kind.startsWith("tool_run") ? "工具" : "任务"}
           </StatusPill>
         </div>
-        <pre className="thin-scrollbar mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-words rounded bg-background/45 px-2 py-1 font-mono text-[10px] leading-snug text-muted-foreground">
+        <pre className="thin-scrollbar mt-1 max-h-24 overflow-auto whitespace-pre-wrap break-words rounded bg-background/45 px-2 py-1 font-mono text-xs leading-snug text-muted-foreground">
           {jsonPreview(event.payload, 420)}
         </pre>
         {evidenceId ? (
           <Button
             variant="ghost"
             size="sm"
-            className="mt-1 h-6 px-1.5 text-[10px]"
+            className="mt-1 h-6 px-1.5 text-xs"
             onClick={() => {
               selectEvidence(evidenceId);
               setActiveView("evidence");
@@ -63,6 +63,8 @@ export const TimelineEvent = memo(function TimelineEvent({ event }: { event: Tas
     </div>
   );
 });
+
+function eventLabel(kind: string): string { if (kind.includes("tool_run")) return "工具执行"; if (kind.includes("approval")) return "命令确认"; if (kind.includes("checkpoint")) return "解题进度"; if (kind.includes("failed")) return "执行失败"; if (kind.includes("completed") || kind.includes("finished")) return "解题完成"; return "解题记录"; }
 
 function eventIcon(kind: string): typeof MessageSquareText {
   if (kind.includes("failed") || kind.includes("rejected") || kind.includes("interrupted")) {

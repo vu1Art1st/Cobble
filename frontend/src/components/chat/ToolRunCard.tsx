@@ -18,6 +18,7 @@ import {
   formatDuration,
   formatTime,
   resultSummary,
+  humanStatus,
 } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useWorkspaceStore } from "@/stores/workspace";
@@ -36,9 +37,9 @@ export const ToolRunCard = memo(function ToolRunCard({ run }: { run: ToolRun }):
   return (
     <article
       className={cn(
-        "w-full overflow-hidden rounded-lg border bg-card shadow-sm transition-all",
+        "w-full overflow-hidden rounded-lg border bg-card  transition-colors",
         isError && "border-destructive",
-        isRunning && "border-primary ring-2 ring-primary/20",
+        isRunning && "border-primary ring-1 ring-primary/20",
         isApproval && "border-warning/60",
       )}
     >
@@ -64,9 +65,9 @@ export const ToolRunCard = memo(function ToolRunCard({ run }: { run: ToolRun }):
           {run.tool}.{run.action}
         </span>
         <StatusPill tone={isError ? "danger" : isApproval ? "warning" : isRunning ? "primary" : "success"}>
-          {run.status}
+          {humanStatus(run.status)}
         </StatusPill>
-        <span className="w-16 shrink-0 text-right text-[11px] text-muted-foreground">
+        <span className="w-16 shrink-0 text-right text-xs text-muted-foreground">
           {formatDuration(run.elapsed_ms)}
         </span>
       </button>
@@ -78,14 +79,14 @@ export const ToolRunCard = memo(function ToolRunCard({ run }: { run: ToolRun }):
       </div>
 
       <details className="group border-t border-border bg-secondary/30">
-        <summary className="flex cursor-pointer list-none items-center justify-between px-2 py-1 text-[11px] text-muted-foreground">
+        <summary className="flex cursor-pointer list-none items-center justify-between px-2 py-1 text-xs text-muted-foreground">
           <span>
-            {run.risk} · {formatTime(run.created_at)} · {run.requester}
+            {run.risk} / {formatTime(run.created_at)} / {run.requester}
           </span>
           <ChevronDown className="h-3 w-3 transition-transform group-open:rotate-180" />
         </summary>
         <div className="border-t border-border p-2">
-          <pre className="thin-scrollbar max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-background/60 px-2 py-1 font-mono text-[10px] leading-snug">
+          <pre className="thin-scrollbar max-h-40 overflow-auto whitespace-pre-wrap break-all rounded bg-background/60 px-2 py-1 font-mono text-xs leading-snug">
             {JSON.stringify(run.request, null, 2)}
           </pre>
         </div>
@@ -93,14 +94,14 @@ export const ToolRunCard = memo(function ToolRunCard({ run }: { run: ToolRun }):
 
       <div className="flex items-center justify-between border-t border-border px-2 py-1">
         <div className="flex min-w-0 items-center gap-1">
-          <span className="truncate font-mono text-[10px] text-muted-foreground">
-            run {run.id} · req {run.request_sha256.slice(0, 10)}
+          <span className="truncate font-mono text-xs text-muted-foreground">
+            run {run.id} / req {run.request_sha256.slice(0, 10)}
           </span>
           {linkedEvidence ? (
             <Button
               variant="ghost"
               size="sm"
-              className="h-6 shrink-0 px-1.5 text-[10px]"
+              className="h-6 shrink-0 px-1.5 text-xs"
               onClick={() => {
                 selectEvidence(linkedEvidence);
                 setActiveView("evidence");
@@ -111,7 +112,7 @@ export const ToolRunCard = memo(function ToolRunCard({ run }: { run: ToolRun }):
             </Button>
           ) : null}
         </div>
-        <Button variant="ghost" size="icon-xs" aria-label="在 Inspector 查看" title="在 Inspector 查看" onClick={() => selectToolRun(run.id)}>
+        <Button variant="ghost" size="icon-xs" aria-label="查看详情" title="查看详情" onClick={() => selectToolRun(run.id)}>
           <ChevronDown className="h-3 w-3" />
         </Button>
       </div>

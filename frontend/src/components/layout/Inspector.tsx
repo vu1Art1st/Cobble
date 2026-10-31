@@ -72,14 +72,14 @@ export function Inspector({
     >
       <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
         <ClipboardCheck className="h-4 w-4 text-primary" />
-        <span className="text-sm font-semibold">Inspector</span>
+        <span className="text-sm font-semibold">任务详情</span>
         {onClose ? (
           <Button
             variant="ghost"
             size="icon-xs"
             className="ml-auto"
-            aria-label="关闭 Inspector"
-            title="关闭 Inspector"
+            aria-label="关闭任务详情"
+            title="关闭任务详情"
             onClick={onClose}
           >
             <X className="h-3 w-3" />
@@ -89,8 +89,8 @@ export function Inspector({
             variant="ghost"
             size="icon-xs"
             className="ml-auto"
-            aria-label="清除 Inspector 选择"
-            title="清除 Inspector 选择"
+            aria-label="清除选择"
+            title="清除选择"
             onClick={() => {
               selectEvidence(null);
               selectToolRun(null);
@@ -102,26 +102,26 @@ export function Inspector({
       </div>
 
       <div className="thin-scrollbar min-h-0 flex-1 overflow-auto">
-        <InspectorSection icon={Radio} title="运行状态">
+        <InspectorSection icon={Radio} title="引擎状态">
           <div className="grid grid-cols-[88px_minmax(0,1fr)] gap-x-2 gap-y-1 text-xs">
-            <span className="text-muted-foreground">Profile</span>
+            <span className="text-muted-foreground">引擎配置</span>
             <span className="truncate">{harness?.profile ?? "未读取"}</span>
-            <span className="text-muted-foreground">Provider</span>
+            <span className="text-muted-foreground">模型服务</span>
             <span className="truncate">{harness?.provider ?? "未读取"}</span>
             <span className="text-muted-foreground">Model</span>
             <span className="truncate">{harness?.model ?? "未读取"}</span>
-            <span className="text-muted-foreground">Runtime</span>
+            <span className="text-muted-foreground">引擎版本</span>
             <span className="truncate">{harness?.runtime_version ?? "未读取"}</span>
           </div>
         </InspectorSection>
 
-        <InspectorSection icon={Gauge} title="上下文压力">
+        <InspectorSection icon={Gauge} title="解题上下文">
           <ContextPressure summaries={summaries} />
         </InspectorSection>
 
-        <InspectorSection icon={ListChecks} title={`审批 ${approvals.length}`}>
+        <InspectorSection icon={ListChecks} title={`确认 ${approvals.length}`}>
           {approvals.length === 0 ? (
-            <p className="text-xs text-muted-foreground">当前没有待审批动作。</p>
+            <p className="text-xs text-muted-foreground">暂无待确认命令。</p>
           ) : (
             <div className="flex flex-col gap-2">
               {approvals.slice(0, 3).map((approval) => (
@@ -134,7 +134,7 @@ export function Inspector({
                       {approval.risk}
                     </StatusPill>
                   </div>
-                  <p className="mt-1 line-clamp-2 text-[11px] text-muted-foreground">
+                  <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">
                     {approval.arguments_summary}
                   </p>
                 </div>
@@ -143,7 +143,7 @@ export function Inspector({
           )}
         </InspectorSection>
 
-        <InspectorSection icon={Box} title="选中实体">
+        <InspectorSection icon={Box} title="分析记录">
           {selectedEvidence ? (
             <EvidenceDetails evidence={selectedEvidence} />
           ) : selectedRun ? (
@@ -151,17 +151,17 @@ export function Inspector({
           ) : (
             <EmptyState
               icon={FileKey2}
-              title="未选择实体"
-              description="点击证据或工具卡片后，这里显示可审计详情。"
+              title="未选择项目"
+              description="选择 Flag 证据或工具记录查看详情。"
             />
           )}
         </InspectorSection>
 
-        <InspectorSection icon={CheckCircle2} title={`Checkpoint ${checkpoints.data?.checkpoints.length ?? 0}`}>
+        <InspectorSection icon={CheckCircle2} title={`检查点 ${checkpoints.data?.checkpoints.length ?? 0}`}>
           {activeTaskId === null ? (
-            <p className="text-xs text-muted-foreground">选择任务后显示 checkpoint。</p>
+            <p className="text-xs text-muted-foreground">选择任务后显示检查点。</p>
           ) : checkpoints.isLoading ? (
-            <p className="text-xs text-muted-foreground">读取中…</p>
+            <p className="text-xs text-muted-foreground">读取中...</p>
           ) : checkpoints.data?.checkpoints.length ? (
             <div className="flex flex-col gap-2">
               {checkpoints.data.checkpoints.slice(0, 4).map((checkpoint) => (
@@ -169,7 +169,7 @@ export function Inspector({
               ))}
             </div>
           ) : (
-            <p className="text-xs text-muted-foreground">尚无可恢复 checkpoint。</p>
+            <p className="text-xs text-muted-foreground">暂无检查点。</p>
           )}
         </InspectorSection>
       </div>
@@ -203,13 +203,13 @@ function ContextPressure({ summaries }: { summaries: ContextSummary[] }): JSX.El
   return (
     <div className="flex flex-col gap-2">
       <ProgressBar
-        label="摘要覆盖"
+        label="摘要数量"
         value={pressure}
         tone={pressure > 80 ? "danger" : pressure > 55 ? "warning" : "primary"}
       />
-      <div className="flex items-center gap-2 text-[11px] text-muted-foreground">
-        <span>{summaries.length} 个确定性摘要</span>
-        {latest ? <span>generation {latest.generation}</span> : <span>尚无摘要</span>}
+      <div className="flex items-center gap-2 text-xs text-muted-foreground">
+        <span>{summaries.length} 份解题摘要</span>
+        {latest ? <span>第 {latest.generation}</span> : <span>暂无摘要</span>}
       </div>
     </div>
   );
@@ -220,12 +220,12 @@ function EvidenceDetails({ evidence }: { evidence: Evidence }): JSX.Element {
     <div className="flex flex-col gap-2 text-xs">
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate font-mono">{evidence.id}</span>
-        <StatusPill tone={confidenceTone(evidence.confidence)}>{evidence.confidence}</StatusPill>
+        <StatusPill tone={confidenceTone(evidence.confidence)}>{confidenceLabel(evidence.confidence)}</StatusPill>
       </div>
-      <DetailLine label="Artifact" value={evidence.artifact_id} mono />
-      <DetailLine label="Chunk" value={evidence.chunk_id ?? "未绑定"} mono />
-      <DetailLine label="Locator" value={evidence.locator} />
-      <DetailLine label="Created" value={formatTime(evidence.created_at)} />
+      <DetailLine label="附件" value={evidence.artifact_id} mono />
+      <DetailLine label="片段" value={evidence.chunk_id ?? "未绑定"} mono />
+      <DetailLine label="位置" value={evidence.locator} />
+      <DetailLine label="创建时间" value={formatTime(evidence.created_at)} />
       <p className="rounded-md border border-border bg-background/45 p-2 text-muted-foreground">
         {evidence.note || "无备注"}
       </p>
@@ -242,10 +242,10 @@ function ToolRunDetails({ run }: { run: ToolRun }): JSX.Element {
         </span>
         <StatusPill tone={statusTone(run.status)}>{humanStatus(run.status)}</StatusPill>
       </div>
-      <DetailLine label="Run" value={run.id} mono />
-      <DetailLine label="Task" value={run.task_id ?? "未绑定"} mono />
-      <DetailLine label="Risk" value={run.risk} />
-      <DetailLine label="Request" value={shortenHash(run.request_sha256)} mono />
+      <DetailLine label="执行编号" value={run.id} mono />
+      <DetailLine label="任务" value={run.task_id ?? "未绑定"} mono />
+      <DetailLine label="风险" value={run.risk} />
+      <DetailLine label="请求摘要" value={shortenHash(run.request_sha256)} mono />
     </div>
   );
 }
@@ -259,8 +259,8 @@ function CheckpointRow({ checkpoint }: { checkpoint: TaskCheckpoint }): JSX.Elem
         </span>
         <StatusPill tone="neutral">{humanStatus(checkpoint.task_state)}</StatusPill>
       </div>
-      <div className="mt-1 text-[11px] text-muted-foreground">
-        seq {checkpoint.last_event_seq} · {formatTime(checkpoint.created_at)}
+      <div className="mt-1 text-xs text-muted-foreground">
+        seq {checkpoint.last_event_seq} / {formatTime(checkpoint.created_at)}
       </div>
     </div>
   );
@@ -278,10 +278,12 @@ function DetailLine({
   return (
     <div className="grid grid-cols-[64px_minmax(0,1fr)] gap-2">
       <span className="text-muted-foreground">{label}</span>
-      <span className={cn("truncate", mono && "font-mono text-[11px]")}>{value}</span>
+      <span className={cn("truncate", mono && "font-mono text-xs")}>{value}</span>
     </div>
   );
 }
+
+function confidenceLabel(value: string): string { return value === "observed" ? "直接证据" : value === "inferred" ? "推断证据" : "待验证线索"; }
 
 function confidenceTone(value: string): "success" | "warning" | "neutral" {
   if (value === "observed") {

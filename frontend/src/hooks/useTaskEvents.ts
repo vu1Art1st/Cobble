@@ -50,7 +50,7 @@ export function useTaskEvents(taskId: string | null, initialSeq: number): TaskEv
         } else if (streamError instanceof Error) {
           setError(streamError.message);
         } else {
-          setError("事件流连接失败");
+          setError("解题记录连接失败");
         }
         setState("error");
         retryTimer = setTimeout(() => void connect(), 2_500);

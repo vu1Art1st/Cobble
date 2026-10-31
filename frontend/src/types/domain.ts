@@ -235,14 +235,14 @@ export interface HarnessStatus {
   last_session_id: string | null;
 }
 
-export interface AgentTurnRequest {
+export interface CobbleTurnRequest {
   role: PromptRole;
   user_request: string;
   search_query?: string | null;
   session_id?: string | null;
 }
 
-export interface AgentTurnResponse {
+export interface CobbleTurnResponse {
   case_id: string;
   task_id: string;
   session_id: string;

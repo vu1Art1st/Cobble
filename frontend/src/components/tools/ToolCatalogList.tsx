@@ -45,8 +45,8 @@ export function ToolCatalogList({
                 <span className="block truncate text-xs font-medium">
                   {action.tool}.{action.action}
                 </span>
-                <span className="block truncate font-mono text-[10px] text-muted-foreground">
-                  {action.lane} · {action.arguments_model} · {action.timeout_ms}ms
+                <span className="block truncate font-mono text-xs text-muted-foreground">
+                  {action.lane} / {action.arguments_model} / {action.timeout_ms}ms
                 </span>
               </span>
               <StatusPill tone={riskTone(action.risk)}>{action.risk}</StatusPill>
@@ -62,10 +62,10 @@ export function ToolCatalogList({
                 label={`${action.enabled ? "禁用" : "启用"} ${action.id}`}
                 onChange={(enabled) => onToggle(action.id, enabled)}
               />
-              <span className="min-w-0 flex-1 truncate text-[11px] text-muted-foreground">
+              <span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">
                 {action.enabled ? action.executor : "disabled"}
               </span>
-              {action.approval_required ? <StatusPill tone="warning">审批</StatusPill> : null}
+              {action.approval_required ? <StatusPill tone="warning">确认</StatusPill> : null}
               {!action.idempotent ? (
                 <StatusPill tone="danger">
                   <CircleSlash2 className="h-2 w-2" />

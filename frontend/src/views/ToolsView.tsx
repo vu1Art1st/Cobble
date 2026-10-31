@@ -1,174 +1,19 @@
 import { useMemo, useState } from "react";
-import { Filter, Search, Settings2, SlidersHorizontal } from "lucide-react";
-
-import { ToolActionEditor } from "@/components/tools/ToolActionEditor";
-import { ToolCatalogList } from "@/components/tools/ToolCatalogList";
-import { ToolConfigSummary } from "@/components/tools/ToolConfigSummary";
-import { Button } from "@/components/ui/Button";
+import { Archive, Binary, Braces, FileSearch, Globe2, KeyRound, Network, Search, TerminalSquare, Wrench } from "lucide-react";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { StatusPill } from "@/components/ui/StatusPill";
-import { createDefaultToolConfig, toolConfigChanged, validateToolConfig } from "@/lib/tool-config";
-import { cn } from "@/lib/utils";
-import { useToolConfigStore } from "@/stores/tool-config";
-import type { ToolFamily } from "@/types/tool-config";
-
-const families: Array<"all" | ToolFamily> = [
-  "all",
-  "case",
-  "device",
-  "frida",
-  "reverse",
-  "network",
-  "evidence",
-  "shell",
-  "web",
-  "subagent",
+const groups = [
+  { name: "基础分析", icon: FileSearch, tools: [["file", "附件类型与签名"], ["strings", "字符串与编码提取"], ["xxd", "十六进制查看"], ["python_script", "受控 Python 分析"]] },
+  { name: "逆向", icon: Binary, tools: [["readelf / objdump", "ELF、PE 与反汇编"], ["radare2 / rabin2", "二进制静态分析"], ["Ghidra", "反编译与函数分析"], ["upx / binwalk", "脱壳与固件提取"]] },
+  { name: "流量", icon: Network, tools: [["tshark", "协议解析与会话提取"], ["capinfos", "PCAP 附件统计"], ["scapy", "数据包读取与构造"]] },
+  { name: "Crypto", icon: KeyRound, tools: [["python_crypto", "密码算法与编码分析"], ["Sage 工具链", "数学与格分析"]] },
+  { name: "Web", icon: Globe2, tools: [["curl", "HTTP 请求与响应"], ["web.fetch", "受控网络请求"]] },
+  { name: "取证", icon: Archive, tools: [["exiftool", "附件元数据"], ["zbar", "二维码识别"], ["binwalk", "嵌入数据提取"], ["log_analysis", "日志检索"]] },
+  { name: "压缩包", icon: Braces, tools: [["unzip / tar / 7z", "归档检查与解压"]] },
+  { name: "执行", icon: TerminalSquare, tools: [["shell.run", "白名单工具执行"], ["subagent", "独立题目分析"]] },
 ];
-
 export function ToolsView(): JSX.Element {
-  const draft = useToolConfigStore((state) => state.draft);
-  const updateAction = useToolConfigStore((state) => state.updateAction);
-  const resetDraft = useToolConfigStore((state) => state.resetDraft);
-  const saveDraft = useToolConfigStore((state) => state.saveDraft);
-  const [selectedActionId, setSelectedActionId] = useState<string | null>(
-    draft.actions[0]?.id ?? null,
-  );
-  const [family, setFamily] = useState<"all" | ToolFamily>("all");
   const [search, setSearch] = useState("");
-
-  const baseline = useMemo(() => createDefaultToolConfig(), []);
-  const issues = useMemo(() => validateToolConfig(draft), [draft]);
-  const changed = toolConfigChanged(draft, baseline);
-  const filtered = useMemo(() => {
-    const needle = search.trim().toLowerCase();
-    return draft.actions.filter((action) => {
-      const matchesFamily = family === "all" || action.tool === family;
-      const matchesSearch =
-        needle.length === 0 ||
-        action.id.toLowerCase().includes(needle) ||
-        action.arguments_model.toLowerCase().includes(needle);
-      return matchesFamily && matchesSearch;
-    });
-  }, [draft.actions, family, search]);
-
-  const selected =
-    draft.actions.find((action) => action.id === selectedActionId) ?? filtered[0] ?? draft.actions[0];
-  const enabled = draft.actions.filter((action) => action.enabled).length;
-
-  const exportDraft = (): void => {
-    const blob = new Blob([JSON.stringify(draft, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = `cobble-tools-draft-${new Date().toISOString().slice(0, 10)}.json`;
-    link.click();
-    URL.revokeObjectURL(url);
-  };
-
-  return (
-    <div className="flex min-h-0 flex-1 flex-col bg-background">
-      <div className="flex h-11 shrink-0 items-center gap-2 border-b border-border px-3">
-        <Settings2 className="h-4 w-4 text-primary" />
-        <span className="text-sm font-semibold">工具与手段配置</span>
-        <StatusPill tone="warning">后端 contract 未联调</StatusPill>
-      </div>
-
-      <div className="grid min-h-0 flex-1 grid-cols-1 overflow-hidden xl:grid-cols-[360px_minmax(0,1fr)]">
-        <aside className="thin-scrollbar min-h-0 overflow-auto border-b border-border p-3 xl:border-b-0 xl:border-r">
-          <ToolConfigSummary
-            total={draft.actions.length}
-            enabled={enabled}
-            changed={changed}
-            updatedAt={draft.updated_at}
-            issues={issues}
-            onSave={saveDraft}
-            onReset={resetDraft}
-            onExport={exportDraft}
-          />
-
-          <div className="mt-3 flex flex-col gap-2">
-            <div className="flex items-center gap-2 rounded-md border border-input bg-card px-2 py-1.5">
-              <Search className="h-3.5 w-3.5 text-muted-foreground" />
-              <input
-                value={search}
-                onChange={(event) => setSearch(event.target.value)}
-                className="h-6 min-w-0 flex-1 bg-transparent text-xs outline-none placeholder:text-muted-foreground"
-                placeholder="搜索 action / arguments model"
-              />
-            </div>
-            <div className="flex flex-wrap gap-1">
-              {families.map((item) => (
-                <Button
-                  key={item}
-                  size="sm"
-                  variant={family === item ? "secondary" : "ghost"}
-                  onClick={() => setFamily(item)}
-                  className={cn("h-7 px-2 text-[11px]", family === item && "text-foreground")}
-                >
-                  {item === "all" ? <Filter className="h-3 w-3" /> : null}
-                  {item}
-                </Button>
-              ))}
-            </div>
-          </div>
-
-          <div className="mt-3">
-            {filtered.length > 0 ? (
-              <ToolCatalogList
-                actions={filtered}
-                selectedActionId={selected?.id ?? null}
-                issues={issues}
-                onSelect={setSelectedActionId}
-                onToggle={(actionId, enabledValue) =>
-                  updateAction(actionId, { enabled: enabledValue })
-                }
-              />
-            ) : (
-              <EmptyState
-                icon={SlidersHorizontal}
-                title="没有匹配的 action"
-                description="调整工具族过滤或搜索条件。"
-              />
-            )}
-          </div>
-        </aside>
-
-        <section className="thin-scrollbar min-h-0 overflow-auto p-3">
-          {selected ? (
-            <div className="flex flex-col gap-3">
-              <ToolActionEditor
-                key={selected.id}
-                action={selected}
-                draft={draft}
-                issues={issues}
-                onUpdate={(patch) => updateAction(selected.id, patch)}
-                onSave={saveDraft}
-              />
-              <ContractNote />
-            </div>
-          ) : (
-            <EmptyState
-              icon={Settings2}
-              title="工具目录为空"
-              description="恢复默认快照后配置 case、device、frida、reverse、network、evidence、shell、web 和 subagent action。"
-            />
-          )}
-        </section>
-      </div>
-    </div>
-  );
-}
-
-function ContractNote(): JSX.Element {
-  return (
-    <section className="rounded-lg border border-border bg-card p-3">
-      <div className="text-sm font-semibold">后端接入约定</div>
-      <ul className="mt-2 space-y-1 text-xs leading-relaxed text-muted-foreground">
-        <li>配置只能经 SettingsStore 持久化，前端不会直接读写 `tools.yaml` 或 lock 文件。</li>
-        <li>external_process 必须来自 allowlist，运行时做根目录约束和路径逃逸检查。</li>
-        <li>writer action 保持 R2/R3 和审批，不能通过前端关闭审批。</li>
-        <li>真实工具启用前必须精确锁版本、可执行文件 hash 和运行环境 profile。</li>
-      </ul>
-    </section>
-  );
+  const filtered = useMemo(() => groups.map((group) => ({ ...group, tools: group.tools.filter(([name, description]) => `${name} ${description}`.toLowerCase().includes(search.toLowerCase())) })).filter((group) => group.tools.length), [search]);
+  return <div className="thin-scrollbar min-h-0 flex-1 overflow-auto"><div className="mx-auto max-w-6xl p-6 max-md:p-4"><header className="flex flex-wrap items-center gap-3 border-b border-border pb-5"><Wrench className="h-5 w-5 text-primary" /><h1 className="text-xl font-bold">CTF 工具目录</h1><StatusPill tone="success">Cobble 工具链</StatusPill><div className="ml-auto flex h-9 w-64 items-center gap-2 rounded-md border border-input bg-card px-3 max-md:w-full"><Search className="h-4 w-4 text-muted-foreground" /><input aria-label="搜索 CTF 工具" value={search} onChange={(event) => setSearch(event.target.value)} className="min-w-0 flex-1 bg-transparent text-xs outline-none" placeholder="搜索工具" /></div></header><div className="mt-6 grid gap-4 md:grid-cols-2">{filtered.map((group) => { const Icon = group.icon; return <section key={group.name} className="overflow-hidden rounded-lg border border-border bg-card"><header className="flex items-center gap-2 border-b border-border px-4 py-3"><Icon className="h-4 w-4 text-primary" /><h2 className="text-sm font-semibold">{group.name}</h2><span className="ml-auto text-xs text-muted-foreground">{group.tools.length}</span></header>{group.tools.map(([name, description]) => <div key={name} className="flex items-center gap-4 border-b border-border px-4 py-3 last:border-0"><span className="min-w-0 flex-1 truncate font-mono text-xs">{name}</span><span className="text-xs text-muted-foreground">{description}</span></div>)}</section>; })}</div>{filtered.length === 0 ? <EmptyState icon={Search} title="没有匹配工具" /> : null}</div></div>;
 }

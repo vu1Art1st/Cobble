@@ -31,7 +31,7 @@ export function ToolActionEditor({
           <div className="truncate text-sm font-semibold">
             {action.tool}.{action.action}
           </div>
-          <div className="truncate font-mono text-[11px] text-muted-foreground">{action.id}</div>
+          <div className="truncate font-mono text-xs text-muted-foreground">{action.id}</div>
         </div>
         <StatusPill tone={action.writer ? "warning" : "primary"}>
           {action.writer ? "writer" : "reader"}
@@ -80,7 +80,7 @@ export function ToolActionEditor({
             ]}
           />
           <SelectField
-            label="Risk"
+            label="风险"
             value={action.risk}
             onChange={(value) => onUpdate({ risk: value as ToolActionDraft["risk"] })}
             options={[
@@ -112,21 +112,21 @@ export function ToolActionEditor({
             max={64 * 1024 * 1024}
             onChange={(max_output_bytes) => onUpdate({ max_output_bytes })}
           />
-          <Field label="审批要求">
+          <Field label="确认要求">
             <div className="flex items-center gap-2">
               <Toggle
                 checked={action.approval_required}
-                label="审批要求"
+                label="确认要求"
                 disabled={action.writer}
                 onChange={(approval_required) => onUpdate({ approval_required })}
               />
               {action.writer ? (
                 <span className="flex items-center gap-1 text-xs text-warning">
                   <ShieldAlert className="h-3.5 w-3.5" />
-                  writer 强制审批
+                  writer 强制确认
                 </span>
               ) : (
-                <span className="text-xs text-muted-foreground">R2/R3 默认进入审批队列</span>
+                <span className="text-xs text-muted-foreground">R2/R3 默认进入确认队列</span>
               )}
             </div>
           </Field>
@@ -156,7 +156,7 @@ export function ToolActionEditor({
             <textarea
               value={action.notes}
               onChange={(event) => onUpdate({ notes: event.target.value })}
-              className="mt-1 min-h-20 w-full resize-none rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground outline-none focus:ring-2 focus:ring-ring/40"
+              className="mt-1 min-h-20 w-full resize-none rounded-md border border-input bg-background px-2 py-1.5 text-sm text-foreground outline-none focus:ring-1 focus:ring-ring/40"
               placeholder="记录版本锁定、本地路径、设备前置条件或未接入原因。"
             />
           </label>
@@ -216,7 +216,7 @@ function TextField({
         value={value}
         placeholder={placeholder}
         onChange={(event) => onChange(event.target.value)}
-        className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 font-mono text-xs text-foreground outline-none focus:ring-2 focus:ring-ring/40"
+        className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 font-mono text-xs text-foreground outline-none focus:ring-1 focus:ring-ring/40"
       />
     </label>
   );
@@ -244,7 +244,7 @@ function NumberField({
         min={min}
         max={max}
         onChange={(event) => onChange(Number(event.target.value))}
-        className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 font-mono text-xs text-foreground outline-none focus:ring-2 focus:ring-ring/40"
+        className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 font-mono text-xs text-foreground outline-none focus:ring-1 focus:ring-ring/40"
       />
     </label>
   );
@@ -267,7 +267,7 @@ function SelectField({
       <select
         value={value}
         onChange={(event) => onChange(event.target.value)}
-        className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-xs text-foreground outline-none focus:ring-2 focus:ring-ring/40"
+        className="mt-1 h-8 w-full rounded-md border border-input bg-background px-2 text-xs text-foreground outline-none focus:ring-1 focus:ring-ring/40"
       >
         {options.map(([optionValue, labelText]) => (
           <option key={optionValue} value={optionValue}>

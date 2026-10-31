@@ -150,7 +150,7 @@ export function validateToolConfig(draft: ToolConfigDraft): ToolValidationIssue[
         actionId: action.id,
         field: "executable_ref",
         severity: "error",
-        message: "external_process 必须配置 allowlist 内的可执行文件相对路径",
+        message: "external_process 必须配置 allowlist 内的可执行附件相对路径",
       });
     }
     if (action.enabled && action.executor === "mcp" && action.mcp_capability.trim() === "") {
@@ -190,7 +190,7 @@ export function validateToolConfig(draft: ToolConfigDraft): ToolValidationIssue[
         actionId: action.id,
         field: "approval_required",
         severity: "error",
-        message: "writer action 必须进入审批队列",
+        message: "writer action 必须进入确认队列",
       });
     }
     if (action.executable_ref.includes("..") || action.allowed_root.includes("..")) {

@@ -165,19 +165,19 @@ export function App(): JSX.Element {
             <AuditView />
           )}
         </main>
-        <Inspector
+        {selectedCaseId !== null ? <Inspector
           activeTaskId={activeTaskId}
           approvals={(approvals.data?.approvals ?? []).filter((item) => item.status === "pending")}
           evidence={evidence.data?.evidence ?? []}
           toolRuns={toolRuns.data?.tool_runs ?? []}
           summaries={summaries.data?.summaries ?? []}
           harness={harness.data}
-        />
+        /> : null}
         {mobileInspectorOpen ? (
           <div className="fixed inset-0 z-40 flex justify-end bg-background/70 backdrop-blur-sm xl:hidden">
             <button
               type="button"
-              aria-label="关闭 Inspector"
+              aria-label="关闭任务详情"
               className="absolute inset-0 cursor-default"
               onClick={() => setMobileInspectorOpen(false)}
             />
