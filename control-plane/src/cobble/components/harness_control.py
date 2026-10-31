@@ -3,6 +3,7 @@
 from dataclasses import dataclass
 
 from cobble.errors import DshRuntimeError, InvalidRequestError
+from cobble.harness.diagnostics import HarnessDiagnosticSnapshot, diagnose_harness
 from cobble.harness.dsh_runtime import (
     DshRuntimeAdapter,
     DshRuntimeConfig,
@@ -90,6 +91,12 @@ class HarnessControl:
             runtime_version=status.runtime_version,
             last_session_id=status.last_session_id,
         )
+
+    def diagnostics(self) -> HarnessDiagnosticSnapshot:
+        """Return safe readiness checks without starting the runtime."""
+
+        running = self._adapter is not None and self._adapter.status().running
+        return diagnose_harness(self._settings, running=running)
 
     @property
     def mode(self) -> str:

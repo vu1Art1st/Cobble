@@ -20,10 +20,12 @@ from cobble.api.routers.context_policy import router as context_policy_router
 from cobble.api.routers.evidence import router as evidence_router
 from cobble.api.routers.frida import router as frida_router
 from cobble.api.routers.harness import router as harness_router
+from cobble.api.routers.harness_diagnostics import router as harness_diagnostics_router
 from cobble.api.routers.orchestration import router as orchestration_router
 from cobble.api.routers.prompts import router as prompts_router
 from cobble.api.routers.tasks import router as tasks_router
 from cobble.api.routers.tool_calls import router as tool_calls_router
+from cobble.api.routers.tool_readiness import router as tool_readiness_router
 from cobble.api.routers.tool_review import router as tool_review_router
 from cobble.api.routers.usage import router as usage_router
 from cobble.audit.exporter import AuditExporter
@@ -72,6 +74,7 @@ from cobble.tools.external_process import ExternalProcessRunner
 from cobble.tools.frida_sessions import FridaSessionManager
 from cobble.tools.frida_templates import FridaTemplateRegistry
 from cobble.tools.handlers import default_handlers
+from cobble.tools.readiness import OfflineToolReadiness
 from cobble.tools.web_client import SafeWebClient
 
 
@@ -89,6 +92,7 @@ def create_app(
     *,
     harness_control_override: HarnessControl | None = None,
     session_mirror_override: SessionMirror | None = None,
+    tool_readiness_override: OfflineToolReadiness | None = None,
 ) -> FastAPI:
     """Build the local control plane with validated dependencies."""
 
@@ -228,6 +232,9 @@ def create_app(
         audit=audit_log,
     )
     harness_control = harness_control_override or HarnessControl.from_settings(store.get_harness())
+    tool_readiness = tool_readiness_override or OfflineToolReadiness(
+        Path(__file__).resolve().parents[3] / "tools" / "manifest.json"
+    )
     session_mirror = session_mirror_override or SessionMirror(
         repository=DshSessionRepository(database),
         dsh_home=store.get_harness().dsh_home,
@@ -281,6 +288,7 @@ def create_app(
         application.state.evidence_catalog = evidence_catalog
         application.state.tool_broker = tool_broker
         application.state.tool_review = tool_review
+        application.state.tool_readiness = tool_readiness
         application.state.audit_log = audit_log
         application.state.harness_control = harness_control
         application.state.session_mirror = session_mirror
@@ -320,6 +328,7 @@ def create_app(
     application.state.evidence_catalog = evidence_catalog
     application.state.tool_broker = tool_broker
     application.state.tool_review = tool_review
+    application.state.tool_readiness = tool_readiness
     application.state.audit_log = audit_log
     application.state.harness_control = harness_control
     application.state.session_mirror = session_mirror
@@ -347,8 +356,10 @@ def create_app(
     application.include_router(evidence_router)
     application.include_router(tool_calls_router)
     application.include_router(tool_review_router)
+    application.include_router(tool_readiness_router)
     application.include_router(audit_router)
     application.include_router(harness_router)
+    application.include_router(harness_diagnostics_router)
     application.include_router(usage_router)
 
     frontend_dist = Path(__file__).resolve().parents[3] / "frontend" / "dist"
