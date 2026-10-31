@@ -1,6 +1,6 @@
 """Case HTTP contracts."""
 
-from typing import Protocol
+from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -24,6 +24,9 @@ class CaseRecordView(Protocol):
     def status(self) -> str: ...
 
     @property
+    def environment(self) -> str: ...
+
+    @property
     def created_at(self) -> str: ...
 
     @property
@@ -37,6 +40,7 @@ class CaseCreateRequest(BaseModel):
 
     name: str = Field(min_length=1, max_length=120)
     scope: str = Field(min_length=1, max_length=4000)
+    environment: Literal["production", "test"] = "production"
 
 
 class CaseResponse(BaseModel):
@@ -49,6 +53,7 @@ class CaseResponse(BaseModel):
     name: str
     scope: str
     status: str
+    environment: str
     created_at: str
     updated_at: str
 
@@ -62,6 +67,7 @@ class CaseResponse(BaseModel):
             name=record.name,
             scope=record.scope,
             status=record.status,
+            environment=record.environment,
             created_at=record.created_at,
             updated_at=record.updated_at,
         )

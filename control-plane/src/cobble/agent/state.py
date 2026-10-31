@@ -28,14 +28,18 @@ _ALLOWED_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
             TaskState.dispatching,
             TaskState.reporting,
             TaskState.paused,
+            TaskState.failed,
             TaskState.interrupted,
         }
     ),
-    TaskState.dispatching: frozenset({TaskState.executing, TaskState.interrupted}),
+    TaskState.dispatching: frozenset(
+        {TaskState.executing, TaskState.failed, TaskState.interrupted}
+    ),
     TaskState.executing: frozenset(
         {
             TaskState.checkpointing,
             TaskState.paused,
+            TaskState.failed,
             TaskState.interrupted,
         }
     ),
@@ -43,12 +47,15 @@ _ALLOWED_TRANSITIONS: dict[TaskState, frozenset[TaskState]] = {
         {
             TaskState.planning,
             TaskState.done,
+            TaskState.failed,
             TaskState.interrupted,
         }
     ),
-    TaskState.reporting: frozenset({TaskState.checkpointing, TaskState.interrupted}),
-    TaskState.paused: frozenset({TaskState.planning, TaskState.reporting}),
-    TaskState.interrupted: frozenset({TaskState.planning, TaskState.reporting}),
+    TaskState.reporting: frozenset(
+        {TaskState.checkpointing, TaskState.failed, TaskState.interrupted}
+    ),
+    TaskState.paused: frozenset({TaskState.planning, TaskState.reporting, TaskState.failed}),
+    TaskState.interrupted: frozenset({TaskState.planning, TaskState.reporting, TaskState.failed}),
     TaskState.done: frozenset(),
     TaskState.failed: frozenset(),
     TaskState.cancelled: frozenset(),

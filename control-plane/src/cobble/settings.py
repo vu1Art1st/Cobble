@@ -11,6 +11,9 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from cobble.errors import ConfigurationError
 
+MODEL_ONLY_PATCH = (
+    Path(__file__).resolve().parents[3] / "harness" / "patches" / "cobble-model-only.yml"
+)
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "app.yaml"
 
 _ENV_BINDINGS: dict[str, tuple[str, ...]] = {
@@ -310,10 +313,13 @@ class HarnessSettings(BaseModel):
 
     @property
     def effective_patches(self) -> tuple[Path, ...]:
-        """Append the Prompt-state patch only for Agent mode."""
+        """Apply mandatory model-only policy and optional Prompt state in Agent mode."""
 
-        if self.mode == "agent" and self.prompt_state_patch is not None:
-            return (*self.patches, self.prompt_state_patch)
+        if self.mode == "agent":
+            patches = (*self.patches, MODEL_ONLY_PATCH)
+            if self.prompt_state_patch is not None:
+                return (*patches, self.prompt_state_patch)
+            return patches
         return self.patches
 
 

@@ -223,6 +223,50 @@ class AgentTurnCoordinator:
             dsh_result = self._control.run(user_request, session_id=session.id)
             elapsed_ms = max(0, round((perf_counter() - run_started) * 1000))
             usage_values = _usage_values(dsh_result.usage)
+            if dsh_result.session_id != session.id:
+                usage_finalized = True
+                self._usage.finish_attempt(
+                    attempt_id=attempt.id,
+                    status="failed",
+                    usage=usage_values,
+                    latency_ms=elapsed_ms,
+                    error_category="model",
+                    error_code="model.session_binding_mismatch",
+                )
+                self._usage.finish_call(
+                    call_id=llm_call.id,
+                    status="failed",
+                    usage=usage_values,
+                    elapsed_ms=elapsed_ms,
+                    error_category="model",
+                    error_code="model.session_binding_mismatch",
+                )
+                raise ModelTurnError(
+                    "DSH returned a Session ID different from the reserved binding",
+                    code="model.session_binding_mismatch",
+                )
+            if dsh_result.error_code is not None:
+                usage_finalized = True
+                self._usage.finish_attempt(
+                    attempt_id=attempt.id,
+                    status="failed",
+                    usage=usage_values,
+                    latency_ms=elapsed_ms,
+                    error_category="model",
+                    error_code=dsh_result.error_code,
+                )
+                self._usage.finish_call(
+                    call_id=llm_call.id,
+                    status="failed",
+                    usage=usage_values,
+                    elapsed_ms=elapsed_ms,
+                    error_category="model",
+                    error_code=dsh_result.error_code,
+                )
+                raise ModelTurnError(
+                    dsh_result.error_message or "Provider turn failed",
+                    code=dsh_result.error_code,
+                )
             usage_finalized = True
             self._usage.finish_attempt(
                 attempt_id=attempt.id,
@@ -236,10 +280,6 @@ class AgentTurnCoordinator:
                 usage=usage_values,
                 elapsed_ms=elapsed_ms,
             )
-            if dsh_result.session_id != session.id:
-                raise ModelTurnError(
-                    "DSH returned a Session ID different from the reserved binding",
-                )
             mirrored = self._mirror.mirror_if_present(session.id)
             task = self._journal.transition(
                 task,
@@ -424,17 +464,16 @@ class AgentTurnCoordinator:
             TaskState.executing.value,
             TaskState.checkpointing.value,
             TaskState.reporting.value,
+            TaskState.paused.value,
+            TaskState.interrupted.value,
         }:
             task = self._journal.transition(
                 task,
-                TaskState.interrupted,
+                TaskState.failed,
                 reason="agent_failure",
             )
         if session is not None:
-            self._sessions.finish(
-                session_id=session.id,
-                status="failed" if error.code == "model.runtime_unavailable" else "interrupted",
-            )
+            self._sessions.finish(session_id=session.id, status="failed")
         checkpoint = self._journal.checkpoint(
             task=task,
             reason="failure",
@@ -449,7 +488,7 @@ class AgentTurnCoordinator:
         )
         self._journal.record_event(
             task=task,
-            kind="task.interrupted",
+            kind="task.failed",
             payload={
                 "checkpoint_id": checkpoint.id,
                 "plan_id": plan.record.id,

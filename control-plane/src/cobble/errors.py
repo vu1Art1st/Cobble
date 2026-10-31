@@ -43,6 +43,19 @@ class CairnError(Exception):
         self.failoverable = failoverable
 
 
+class ConflictError(CairnError):
+    """A resource state conflicts with the requested mutation."""
+
+    def __init__(self, *, code: str, message: str, hint: str | None = None) -> None:
+        super().__init__(
+            code=code,
+            category=ErrorCategory.conflict,
+            message=message,
+            http_status=409,
+            hint=hint,
+        )
+
+
 class ConfigurationError(CairnError):
     """Configuration is missing, invalid, or unsafe."""
 
@@ -203,13 +216,15 @@ class ModelTurnError(CairnError):
         self,
         message: str,
         *,
+        code: str = "model.runtime_turn_failed",
         hint: str | None = None,
+        retryable: bool = False,
     ) -> None:
         super().__init__(
-            code="model.runtime_turn_failed",
+            code=code,
             category=ErrorCategory.model,
             message=message,
             http_status=502,
             hint=hint,
-            retryable=False,
+            retryable=retryable,
         )

@@ -16,11 +16,12 @@ class CaseCatalog:
         *,
         name: str,
         scope: str,
+        environment: str = "production",
         actor: str = "local_api",
     ) -> CaseRecord:
         """Create a case."""
 
-        record = self._cases.create(name=name, scope=scope)
+        record = self._cases.create(name=name, scope=scope, environment=environment)
         if self._audit is not None:
             self._audit.append(
                 case_id=record.id,
@@ -31,6 +32,7 @@ class CaseCatalog:
                     "name": record.name,
                     "scope": record.scope,
                     "status": record.status,
+                    "environment": record.environment,
                 },
             )
         return record
@@ -40,7 +42,7 @@ class CaseCatalog:
 
         return self._cases.get(case_id)
 
-    def list(self, *, limit: int = 50) -> tuple[CaseRecord, ...]:
+    def list(self, *, environment: str = "production", limit: int = 50) -> tuple[CaseRecord, ...]:
         """List recent cases."""
 
-        return self._cases.list(limit=limit)
+        return self._cases.list(environment=environment, limit=limit)
