@@ -432,6 +432,36 @@ class EvidenceStore:
             )
         return _row_to_evidence(row)
 
+    def find_reference_by_locator(
+        self,
+        *,
+        case_id: str,
+        locator: str,
+    ) -> EvidenceRecord | None:
+        """Find an existing reference by its exact case-scoped locator."""
+
+        with self._database.connect() as connection:
+            row = connection.execute(
+                """
+                SELECT
+                    id,
+                    case_id,
+                    artifact_id,
+                    chunk_id,
+                    schema_version,
+                    confidence,
+                    locator,
+                    note,
+                    created_at
+                FROM evidence_refs
+                WHERE case_id = ? AND locator = ?
+                ORDER BY created_at, id
+                LIMIT 1
+                """,
+                (case_id, locator),
+            ).fetchone()
+        return None if row is None else _row_to_evidence(row)
+
 
 def _to_fts_query(query: str) -> str:
     tokens = _SEARCH_TOKEN_PATTERN.findall(query[:500])

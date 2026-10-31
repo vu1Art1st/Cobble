@@ -22,6 +22,7 @@ import type {
   TaskCheckpoint,
   TaskCheckpointListResponse,
   TaskEvent,
+  TaskFlagEvidenceRequest,
   TaskRecoveryResponse,
   TimelineResponse,
   ToolCallInvokeRequest,
@@ -139,6 +140,16 @@ export function createTask(caseId: string, input: { goal: string }): Promise<Tas
 
 export function getTask(taskId: string): Promise<Task> {
   return requestJson<Task>(`/api/v1/tasks/${taskId}`);
+}
+
+export function saveTaskFlagEvidence(
+  taskId: string,
+  input: TaskFlagEvidenceRequest,
+): Promise<Evidence> {
+  return requestJson<Evidence>(`/api/v1/tasks/${taskId}/flag-evidence`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
 }
 
 export function listTimeline(taskId: string, afterSeq = 0): Promise<TimelineResponse> {

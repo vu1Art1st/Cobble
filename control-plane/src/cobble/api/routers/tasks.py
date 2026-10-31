@@ -9,17 +9,23 @@ from fastapi.responses import StreamingResponse
 from starlette.concurrency import run_in_threadpool
 
 from cobble.api.dependencies import (
+    get_audit_log,
     get_event_settings,
+    get_evidence_catalog,
     get_task_catalog,
     get_task_event_log,
 )
+from cobble.api.schemas.evidence import EvidenceResponse
 from cobble.api.schemas.tasks import (
     TaskCreateRequest,
     TaskEventRecordView,
     TaskEventResponse,
+    TaskFlagEvidenceRequest,
     TaskResponse,
     TimelineResponse,
 )
+from cobble.components.audit_log import AuditLog
+from cobble.components.evidence_catalog import EvidenceCatalog
 from cobble.components.task_catalog import TaskCatalog
 from cobble.components.task_events import TaskEventLog
 from cobble.errors import InvalidRequestError
@@ -51,6 +57,40 @@ def get_task(
     """Read one task."""
 
     return TaskResponse.from_record(catalog.get(task_id))
+
+
+@router.post(
+    "/tasks/{task_id}/flag-evidence",
+    response_model=EvidenceResponse,
+    status_code=status.HTTP_201_CREATED,
+)
+def capture_flag_evidence(
+    task_id: str,
+    request: TaskFlagEvidenceRequest,
+    tasks: Annotated[TaskCatalog, Depends(get_task_catalog)],
+    evidence: Annotated[EvidenceCatalog, Depends(get_evidence_catalog)],
+    audit: Annotated[AuditLog, Depends(get_audit_log)],
+) -> EvidenceResponse:
+    """Persist a user-confirmed Flag as an observed, searchable Artifact."""
+
+    task = tasks.get(task_id)
+    record = evidence.capture_flag(
+        case_id=task.case_id,
+        task_id=task.id,
+        flag=request.flag,
+        note=request.note,
+    )
+    audit.append(
+        case_id=task.case_id,
+        kind="flag.evidence_created",
+        actor="local_operator",
+        payload={
+            "task_id": task.id,
+            "evidence_id": record.id,
+            "artifact_id": record.artifact_id,
+        },
+    )
+    return EvidenceResponse.from_record(record)
 
 
 @router.get("/tasks/{task_id}/timeline", response_model=TimelineResponse)

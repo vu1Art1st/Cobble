@@ -87,9 +87,26 @@ class CaseRepository:
         with self._database.connect() as connection:
             row = connection.execute(
                 """
-                SELECT id, schema_version, name, scope, status, created_at, updated_at
+                SELECT
+                    cases.id,
+                    cases.schema_version,
+                    cases.name,
+                    cases.scope,
+                    CASE
+                        WHEN cases.status = 'archived' THEN 'archived'
+                        WHEN (
+                            SELECT tasks.status
+                            FROM tasks
+                            WHERE tasks.case_id = cases.id
+                            ORDER BY tasks.created_at DESC, tasks.id DESC
+                            LIMIT 1
+                        ) = 'done' THEN 'completed'
+                        ELSE cases.status
+                    END AS status,
+                    cases.created_at,
+                    cases.updated_at
                 FROM cases
-                WHERE id = ?
+                WHERE cases.id = ?
                 """,
                 (case_id,),
             ).fetchone()
@@ -107,9 +124,26 @@ class CaseRepository:
         with self._database.connect() as connection:
             rows = connection.execute(
                 """
-                SELECT id, schema_version, name, scope, status, created_at, updated_at
+                SELECT
+                    cases.id,
+                    cases.schema_version,
+                    cases.name,
+                    cases.scope,
+                    CASE
+                        WHEN cases.status = 'archived' THEN 'archived'
+                        WHEN (
+                            SELECT tasks.status
+                            FROM tasks
+                            WHERE tasks.case_id = cases.id
+                            ORDER BY tasks.created_at DESC, tasks.id DESC
+                            LIMIT 1
+                        ) = 'done' THEN 'completed'
+                        ELSE cases.status
+                    END AS status,
+                    cases.created_at,
+                    cases.updated_at
                 FROM cases
-                ORDER BY updated_at DESC, id
+                ORDER BY updated_at DESC, cases.id
                 LIMIT ?
                 """,
                 (bounded_limit,),
