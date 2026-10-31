@@ -1,9 +1,11 @@
 # Cobble 后续迭代规划
 
-> 状态：CairnRE 代码吸收后的功能迭代基线
-> 更新：2026-10-29
-> 合并基线：`155f231 Merge CairnRE integration into main`
-> 边界：CairnRE 代码吸收已经完成；本文只记录后续产品功能迭代，不把功能缺口视为迁移阻塞项。
+> 状态：架构纠偏后的功能迭代基线
+> 更新：2026-10-31
+> 权威入口：`docs/ARCHITECTURE_REALIGNMENT.md`
+> UX 规格：`docs/WORKBENCH_UX_SPEC.md`
+> 绑定决策：`docs/decisions/0029-cobble-native-backend-workbench.md`
+> 边界：本文只能规划符合 Cobble-native backend 与 session-first workbench 边界的任务。
 
 ## 1. 背景
 
@@ -245,18 +247,26 @@ profile -> resource policy -> tool limits -> runtime scheduling
 
 ### 4.1 决策
 
-继续使用 React + TypeScript + Vite，不重写为 Vue 或 Svelte。以本地 B/S 工作台作为主要 GUI 形态，纯 CLI 作为一等入口，Tauri 仅作为后续可选桌面壳。
+继续使用 React + TypeScript + Vite，但 UI 状态模型必须重建。目标是 DSH 式、会话优先的本地 Agent 工作台，并选择性吸收 ARTEX 的仪表盘、任务表、LLM Profile 和 Agent/MCP 管理，以及 CyberStrikeAI 的人机协同、角色、任务队列和配置治理。
 
 这里的 B/S 不是远程 SaaS，而是：
 
 ```text
-本地 Cobble 控制面
+Cobble Workbench API
+→ Cobble core / 唯一业务事实源
 → 托管 React 静态构建产物
 → 绑定 127.0.0.1
 → 用户使用系统浏览器访问
 ```
 
-生产模式不依赖 Vite Dev Server，不常驻 Node 进程。contest/mini profile 不启动、不打包前端。
+硬约束：
+
+- React 只能通过稳定的 Workbench API 访问 Cobble 领域服务。
+- Python control-plane 只能作为临时 BFF 或投影适配器，不得拥有第二套 Task/Tool/Evidence/Usage/Report 事实。
+- DSH 只能提供模型与 Agent turn，不得直接执行 shell、文件、网络或 MCP 工具。
+- 主入口是 Session/Conversation；题目详情和调试时间线不能继续承担主产品角色。
+- LLM、MCP、Agent 必须有正式配置 API，不得要求用户手改 YAML 或环境变量。
+- 生产模式不依赖 Vite Dev Server，不常驻 Node 进程。contest/mini profile 不启动、不打包前端。
 
 ### 4.2 框架比较
 
@@ -265,8 +275,8 @@ profile -> resource policy -> tool limits -> runtime scheduling
 | 生态与社区 | 最丰富，长期维护确定性强 | 活跃稳定 | 活跃但专业组件相对少 |
 | 复杂工作台 | 适合时间线、审批、调试器和证据联动 | 可以实现 | 更多能力需要自行整合 |
 | 包体与资源 | 依赖 DOM、数据量和组件实现 | 与 React 接近 | 通常略优 |
-| 当前基础 | CairnRE 已有大量实现 | 需要重写 | 需要重写 |
-| 决策 | 保留 | 不迁移 | 不迁移 |
+| 当前基础 | 现有 React 组件可参考，状态模型需重建 | 需要重写 | 需要重写 |
+| 决策 | 保留框架，重建信息架构 | 不迁移 | 不迁移 |
 
 美观由设计系统、布局、排版和组件状态决定，不通过更换框架解决。
 
@@ -321,7 +331,7 @@ CLI、UI 和 REST/SSE 必须调用同一套领域应用服务：
                  └→ 可选 Tauri
 ```
 
-CLI 不得依赖 FastAPI 启动，不得通过直接修改 SQLite 或解析日志模拟领域操作。contest/mini 直接调用 Cobble 核心应用服务；full 模式下再由控制面提供 REST/SSE。
+CLI 不得依赖 FastAPI 启动，不得通过直接修改 SQLite 或解析日志模拟领域操作。contest/mini 直接调用 Cobble 核心应用服务；full 模式下的 Workbench API 也只能是同一领域服务的适配层。Python control-plane 在迁移期内可保留为 BFF，但不得持有独立 Task、Tool、Evidence、Usage 或 Report 事实。DSH 只能作为可选模型运行时，不能成为工具执行入口。
 
 ### 4.5 资源控制
 
@@ -394,6 +404,18 @@ mini 保留 SQLite、grounding、审计、CLI 和白名单执行，不包含 DSH
 
 本节承接已完成的 CairnRE 代码吸收，按产品能力补齐剩余闭环。实施前仍需用户明确指示，不因本文存在清单而自动启动开发。
 
+### 7.0 P0：架构归位与工作台重构
+
+- 以 `docs/ARCHITECTURE_REALIGNMENT.md` 为唯一纠偏基线，停止扩展 control-plane 自有领域事实。
+- 定义 Cobble Workbench API，使 React、CLI 和 REST/SSE 复用同一领域应用服务。
+- 修复 DSH usage/error/completion 语义；所有工具请求回归 ToolBroker。
+- 建立 Project/Challenge/Case/Session/Task/Turn/ToolRun/Evidence/CandidateFlag/Submission/Report 的稳定映射。
+- 将工作台重构为“仪表盘 + 对话 + 任务 + 题目 + 报告 + 证据 + 工具 + 模型 + MCP + Agent + 设置”。
+- LLM、MCP、Agent 配置进入正式后端资源模型，凭据只写不回显。
+- Report 使用独立只读子代理并输出版本化 Markdown Artifact。
+
+验收：同一道 PCAP 题从 UI 配置模型、导入附件、创建 Session、执行工具、物化证据、生成报告，刷新/重启后状态一致，且 DSH 内部工具调用数为 0。
+
 ### 7.1 P0：本地 Challenge 工作流
 
 - 为 `CobbleProjection.import_bundle` 提供 REST、CLI 和工作台入口，三者复用同一领域应用服务。
@@ -444,4 +466,6 @@ mini 保留 SQLite、grounding、审计、CLI 和白名单执行，不包含 DSH
 
 ## 8. 结论
 
-Cobble 以 React 本地工作台和纯 CLI 双入口演进，同时保持强证据、强审计、强 grounding。full、contest、mini 共享同一内核，通过 profile 组合依赖和工具，不通过框架重写或代码分叉解决交付形态问题。
+Cobble 以 Cobble-native backend、会话优先的 React 本地工作台和纯 CLI 为三个出口，同时保持强证据、强审计、强 grounding。full、contest、mini 共享同一内核，通过 profile 组合依赖和工具，不通过框架重写或代码分叉解决交付形态问题。
+
+DSH 是可选模型与 Agent 运行时；ARTEX 和 CyberStrikeAI 是产品与 UX 参考。任何实现都不能让这三者取代 Cobble core 的领域服务和事实源。

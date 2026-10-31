@@ -1,5 +1,7 @@
 # Cobble Contest Platform Contract
 
+> Scope correction (2026-10-31): this is an external platform adapter contract only. It does not define Workbench sessions, UI state, local task authority, report storage, or LLM/MCP configuration. Those are governed by `docs/ARCHITECTURE_REALIGNMENT.md` and ADR-0029. Platform responses must be normalized by Cobble core and must not become a second workbench fact source.
+
 This document defines the boundary between Cobble and a contest platform. The
 mock platform in testing/mockplatform implements this contract without
 importing or inspecting Cobble internals.
