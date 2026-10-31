@@ -104,10 +104,27 @@ def test_latest_migrations_roll_back_and_reapply(
     runner = MigrationRunner(database, Path(__file__).resolve().parents[1] / "migrations")
     runner.apply_pending()
 
-    rolled_back = runner.rollback_latest()
+    environment_rollback = runner.rollback_latest()
 
-    assert rolled_back is not None
-    assert rolled_back.version == 12
+    assert environment_rollback is not None
+    assert environment_rollback.version == 13
+    with database.connect() as connection:
+        environment_column = connection.execute(
+            "SELECT name FROM pragma_table_info('cases') WHERE name = 'environment'"
+        ).fetchone()
+        checkpoint_table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'task_checkpoints'"
+        ).fetchone()
+        usage_table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'llm_calls'"
+        ).fetchone()
+    assert environment_column is None
+    assert checkpoint_table is not None
+    assert usage_table is not None
+
+    checkpoint_schema_rollback = runner.rollback_latest()
+    assert checkpoint_schema_rollback is not None
+    assert checkpoint_schema_rollback.version == 12
     with database.connect() as connection:
         checkpoint_table = connection.execute(
             "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'task_checkpoints'"
@@ -163,5 +180,5 @@ def test_latest_migrations_roll_back_and_reapply(
     assert plan_table is None
 
     reapplied = runner.apply_pending()
-    assert reapplied[-1].version == 12
+    assert reapplied[-1].version == 13
     assert reapplied[-1].applied_at is not None

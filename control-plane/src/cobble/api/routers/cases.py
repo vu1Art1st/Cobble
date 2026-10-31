@@ -18,7 +18,11 @@ def create_case(
 ) -> CaseResponse:
     """Create a locally authorized case."""
 
-    record = catalog.create(name=request.name, scope=request.scope)
+    record = catalog.create(
+        name=request.name,
+        scope=request.scope,
+        environment=request.environment,
+    )
     return CaseResponse.from_record(record)
 
 
@@ -26,10 +30,11 @@ def create_case(
 def list_cases(
     catalog: Annotated[CaseCatalog, Depends(get_case_catalog)],
     limit: int = Query(default=50, ge=1, le=200),
+    environment: str = Query(default="production", pattern="^(production|test)$"),
 ) -> CaseListResponse:
     """List recently updated cases."""
 
-    records = catalog.list(limit=limit)
+    records = catalog.list(environment=environment, limit=limit)
     return CaseListResponse(cases=[CaseResponse.from_record(record) for record in records])
 
 

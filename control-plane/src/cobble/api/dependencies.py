@@ -13,6 +13,7 @@ from cobble.components.task_catalog import TaskCatalog
 from cobble.components.task_events import TaskEventLog
 from cobble.components.task_recovery import TaskRecoveryCoordinator
 from cobble.components.tool_review import ToolReview
+from cobble.components.workbench import WorkbenchService
 from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
 from cobble.context.planner import ContextPlanner
@@ -150,6 +151,13 @@ def get_agent_turn_coordinator(request: Request) -> AgentTurnCoordinator:
 
     coordinator: AgentTurnCoordinator = request.app.state.agent_turn_coordinator
     return coordinator
+
+
+def get_workbench_service(request: Request) -> WorkbenchService:
+    """Return the read-only workbench projection service."""
+
+    service: WorkbenchService = request.app.state.workbench_service
+    return service
 
 
 def get_task_recovery_coordinator(request: Request) -> TaskRecoveryCoordinator:
