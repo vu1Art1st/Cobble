@@ -29,6 +29,8 @@ def create_report(
             agent_profile_id=request.agent_profile_id,
             title=request.title,
             evidence_ids=tuple(request.evidence_ids),
+            session_id=request.session_id,
+            allow_deterministic_fallback=request.allow_deterministic_fallback,
         )
     )
 
@@ -37,10 +39,14 @@ def create_report(
 def list_reports(
     service: Annotated[ReportService, Depends(get_report_service)],
     case_id: str = Query(min_length=1),
+    environment: str = Query(default="production", pattern="^(production|test)$"),
     limit: int = Query(default=50, ge=1, le=200),
 ) -> ReportListResponse:
     return ReportListResponse(
-        items=[_response(item) for item in service.list_for_case(case_id=case_id, limit=limit)]
+        items=[
+            _response(item)
+            for item in service.list_for_case(case_id=case_id, environment=environment, limit=limit)
+        ]
     )
 
 
@@ -100,7 +106,9 @@ def _response(record: ReportRecord) -> ReportResponse:
     return ReportResponse(
         id=record.id,
         case_id=record.case_id,
+        challenge_id=record.challenge_id,
         task_id=record.task_id,
+        session_id=record.session_id,
         agent_profile_id=record.agent_profile_id,
         title=record.title,
         status=record.status,
@@ -108,6 +116,8 @@ def _response(record: ReportRecord) -> ReportResponse:
         artifact_id=record.artifact_id,
         evidence_ids=list(record.evidence_ids),
         failure=record.failure,
+        generation_mode=record.generation_mode,
+        attempt_count=record.attempt_count,
         created_at=record.created_at,
         updated_at=record.updated_at,
         generated_at=record.generated_at,

@@ -18,10 +18,18 @@ class CaseCatalog:
         scope: str,
         environment: str = "production",
         actor: str = "local_api",
+        project_id: str | None = None,
+        challenge_id: str | None = None,
     ) -> CaseRecord:
         """Create a case."""
 
-        record = self._cases.create(name=name, scope=scope, environment=environment)
+        record = self._cases.create(
+            name=name,
+            scope=scope,
+            environment=environment,
+            project_id=project_id,
+            challenge_id=challenge_id,
+        )
         if self._audit is not None:
             self._audit.append(
                 case_id=record.id,
@@ -31,6 +39,8 @@ class CaseCatalog:
                     "case_id": record.id,
                     "name": record.name,
                     "scope": record.scope,
+                    "project_id": record.project_id,
+                    "challenge_id": record.challenge_id,
                     "status": record.status,
                     "environment": record.environment,
                 },

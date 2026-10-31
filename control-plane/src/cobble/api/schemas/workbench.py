@@ -7,6 +7,9 @@ class WorkbenchDashboardResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     environment: str
+    project_count: int
+    challenge_count: int
+    solved_challenge_count: int
     case_count: int
     task_count: int
     active_task_count: int
@@ -28,6 +31,8 @@ class WorkbenchCaseResponse(BaseModel):
     name: str
     scope: str
     status: str
+    project_id: str
+    challenge_id: str
     environment: str
     created_at: str
     updated_at: str
@@ -46,6 +51,8 @@ class WorkbenchTaskResponse(BaseModel):
 
     id: str
     case_id: str
+    project_id: str
+    challenge_id: str
     goal: str
     status: str
     created_at: str
@@ -65,6 +72,8 @@ class WorkbenchSessionResponse(BaseModel):
 
     id: str
     case_id: str
+    project_id: str
+    challenge_id: str
     task_id: str
     role: str
     status: str
@@ -77,26 +86,5 @@ class WorkbenchSessionListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     items: list[WorkbenchSessionResponse]
-    next_cursor: str | None
-    has_more: bool
-
-
-class WorkbenchChallengeResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    challenge_id: str
-    case_id: str
-    title: str
-    status: str
-    source: str
-    environment: str
-    created_at: str
-    updated_at: str
-
-
-class WorkbenchChallengeListResponse(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    items: list[WorkbenchChallengeResponse]
     next_cursor: str | None
     has_more: bool

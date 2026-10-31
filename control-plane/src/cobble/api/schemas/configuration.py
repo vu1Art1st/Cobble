@@ -219,6 +219,18 @@ class ConfigurationVersionListResponse(BaseModel):
     items: list[ConfigurationVersionResponse]
 
 
+class ConfigurationRollbackRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    revision: int = Field(ge=1)
+
+
+class ModelListResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[str]
+
+
 class ConfigurationValidationResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -226,3 +238,4 @@ class ConfigurationValidationResponse(BaseModel):
     healthy: bool
     tools: list[dict[str, object]]
     errors: list[str]
+    details: dict[str, object] = Field(default_factory=dict)
