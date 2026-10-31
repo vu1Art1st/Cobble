@@ -7,12 +7,15 @@ from cobble.components.agent_turn import AgentTurnCoordinator
 from cobble.components.artifact_catalog import ArtifactCatalog
 from cobble.components.audit_log import AuditLog
 from cobble.components.case_catalog import CaseCatalog
+from cobble.components.configuration import ConfigurationService
 from cobble.components.evidence_catalog import EvidenceCatalog
 from cobble.components.harness_control import HarnessControl
+from cobble.components.reports import ReportService
 from cobble.components.task_catalog import TaskCatalog
 from cobble.components.task_events import TaskEventLog
 from cobble.components.task_recovery import TaskRecoveryCoordinator
 from cobble.components.tool_review import ToolReview
+from cobble.components.workbench import WorkbenchService
 from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
 from cobble.context.planner import ContextPlanner
@@ -152,11 +155,25 @@ def get_agent_turn_coordinator(request: Request) -> AgentTurnCoordinator:
     return coordinator
 
 
+def get_workbench_service(request: Request) -> WorkbenchService:
+    """Return the read-only workbench projection service."""
+
+    service: WorkbenchService = request.app.state.workbench_service
+    return service
+
+
 def get_task_recovery_coordinator(request: Request) -> TaskRecoveryCoordinator:
     """Return the serialized manual checkpoint/recovery component."""
 
     coordinator: TaskRecoveryCoordinator = request.app.state.task_recovery_coordinator
     return coordinator
+
+
+def get_configuration_service(request: Request) -> ConfigurationService:
+    """Return the versioned backend configuration service."""
+
+    service: ConfigurationService = request.app.state.configuration_service
+    return service
 
 
 def get_usage_ledger_repository(request: Request) -> UsageLedgerRepository:
@@ -185,3 +202,10 @@ def get_frida_templates(request: Request) -> FridaTemplateRegistry:
 
     templates: FridaTemplateRegistry = request.app.state.frida_templates
     return templates
+
+
+def get_report_service(request: Request) -> ReportService:
+    """Return the durable Markdown report service."""
+
+    service: ReportService = request.app.state.report_service
+    return service

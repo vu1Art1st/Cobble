@@ -19,6 +19,7 @@ class CaseRecord:
     name: str
     scope: str
     status: str
+    environment: str
     created_at: str
     updated_at: str
 
@@ -32,11 +33,23 @@ class CaseRepository:
     def __init__(self, database: SqliteDatabase) -> None:
         self._database = database
 
-    def create(self, *, name: str, scope: str, case_id: str | None = None) -> CaseRecord:
+    def create(
+        self,
+        *,
+        name: str,
+        scope: str,
+        environment: str = "production",
+        case_id: str | None = None,
+    ) -> CaseRecord:
         """Create a case after validating user-visible fields."""
 
         normalized_name = require_text(name, field="case_name", max_length=120)
         normalized_scope = require_text(scope, field="case_scope", max_length=4000)
+        if environment not in {"production", "test"}:
+            raise InvalidRequestError(
+                code="case.environment_invalid",
+                message="Case environment must be production or test",
+            )
         if case_id is not None and not _CASE_ID_PATTERN.fullmatch(case_id):
             raise InvalidRequestError(
                 code="case.id_invalid",
@@ -49,6 +62,7 @@ class CaseRepository:
             name=normalized_name,
             scope=normalized_scope,
             status="active",
+            environment=environment,
             created_at=now,
             updated_at=now,
         )
@@ -62,10 +76,11 @@ class CaseRepository:
                         name,
                         scope,
                         status,
+                        environment,
                         created_at,
                         updated_at
                     )
-                    VALUES (?, ?, ?, ?, ?, ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
                     """,
                     (
                         record.id,
@@ -73,6 +88,7 @@ class CaseRepository:
                         record.name,
                         record.scope,
                         record.status,
+                        record.environment,
                         record.created_at,
                         record.updated_at,
                     ),
@@ -103,6 +119,7 @@ class CaseRepository:
                         ) = 'done' THEN 'completed'
                         ELSE cases.status
                     END AS status,
+                    cases.environment,
                     cases.created_at,
                     cases.updated_at
                 FROM cases
@@ -117,13 +134,31 @@ class CaseRepository:
             )
         return _row_to_case(row)
 
-    def list(self, *, limit: int = 50) -> tuple[CaseRecord, ...]:
-        """List recently updated cases."""
+    def list(
+        self,
+        *,
+        environment: str = "production",
+        limit: int = 50,
+        before_updated_at: str | None = None,
+        before_id: str | None = None,
+    ) -> tuple[CaseRecord, ...]:
+        """List recently updated cases inside one environment."""
 
+        if environment not in {"production", "test"}:
+            raise InvalidRequestError(
+                code="case.environment_invalid",
+                message="Case environment must be production or test",
+            )
         bounded_limit = max(1, min(limit, 200))
+        cursor_clause = ""
+        parameters: list[object] = [environment]
+        if before_updated_at is not None and before_id is not None:
+            cursor_clause = "AND (cases.updated_at < ? OR (cases.updated_at = ? AND cases.id < ?))"
+            parameters.extend((before_updated_at, before_updated_at, before_id))
+        parameters.append(bounded_limit)
         with self._database.connect() as connection:
             rows = connection.execute(
-                """
+                f"""
                 SELECT
                     cases.id,
                     cases.schema_version,
@@ -140,13 +175,16 @@ class CaseRepository:
                         ) = 'done' THEN 'completed'
                         ELSE cases.status
                     END AS status,
+                    cases.environment,
                     cases.created_at,
                     cases.updated_at
                 FROM cases
-                ORDER BY updated_at DESC, cases.id
+                WHERE cases.environment = ?
+                {cursor_clause}
+                ORDER BY cases.updated_at DESC, cases.id DESC
                 LIMIT ?
                 """,
-                (bounded_limit,),
+                parameters,
             ).fetchall()
         return tuple(_row_to_case(row) for row in rows)
 
@@ -158,6 +196,7 @@ def _row_to_case(row: sqlite3.Row) -> CaseRecord:
         name=str(row["name"]),
         scope=str(row["scope"]),
         status=str(row["status"]),
+        environment=str(row["environment"]),
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
     )
