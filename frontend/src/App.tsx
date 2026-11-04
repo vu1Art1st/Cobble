@@ -1,207 +1,42 @@
-import { useEffect, useState } from "react";
-import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-
-import { LeftRail } from "@/app/LeftRail";
-import { CommandPalette } from "@/app/CommandPalette";
-import { StatusBar } from "@/app/StatusBar";
-import { TitleBar } from "@/app/TitleBar";
-import { ChatPanel } from "@/components/chat/ChatPanel";
-import { Inspector } from "@/components/layout/Inspector";
-import {
-  createTaskCheckpoint,
-  listApprovals,
-  listContextSummaries,
-  listEvidence,
-  listToolRuns,
-  getHarnessStatus,
-  getHealth,
-  listCases,
-} from "@/lib/api";
-import { useWorkspaceStore } from "@/stores/workspace";
-import { AuditView } from "@/views/AuditView";
-import { AutomationView } from "@/views/AutomationView";
-import { CasesView } from "@/views/CasesView";
-import { DeviceView } from "@/views/DeviceView";
-import { EvidenceView } from "@/views/EvidenceView";
-import { NetworkView } from "@/views/NetworkView";
-import { ToolsView } from "@/views/ToolsView";
-
-export function App(): JSX.Element {
-  const queryClient = useQueryClient();
-  const activeView = useWorkspaceStore((state) => state.activeView);
-  const theme = useWorkspaceStore((state) => state.theme);
-  const selectedCaseId = useWorkspaceStore((state) => state.selectedCaseId);
-  const activeTaskByCase = useWorkspaceStore((state) => state.activeTaskByCase);
-  const mobileInspectorOpen = useWorkspaceStore((state) => state.mobileInspectorOpen);
-  const setActiveView = useWorkspaceStore((state) => state.setActiveView);
-  const clearActiveTask = useWorkspaceStore((state) => state.clearActiveTask);
-  const selectEvidence = useWorkspaceStore((state) => state.selectEvidence);
-  const selectToolRun = useWorkspaceStore((state) => state.selectToolRun);
-  const setMobileInspectorOpen = useWorkspaceStore((state) => state.setMobileInspectorOpen);
-  const activeTaskId = selectedCaseId === null ? null : activeTaskByCase[selectedCaseId] ?? null;
-  const [paletteOpen, setPaletteOpen] = useState(false);
-
-  const health = useQuery({
-    queryKey: ["health"],
-    queryFn: getHealth,
-    refetchInterval: 15_000,
-  });
-  const cases = useQuery({ queryKey: ["cases"], queryFn: listCases });
-  const harness = useQuery({
-    queryKey: ["harness"],
-    queryFn: getHarnessStatus,
-    refetchInterval: 10_000,
-  });
-  const evidence = useQuery({
-    queryKey: ["evidence", selectedCaseId],
-    queryFn: () => listEvidence(selectedCaseId ?? ""),
-    enabled: selectedCaseId !== null,
-  });
-  const approvals = useQuery({
-    queryKey: ["approvals", selectedCaseId],
-    queryFn: () => listApprovals(selectedCaseId ?? ""),
-    enabled: selectedCaseId !== null,
-  });
-  const toolRuns = useQuery({
-    queryKey: ["tool-runs", selectedCaseId],
-    queryFn: () => listToolRuns(selectedCaseId ?? ""),
-    enabled: selectedCaseId !== null,
-  });
-  const summaries = useQuery({
-    queryKey: ["summaries", activeTaskId],
-    queryFn: () => listContextSummaries(activeTaskId ?? ""),
-    enabled: activeTaskId !== null,
-  });
-
-  const activeCase =
-    selectedCaseId === null
-      ? null
-      : cases.data?.cases.find((item) => item.id === selectedCaseId) ?? null;
-  const checkpoint = useMutation({
-    mutationFn: createTaskCheckpoint,
-    onSuccess: () => {
-      if (activeTaskId !== null) {
-        void queryClient.invalidateQueries({ queryKey: ["checkpoints", activeTaskId] });
-        void queryClient.invalidateQueries({ queryKey: ["timeline", activeTaskId] });
-      }
-    },
-  });
-
-  useEffect(() => {
-    document.documentElement.classList.toggle("dark", theme === "dark");
-  }, [theme]);
-
-  useEffect(() => {
-    const onKeyDown = (event: KeyboardEvent): void => {
-      if (event.ctrlKey || event.metaKey) {
-        const key = event.key.toLowerCase();
-        if (key === "k") {
-          event.preventDefault();
-          setPaletteOpen(true);
-        }
-        if (key === "n") {
-          event.preventDefault();
-          setMobileInspectorOpen(false);
-          selectEvidence(null);
-          selectToolRun(null);
-          if (selectedCaseId === null) {
-            setActiveView("cases");
-          } else {
-            clearActiveTask(selectedCaseId);
-            setActiveView("chat");
-          }
-        }
-        if (key === "s") {
-          event.preventDefault();
-          if (activeTaskId !== null && !checkpoint.isPending) {
-            checkpoint.mutate(activeTaskId);
-          }
-        }
-      }
-      if (event.key === "Escape") {
-        setMobileInspectorOpen(false);
-      }
-    };
-    window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
-  }, [
-    activeTaskId,
-    checkpoint,
-    clearActiveTask,
-    selectEvidence,
-    selectToolRun,
-    selectedCaseId,
-    setActiveView,
-    setMobileInspectorOpen,
-  ]);
-
-  return (
-    <div className="flex h-dvh min-h-0 flex-col overflow-hidden bg-background text-foreground">
-      <TitleBar
-        activeCase={activeCase}
-        activeTaskId={activeTaskId}
-        harness={harness.data}
-        harnessLoading={harness.isLoading}
-        onOpenInspector={() => setMobileInspectorOpen(true)}
-      />
-      <div className="flex min-h-0 flex-1">
-        <LeftRail />
-        <main className="flex min-w-0 flex-1 flex-col">
-          {activeView === "chat" ? (
-            <ChatPanel caseId={selectedCaseId} taskId={activeTaskId} />
-          ) : activeView === "cases" ? (
-            <CasesView />
-          ) : activeView === "evidence" ? (
-            <EvidenceView />
-          ) : activeView === "device" ? (
-            <DeviceView />
-          ) : activeView === "network" ? (
-            <NetworkView />
-          ) : activeView === "tools" ? (
-            <ToolsView />
-          ) : activeView === "automation" ? (
-            <AutomationView />
-          ) : (
-            <AuditView />
-          )}
-        </main>
-        {selectedCaseId !== null ? <Inspector
-          activeTaskId={activeTaskId}
-          approvals={(approvals.data?.approvals ?? []).filter((item) => item.status === "pending")}
-          evidence={evidence.data?.evidence ?? []}
-          toolRuns={toolRuns.data?.tool_runs ?? []}
-          summaries={summaries.data?.summaries ?? []}
-          harness={harness.data}
-        /> : null}
-        {mobileInspectorOpen ? (
-          <div className="fixed inset-0 z-40 flex justify-end bg-background/70 backdrop-blur-sm xl:hidden">
-            <button
-              type="button"
-              aria-label="关闭任务详情"
-              className="absolute inset-0 cursor-default"
-              onClick={() => setMobileInspectorOpen(false)}
-            />
-            <div className="relative h-full w-[min(100vw,420px)]">
-              <Inspector
-                activeTaskId={activeTaskId}
-                approvals={(approvals.data?.approvals ?? []).filter((item) => item.status === "pending")}
-                evidence={evidence.data?.evidence ?? []}
-                toolRuns={toolRuns.data?.tool_runs ?? []}
-                summaries={summaries.data?.summaries ?? []}
-                harness={harness.data}
-                mode="mobile"
-                onClose={() => setMobileInspectorOpen(false)}
-              />
-            </div>
-          </div>
-        ) : null}
-      </div>
-      <StatusBar
-        health={health.data}
-        healthError={health.error instanceof Error ? health.error.message : null}
-        streamState={activeTaskId ? "active" : "idle"}
-      />
-      <CommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} />
-    </div>
-  );
+import {useEffect,useState} from "react";
+import {useQuery} from "@tanstack/react-query";
+import {WorkbenchShell} from "@/app/WorkbenchShell";
+import {ErrorState,Loading,Notice} from "@/components/workbench/Primitives";
+import {errorText,workbenchApi} from "@/lib/workbench-api";
+import {UnavailableView} from "@/components/workbench/UnavailableView";import type {Route} from "@/lib/workbench-types";
+import {ChallengesView} from "@/views/workbench/ChallengesView";
+import {ConversationsView} from "@/views/workbench/ConversationsView";
+import {DashboardView} from "@/views/workbench/DashboardView";
+import {EvidenceBrowser} from "@/views/workbench/EvidenceBrowser";
+import {ReportsView} from "@/views/workbench/ReportsView";
+import {TasksView} from "@/views/workbench/TasksView";
+import {AgentsView,McpView,ModelsView,ToolsView} from "@/views/workbench/ConfigurationViews";
+const routes:Route[]=["overview","conversations","tasks","challenges","reports","evidence","tools","models","mcp","agents","settings"];
+function currentRoute():Route{const value=window.location.hash.slice(1).split("/")[0] as Route;return routes.includes(value)?value:"conversations"}
+export function App():JSX.Element{
+ const[route,setRoute]=useState<Route>(currentRoute);const[sessionId,setSessionId]=useState("");const[evidenceId,setEvidenceId]=useState("");const[reportId,setReportId]=useState("");const[actionError,setActionError]=useState("");const[streamState,setStreamState]=useState("connecting");
+ const{data,isLoading,error,refetch}=useQuery({queryKey:["workbench"],queryFn:({signal})=>workbenchApi.load(signal),retry:1});
+ const pendingCaseKey=[...new Set(data?.reports.filter(report=>report.status==="queued"||report.status==="running").map(report=>report.caseId)??[])].sort().join("|");
+ useEffect(()=>{const listener=()=>setRoute(currentRoute());window.addEventListener("hashchange",listener);return()=>window.removeEventListener("hashchange",listener)},[]);
+ useEffect(()=>{const controllers:AbortController[]=[];const globalController=new AbortController();const stopGlobal=workbenchApi.subscribe(()=>void refetch(),setStreamState,globalController.signal);const caseStops=(pendingCaseKey?pendingCaseKey.split("|"):[]).map(caseId=>{const controller=new AbortController();controllers.push(controller);return workbenchApi.subscribe(()=>void refetch(),()=>undefined,controller.signal,{kind:"case",id:caseId})});return()=>{stopGlobal();globalController.abort();caseStops.forEach(stop=>stop());controllers.forEach(controller=>controller.abort())}},[refetch,pendingCaseKey]);
+ const navigate=(next:Route)=>{window.location.hash=next;setRoute(next)};const selectSession=(id:string)=>{if(data?.sessions.some(item=>item.id===id)){setSessionId(id);navigate("conversations")}else setActionError("Session history is not available for this backend projection.")};
+ const selectEvidence=(id:string)=>{setEvidenceId(id);navigate("evidence")};const selectReport=(id:string)=>{setReportId(id);navigate("reports")};
+ const update=async(operation:()=>Promise<unknown>)=>{setActionError("");try{await operation();await refetch()}catch(cause){setActionError(errorText(cause));throw cause}};
+ if(isLoading||!data)return error?<ErrorState error={error} retry={()=>void refetch()}/>:<Loading/>;
+ const newSession=()=>setActionError("Session creation is not implemented by the backend. No session was created.");
+ let page:JSX.Element;
+ switch(route){
+  case"overview":page=<DashboardView data={data} navigate={navigate} selectSession={selectSession}/>;break;
+  case"tasks":page=<TasksView data={data} selectSession={selectSession} taskControl={async()=>update(()=>workbenchApi.setTaskStatus())}/>;break;
+  case"challenges":page=<ChallengesView data={data} selectSession={selectSession} newSession={newSession} submitFlag={async()=>update(()=>workbenchApi.submitFlag())}/>;break;
+  case"reports":page=<ReportsView data={data} selectedId={reportId} selectReport={setReportId} selectEvidence={selectEvidence} selectSession={selectSession} retryReport={async(id,idempotencyKey)=>update(()=>workbenchApi.retryReport(id,idempotencyKey))} createReport={async(taskId,agentId,title,evidenceIds,idempotencyKey)=>{const task=data.tasks.find(item=>item.id===taskId);if(!task)throw new Error("Task not found in the current backend projection.");const report=await workbenchApi.createReport(task.caseId,taskId,agentId,title,evidenceIds,idempotencyKey);await refetch();return report.id}}/>;break;
+  case"evidence":page=<EvidenceBrowser data={data} selectedId={evidenceId} selectEvidence={setEvidenceId} selectSession={selectSession}/>;break;
+  case"tools":page=<ToolsView data={data}/>;break;
+  case"models":page=<ModelsView data={data} saveModel={async(model,key,requestKey)=>{const saved=await workbenchApi.saveModel(model,key,requestKey);await refetch();return saved}} testModel={workbenchApi.testModel}/>;break;
+  case"mcp":page=<McpView data={data} saveMcp={async(server,requestKey)=>{const saved=await workbenchApi.saveMcp(server,requestKey);await refetch();return saved}} discoverMcp={workbenchApi.discoverMcp}/>;break;
+  case"agents":page=<AgentsView data={data} saveAgent={async(agent,requestKey)=>{const saved=await workbenchApi.saveAgent(agent,requestKey);await refetch();return saved}}/>;break;
+  case"settings":page=<UnavailableView title="Settings" detail="Runtime, retention and safety settings endpoints are not implemented. No local settings are shown or persisted."/>;break;
+  default:page=<ConversationsView data={data} sessionId={sessionId} selectSession={setSessionId} newSession={newSession} navigate={navigate}/>;
+ }
+ return <WorkbenchShell route={route} data={data} navigate={navigate} newSession={newSession}>{streamState==="polling"&&<Notice>Live event stream unavailable. Refreshing from the backend every 15 seconds.</Notice>}{actionError&&<Notice tone="error">{actionError}<button className="ml-4 underline" onClick={()=>setActionError("")}>Dismiss</button></Notice>}{page}</WorkbenchShell>
 }

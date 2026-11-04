@@ -1,8 +1,10 @@
 # Product DSH policy: model inference and structured intent only.
-# The runtime may describe tool work, but Cobble ToolBroker owns execution.
+# Keep the low-level filesystem and shell service providers active because the
+# required SDK JSON-RPC/working-directory plugins depend on them. Every tool
+# plugin below remains disabled; Cobble ToolBroker still owns execution.
 
 - id: bash-sandbox
-  disabled: true
+  disabled: false
 - id: pwsh-sandbox
   disabled: true
 - id: tool-bash
@@ -14,7 +16,7 @@
 - id: persistent-pwsh
   disabled: true
 - id: fs-sandbox
-  disabled: true
+  disabled: false
 - id: fs-observation-policy
   disabled: true
 - id: tool-fs
@@ -23,11 +25,24 @@
   disabled: true
 - id: tool-working-directory
   disabled: true
+- id: tool-skill
+  disabled: true
+- id: tool-subagent-control
+  disabled: true
+- id: tool-subagent-list-agents
+  disabled: true
+- id: tool-subagent
+  disabled: true
+- id: tool-subagent-fork
+  disabled: true
+- id: tool-workflow
+  disabled: true
 - id: web
   disabled: true
 - id: web-search-deepseek
   disabled: true
 - id: web-deepseek-api
+  disabled: true
 - id: web-fetch-http
   disabled: true
 - id: tool-web
