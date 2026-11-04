@@ -5,7 +5,7 @@ export async function listReports(caseIds: string[], signal?: AbortSignal): Prom
   return results.flatMap(result => result.items);
 }
 export const reportContent = (id: string, signal?: AbortSignal) => getText(`${WORKBENCH_PATH}/reports/${id}/content`, { signal });
-export const retryReport = (id: string) => mutateJson<ReportDto>("POST", `${WORKBENCH_PATH}/reports/${id}/retry`);
-export function createReport(caseId: string, taskId: string, agentProfileId: string, title: string, evidenceIds: string[]): Promise<ReportDto> {
-  return mutateJson("POST", `${WORKBENCH_PATH}/reports`, { case_id: caseId, task_id: taskId, agent_profile_id: agentProfileId, title, evidence_ids: evidenceIds });
+export const retryReport = (id: string, idempotencyKey?: string) => mutateJson<ReportDto>("POST", `${WORKBENCH_PATH}/reports/${id}/retry`, undefined, { idempotencyKey });
+export function createReport(caseId: string, taskId: string, agentProfileId: string, title: string, evidenceIds: string[], idempotencyKey?: string): Promise<ReportDto> {
+  return mutateJson("POST", `${WORKBENCH_PATH}/reports`, { case_id: caseId, task_id: taskId, agent_profile_id: agentProfileId, title, evidence_ids: evidenceIds }, { idempotencyKey });
 }

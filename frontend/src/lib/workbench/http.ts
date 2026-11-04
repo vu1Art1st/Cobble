@@ -15,7 +15,8 @@ export class WorkbenchApiError extends Error {
 export const newIdempotencyKey = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 export async function request(path: string, init: RequestInit = {}, options: RequestOptions = {}): Promise<Response> {
   const timeout = new AbortController();
-  const timer = setTimeout(() => timeout.abort("timeout"), options.timeoutMs ?? 15_000);
+  const timed = options.timeoutMs !== 0;
+  const timer = timed ? setTimeout(() => timeout.abort("timeout"), options.timeoutMs ?? 15_000) : undefined;
   const abort = () => timeout.abort(options.signal?.reason);
   options.signal?.addEventListener("abort", abort, { once: true });
   try {
@@ -23,7 +24,7 @@ export async function request(path: string, init: RequestInit = {}, options: Req
       Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}),
       ...(options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : {}),
       ...(options.revision !== undefined ? { "If-Match": `"${options.revision}"` } : {}), ...init.headers,
-    }, signal: options.signal ? AbortSignal.any([options.signal, timeout.signal]) : timeout.signal });
+    }, signal: options.signal ? (timed ? AbortSignal.any([options.signal, timeout.signal]) : options.signal) : timeout.signal });
     if (response.ok) return response;
     let envelope: ErrorEnvelope = {};
     try { envelope = await response.json() as ErrorEnvelope; } catch { /* Proxy errors may not be JSON. */ }
@@ -36,9 +37,9 @@ export async function request(path: string, init: RequestInit = {}, options: Req
     );
   } catch (cause) {
     if (cause instanceof WorkbenchApiError) throw cause;
-    const timedOut = timeout.signal.aborted && !options.signal?.aborted;
+    const timedOut = timed && timeout.signal.aborted && !options.signal?.aborted;
     throw new WorkbenchApiError(timedOut ? "The backend did not respond before the request timeout." : "The Workbench backend is unreachable.", 0, timedOut ? "client.timeout" : "client.network_unavailable", "", "Check the service or retry. No local business state was changed.");
-  } finally { clearTimeout(timer); options.signal?.removeEventListener("abort", abort); }
+  } finally { if (timer) clearTimeout(timer); options.signal?.removeEventListener("abort", abort); }
 }
 export async function getJson<T>(path: string, options?: RequestOptions): Promise<T> { return (await request(path, {}, options)).json() as Promise<T>; }
 export async function getText(path: string, options?: RequestOptions): Promise<string> { return (await request(path, { headers: { Accept: "text/markdown, text/plain" } }, options)).text(); }
