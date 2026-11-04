@@ -10,12 +10,14 @@ from cobble.components.case_catalog import CaseCatalog
 from cobble.components.configuration import ConfigurationService
 from cobble.components.evidence_catalog import EvidenceCatalog
 from cobble.components.harness_control import HarnessControl
+from cobble.components.projects import ProjectChallengeService
 from cobble.components.reports import ReportService
 from cobble.components.task_catalog import TaskCatalog
 from cobble.components.task_events import TaskEventLog
 from cobble.components.task_recovery import TaskRecoveryCoordinator
 from cobble.components.tool_review import ToolReview
 from cobble.components.workbench import WorkbenchService
+from cobble.components.workbench_events import WorkbenchEventLog
 from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
 from cobble.context.planner import ContextPlanner
@@ -209,3 +211,17 @@ def get_report_service(request: Request) -> ReportService:
 
     service: ReportService = request.app.state.report_service
     return service
+
+
+def get_project_challenge_service(request: Request) -> ProjectChallengeService:
+    """Return the persistent Project/Challenge domain service."""
+
+    service: ProjectChallengeService = request.app.state.project_challenge_service
+    return service
+
+
+def get_workbench_event_log(request: Request) -> WorkbenchEventLog:
+    """Return the append-only Workbench event log."""
+
+    event_log: WorkbenchEventLog = request.app.state.workbench_event_log
+    return event_log

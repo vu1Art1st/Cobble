@@ -18,11 +18,13 @@ from cobble.api.routers.cases import router as cases_router
 from cobble.api.routers.configuration import router as configuration_router
 from cobble.api.routers.context import router as context_router
 from cobble.api.routers.context_policy import router as context_policy_router
+from cobble.api.routers.events import router as events_router
 from cobble.api.routers.evidence import router as evidence_router
 from cobble.api.routers.frida import router as frida_router
 from cobble.api.routers.harness import router as harness_router
 from cobble.api.routers.harness_diagnostics import router as harness_diagnostics_router
 from cobble.api.routers.orchestration import router as orchestration_router
+from cobble.api.routers.projects import router as projects_router
 from cobble.api.routers.prompts import router as prompts_router
 from cobble.api.routers.reports import router as reports_router
 from cobble.api.routers.tasks import router as tasks_router
@@ -40,6 +42,13 @@ from cobble.components.case_catalog import CaseCatalog
 from cobble.components.configuration import ConfigurationService
 from cobble.components.evidence_catalog import EvidenceCatalog
 from cobble.components.harness_control import HarnessControl
+from cobble.components.idempotency import IdempotencyService
+from cobble.components.projects import ProjectChallengeService
+from cobble.components.reporter import (
+    DeterministicReporterRunner,
+    DshReporterRunner,
+    ReporterRunner,
+)
 from cobble.components.reports import ReportService
 from cobble.components.task_catalog import TaskCatalog
 from cobble.components.task_events import TaskEventLog
@@ -47,6 +56,7 @@ from cobble.components.task_execution import TaskExecutionJournal
 from cobble.components.task_recovery import TaskRecoveryCoordinator
 from cobble.components.tool_review import ToolReview
 from cobble.components.workbench import WorkbenchService
+from cobble.components.workbench_events import WorkbenchEventLog
 from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
 from cobble.context.planner import ContextPlanner
@@ -68,11 +78,13 @@ from cobble.storage.evidence import EvidenceStore
 from cobble.storage.intents import TaskIntentRepository
 from cobble.storage.leases import LeaseRepository
 from cobble.storage.migrations import MigrationRunner
+from cobble.storage.projects import ProjectChallengeRepository
 from cobble.storage.prompts import PromptVersionRepository
 from cobble.storage.task_checkpoints import TaskCheckpointRepository
 from cobble.storage.tasks import TaskRepository
 from cobble.storage.tool_runs import ToolRunRepository
 from cobble.storage.usage import UsageLedgerRepository
+from cobble.storage.workbench_events import WorkbenchEventRepository
 from cobble.tools.automation_handlers import automation_handlers
 from cobble.tools.broker import ToolBroker
 from cobble.tools.catalog import ToolCatalog
@@ -99,6 +111,7 @@ def create_app(
     harness_control_override: HarnessControl | None = None,
     session_mirror_override: SessionMirror | None = None,
     tool_readiness_override: OfflineToolReadiness | None = None,
+    report_runner_override: ReporterRunner | None = None,
 ) -> FastAPI:
     """Build the local control plane with validated dependencies."""
 
@@ -129,6 +142,8 @@ def create_app(
     )
     tool_run_repository = ToolRunRepository(database)
     case_catalog = CaseCatalog(case_repository, audit_log)
+    workbench_event_log = WorkbenchEventLog(WorkbenchEventRepository(database))
+    idempotency_service = IdempotencyService(database)
     task_catalog = TaskCatalog(task_repository, event_repository, audit_log)
     evidence_catalog = EvidenceCatalog(evidence_store, artifact_store)
     tool_catalog = ToolCatalog.load(store.get_tools())
@@ -272,17 +287,29 @@ def create_app(
     )
 
     workbench_service = WorkbenchService(database)
-    configuration_service = ConfigurationService(database)
+    project_challenge_service = ProjectChallengeService(
+        repository=ProjectChallengeRepository(database),
+        cases=case_catalog,
+        artifacts=artifact_store,
+        events=workbench_event_log,
+        max_import_bytes=storage_settings.artifact_ingest_limit_bytes,
+    )
+    configuration_service = ConfigurationService(database, events=workbench_event_log)
+    report_runner = report_runner_override or DshReporterRunner(store.get_harness())
     report_service = ReportService(
         database,
         configurations=configuration_service,
         artifacts=artifact_store,
+        events=workbench_event_log,
+        runner=report_runner,
+        fallback_runner=DeterministicReporterRunner(),
     )
 
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         migrations.apply_pending()
         database.ping()
+        idempotency_service.purge_expired()
         tool_run_repository.interrupt_running()
         lease_repository.release_all()
         usage_ledger_repository.interrupt_running()
@@ -316,13 +343,18 @@ def create_app(
         application.state.usage_ledger_repository = usage_ledger_repository
         application.state.agent_orchestrator = agent_orchestrator
         application.state.workbench_service = workbench_service
+        application.state.workbench_event_log = workbench_event_log
+        application.state.idempotency_service = idempotency_service
+        application.state.project_challenge_service = project_challenge_service
         application.state.configuration_service = configuration_service
         application.state.report_service = report_service
+        report_service.start()
         application.state.frida_session_manager = frida_session_manager
         application.state.frida_templates = frida_templates
         try:
             yield
         finally:
+            report_service.stop()
             frida_session_manager.close()
             harness_control.close()
 
@@ -359,11 +391,14 @@ def create_app(
     application.state.usage_ledger_repository = usage_ledger_repository
     application.state.agent_orchestrator = agent_orchestrator
     application.state.workbench_service = workbench_service
+    application.state.workbench_event_log = workbench_event_log
+    application.state.idempotency_service = idempotency_service
+    application.state.project_challenge_service = project_challenge_service
     application.state.configuration_service = configuration_service
     application.state.report_service = report_service
     application.state.frida_session_manager = frida_session_manager
     application.state.frida_templates = frida_templates
-    register_error_handling(application)
+    register_error_handling(application, idempotency=idempotency_service)
     application.include_router(cases_router)
     application.include_router(prompts_router)
     application.include_router(context_policy_router)
@@ -382,6 +417,8 @@ def create_app(
     application.include_router(harness_diagnostics_router)
     application.include_router(usage_router)
     application.include_router(workbench_router)
+    application.include_router(projects_router)
+    application.include_router(events_router)
     application.include_router(configuration_router)
     application.include_router(reports_router)
 

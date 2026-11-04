@@ -9,12 +9,14 @@ from cobble.api.schemas.configuration import (
     AgentProfileCreate,
     AgentProfileResponse,
     AgentProfileUpdate,
+    ConfigurationRollbackRequest,
     ConfigurationValidationResponse,
     ConfigurationVersionListResponse,
     ConfigurationVersionResponse,
     McpServerCreate,
     McpServerResponse,
     McpServerUpdate,
+    ModelListResponse,
     ModelProfileCreate,
     ModelProfileResponse,
     ModelProfileUpdate,
@@ -104,6 +106,34 @@ def update_model_profile(
 
 
 @router.get(
+    "/model-profiles/{profile_id}/models",
+    response_model=ModelListResponse,
+)
+def list_model_profile_models(
+    profile_id: str,
+    service: Annotated[ConfigurationService, Depends(get_configuration_service)],
+) -> ModelListResponse:
+    return ModelListResponse(items=list(service.list_models(profile_id)))
+
+
+@router.post("/model-profiles/{profile_id}/rollback", response_model=ModelProfileResponse)
+def rollback_model_profile(
+    profile_id: str,
+    request: ConfigurationRollbackRequest,
+    service: Annotated[ConfigurationService, Depends(get_configuration_service)],
+    if_match: str | None = Header(default=None, alias="If-Match"),
+) -> ModelProfileResponse:
+    return _model_response(
+        service.rollback(
+            resource_id=profile_id,
+            expected_revision=_revision(if_match),
+            target_revision=request.revision,
+        ),
+        service,
+    )
+
+
+@router.get(
     "/model-profiles/{profile_id}/versions",
     response_model=ConfigurationVersionListResponse,
 )
@@ -119,7 +149,7 @@ def test_model_profile(
     profile_id: str,
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
 ) -> ConfigurationValidationResponse:
-    return _validation_response(service.validate(profile_id))
+    return _validation_response(service.validate(profile_id, check_kind="test"))
 
 
 @router.get("/mcp-servers", response_model=list[McpServerResponse])
@@ -210,7 +240,7 @@ def test_mcp_server(
     server_id: str,
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
 ) -> ConfigurationValidationResponse:
-    return _validation_response(service.validate(server_id))
+    return _validation_response(service.validate(server_id, check_kind="test"))
 
 
 @router.post("/mcp-servers/{server_id}/discover", response_model=ConfigurationValidationResponse)
@@ -218,7 +248,23 @@ def discover_mcp_server(
     server_id: str,
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
 ) -> ConfigurationValidationResponse:
-    return _validation_response(service.validate(server_id))
+    return _validation_response(service.validate(server_id, check_kind="discover", discover=True))
+
+
+@router.post("/mcp-servers/{server_id}/rollback", response_model=McpServerResponse)
+def rollback_mcp_server(
+    server_id: str,
+    request: ConfigurationRollbackRequest,
+    service: Annotated[ConfigurationService, Depends(get_configuration_service)],
+    if_match: str | None = Header(default=None, alias="If-Match"),
+) -> McpServerResponse:
+    return _mcp_response(
+        service.rollback(
+            resource_id=server_id,
+            expected_revision=_revision(if_match),
+            target_revision=request.revision,
+        )
+    )
 
 
 @router.get(
@@ -307,6 +353,22 @@ def validate_agent_profile(
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
 ) -> ConfigurationValidationResponse:
     return _validation_response(service.validate(profile_id))
+
+
+@router.post("/agent-profiles/{profile_id}/rollback", response_model=AgentProfileResponse)
+def rollback_agent_profile(
+    profile_id: str,
+    request: ConfigurationRollbackRequest,
+    service: Annotated[ConfigurationService, Depends(get_configuration_service)],
+    if_match: str | None = Header(default=None, alias="If-Match"),
+) -> AgentProfileResponse:
+    return _agent_response(
+        service.rollback(
+            resource_id=profile_id,
+            expected_revision=_revision(if_match),
+            target_revision=request.revision,
+        )
+    )
 
 
 @router.get(
@@ -448,6 +510,7 @@ def _validation_response(
         healthy=healthy,
         tools=[cast("dict[str, object]", item) for item in tools],
         errors=list(errors),
+        details=dict(validation.details),
     )
 
 

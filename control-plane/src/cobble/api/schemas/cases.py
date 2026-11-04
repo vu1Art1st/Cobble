@@ -24,6 +24,12 @@ class CaseRecordView(Protocol):
     def status(self) -> str: ...
 
     @property
+    def project_id(self) -> str: ...
+
+    @property
+    def challenge_id(self) -> str: ...
+
+    @property
     def environment(self) -> str: ...
 
     @property
@@ -41,6 +47,8 @@ class CaseCreateRequest(BaseModel):
     name: str = Field(min_length=1, max_length=120)
     scope: str = Field(min_length=1, max_length=4000)
     environment: Literal["production", "test"] = "production"
+    project_id: str | None = Field(default=None, min_length=1, max_length=128)
+    challenge_id: str | None = Field(default=None, min_length=1, max_length=128)
 
 
 class CaseResponse(BaseModel):
@@ -53,6 +61,8 @@ class CaseResponse(BaseModel):
     name: str
     scope: str
     status: str
+    project_id: str
+    challenge_id: str
     environment: str
     created_at: str
     updated_at: str
@@ -67,6 +77,8 @@ class CaseResponse(BaseModel):
             name=record.name,
             scope=record.scope,
             status=record.status,
+            project_id=record.project_id,
+            challenge_id=record.challenge_id,
             environment=record.environment,
             created_at=record.created_at,
             updated_at=record.updated_at,

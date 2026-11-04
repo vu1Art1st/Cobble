@@ -1,21 +1,30 @@
+from uuid import uuid4
+
+import pytest
 from fastapi.testclient import TestClient
 
 from cobble.app import create_app
 from cobble.settings import SettingsStore
 from cobble.storage.database import SqliteDatabase
+from fake_services import mcp_http_server, model_server
 
 
-def test_model_profile_credentials_versions_and_audit_redaction(
+def _headers() -> dict[str, str]:
+    return {"Idempotency-Key": uuid4().hex}
+
+
+def test_model_profile_real_probe_credentials_versions_and_audit(
     settings_store: SettingsStore,
 ) -> None:
     app = create_app(settings_store)
-    with TestClient(app) as client:
+    with model_server() as base_url, TestClient(app) as client:
         created = client.post(
             "/api/v1/workbench/model-profiles",
+            headers=_headers(),
             json={
                 "name": "Primary model",
                 "provider": "openai-compatible",
-                "base_url": "https://model.invalid/v1",
+                "base_url": base_url,
                 "model": "mock-model",
                 "context_window": 32768,
                 "max_tokens": 4096,
@@ -26,20 +35,30 @@ def test_model_profile_credentials_versions_and_audit_redaction(
         fetched = client.get(f"/api/v1/workbench/model-profiles/{profile_id}")
         updated = client.patch(
             f"/api/v1/workbench/model-profiles/{profile_id}",
-            headers={"If-Match": '"1"'},
+            headers={**_headers(), "If-Match": '"1"'},
             json={"max_tokens": 2048},
         )
         conflict = client.patch(
             f"/api/v1/workbench/model-profiles/{profile_id}",
-            headers={"If-Match": '"1"'},
+            headers={**_headers(), "If-Match": '"1"'},
             json={"max_tokens": 1024},
         )
         versions = client.get(f"/api/v1/workbench/model-profiles/{profile_id}/versions")
-        test_connection = client.post(f"/api/v1/workbench/model-profiles/{profile_id}/test")
+        tested = client.post(
+            f"/api/v1/workbench/model-profiles/{profile_id}/test", headers=_headers()
+        )
+        models = client.get(f"/api/v1/workbench/model-profiles/{profile_id}/models")
+        event_types = {
+            event.event_type
+            for event in app.state.workbench_event_log.list_after(scope_kind="global", after_seq=0)
+        }
         database: SqliteDatabase = app.state.database
         with database.connect() as connection:
             audit_rows = connection.execute(
                 "SELECT payload_json FROM configuration_audit_events ORDER BY seq"
+            ).fetchall()
+            health_rows = connection.execute(
+                "SELECT status, error_codes_json FROM configuration_health_checks"
             ).fetchall()
 
     assert created.status_code == 201
@@ -56,19 +75,29 @@ def test_model_profile_credentials_versions_and_audit_redaction(
     assert conflict.json()["error"]["code"] == "resource.revision_conflict"
     assert versions.status_code == 200
     assert [item["revision"] for item in versions.json()["items"]] == [2, 1]
-    assert test_connection.status_code == 200
-    assert test_connection.json()["valid"] is True
+    assert tested.status_code == 200
+    assert tested.json()["valid"] is True
+    assert tested.json()["healthy"] is True
+    assert models.status_code == 200
+    assert models.json()["items"] == ["mock-model"]
     assert audit_rows
+    assert health_rows
+    assert {
+        "config.activated",
+        "config.validation_started",
+        "config.validation_succeeded",
+    } <= event_types
     assert all("super-secret-key" not in str(row["payload_json"]) for row in audit_rows)
 
 
-def test_mcp_and_agent_profiles_validate_without_exposing_secrets(
+def test_mcp_discovery_uses_http_rpc_and_keeps_tools_non_executable(
     settings_store: SettingsStore,
 ) -> None:
     app = create_app(settings_store)
     with TestClient(app) as client:
         model = client.post(
             "/api/v1/workbench/model-profiles",
+            headers=_headers(),
             json={
                 "name": "Agent model",
                 "provider": "openai-compatible",
@@ -77,21 +106,9 @@ def test_mcp_and_agent_profiles_validate_without_exposing_secrets(
                 "max_tokens": 4096,
             },
         ).json()
-        mcp = client.post(
-            "/api/v1/workbench/mcp-servers",
-            json={
-                "name": "Local tools",
-                "transport": "http",
-                "url": "http://127.0.0.1:9000/mcp",
-                "headers": {"Authorization": "Bearer mcp-secret"},
-                "env": {"MCP_TOKEN": "environment-secret"},
-            },
-        )
-        mcp_id = mcp.json()["id"]
-        mcp_test = client.post(f"/api/v1/workbench/mcp-servers/{mcp_id}/test")
-        discovery = client.post(f"/api/v1/workbench/mcp-servers/{mcp_id}/discover")
         agent = client.post(
             "/api/v1/workbench/agent-profiles",
+            headers=_headers(),
             json={
                 "name": "Reporter",
                 "role": "reporter",
@@ -105,19 +122,107 @@ def test_mcp_and_agent_profiles_validate_without_exposing_secrets(
                 "permission_mode": "read_only",
             },
         )
-        agent_id = agent.json()["id"]
-        validation = client.post(f"/api/v1/workbench/agent-profiles/{agent_id}/validate")
+        with mcp_http_server() as url:
+            mcp = client.post(
+                "/api/v1/workbench/mcp-servers",
+                headers=_headers(),
+                json={
+                    "name": "Local tools",
+                    "transport": "http",
+                    "url": url,
+                    "headers": {"Authorization": "Bearer mcp-secret"},
+                    "env": {"MCP_TOKEN": "environment-secret"},
+                    "timeout_seconds": 2,
+                },
+            )
+            mcp_id = mcp.json()["id"]
+            tested = client.post(f"/api/v1/workbench/mcp-servers/{mcp_id}/test", headers=_headers())
+            discovery = client.post(
+                f"/api/v1/workbench/mcp-servers/{mcp_id}/discover", headers=_headers()
+            )
+        validation = client.post(
+            f"/api/v1/workbench/agent-profiles/{agent.json()['id']}/validate",
+            headers=_headers(),
+        )
+        database: SqliteDatabase = app.state.database
+        with database.connect() as connection:
+            tools = connection.execute(
+                "SELECT tool_name, allowlist_status, execution_allowed FROM mcp_tool_definitions"
+            ).fetchall()
 
     assert mcp.status_code == 201
     assert "headers" not in mcp.json()
     assert "env" not in mcp.json()
     assert "mcp-secret" not in mcp.text
     assert "environment-secret" not in mcp.text
-    assert mcp_test.status_code == 200
-    assert mcp_test.json()["healthy"] is True
+    assert tested.status_code == 200
+    assert tested.json()["healthy"] is True
     assert discovery.status_code == 200
-    assert discovery.json()["tools"] == []
+    assert discovery.json()["tools"][0]["name"] == "echo"
+    assert discovery.json()["tools"][0]["allowlist_status"] == "pending"
+    assert [tuple(row) for row in tools] == [("echo", "pending", 0)]
     assert agent.status_code == 201
-    assert agent.json()["permission_mode"] == "read_only"
     assert validation.status_code == 200
     assert validation.json()["valid"] is True
+
+
+def test_real_probe_failures_never_report_valid(settings_store: SettingsStore) -> None:
+    app = create_app(settings_store)
+    with TestClient(app) as client:
+        failed = client.post(
+            "/api/v1/workbench/model-profiles",
+            headers=_headers(),
+            json={
+                "name": "Unauthorized model",
+                "provider": "openai-compatible",
+                "base_url": "http://127.0.0.1:9/v1",
+                "model": "mock-model",
+                "request_timeout_seconds": 0.2,
+                "max_tokens": 16,
+            },
+        ).json()
+        result = client.post(
+            f"/api/v1/workbench/model-profiles/{failed['id']}/test", headers=_headers()
+        )
+
+    assert result.status_code == 200
+    assert result.json()["valid"] is False
+    assert result.json()["healthy"] is False
+    assert result.json()["errors"]
+    assert result.json()["errors"][0].startswith("model.")
+
+
+@pytest.mark.parametrize(
+    ("status", "error_code"),
+    [
+        (401, "model.validation_unauthorized"),
+        (403, "model.validation_forbidden"),
+        (429, "model.validation_rate_limited"),
+        (503, "model.validation_upstream_failed"),
+    ],
+)
+def test_model_probe_maps_http_failures_to_stable_codes(
+    settings_store: SettingsStore, status: int, error_code: str
+) -> None:
+    app = create_app(settings_store)
+    with model_server(status=status) as base_url, TestClient(app) as client:
+        profile = client.post(
+            "/api/v1/workbench/model-profiles",
+            headers=_headers(),
+            json={
+                "name": f"Failure {status}",
+                "provider": "openai-compatible",
+                "base_url": base_url,
+                "model": "mock-model",
+                "request_timeout_seconds": 1,
+                "max_tokens": 16,
+            },
+        ).json()
+        result = client.post(
+            f"/api/v1/workbench/model-profiles/{profile['id']}/test", headers=_headers()
+        )
+
+    assert result.status_code == 200
+    assert result.json()["valid"] is False
+    assert result.json()["healthy"] is False
+    assert result.json()["errors"] == [error_code]

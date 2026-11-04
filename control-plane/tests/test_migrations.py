@@ -104,6 +104,21 @@ def test_latest_migrations_roll_back_and_reapply(
     runner = MigrationRunner(database, Path(__file__).resolve().parents[1] / "migrations")
     runner.apply_pending()
 
+    for expected_version in (20, 19, 18, 17, 16):
+        phase_two_rollback = runner.rollback_latest()
+        assert phase_two_rollback is not None
+        assert phase_two_rollback.version == expected_version
+
+    with database.connect() as connection:
+        project_table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'projects'"
+        ).fetchone()
+        idempotency_table = connection.execute(
+            "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'idempotency_records'"
+        ).fetchone()
+    assert project_table is None
+    assert idempotency_table is None
+
     report_rollback = runner.rollback_latest()
     assert report_rollback is not None
     assert report_rollback.version == 15
@@ -198,5 +213,54 @@ def test_latest_migrations_roll_back_and_reapply(
     assert plan_table is None
 
     reapplied = runner.apply_pending()
-    assert reapplied[-1].version == 15
+    assert reapplied[-1].version == 20
     assert reapplied[-1].applied_at is not None
+
+
+def test_project_challenge_backfill_is_stable_and_replay_safe(
+    settings_store: SettingsStore,
+) -> None:
+    storage = settings_store.get_storage()
+    database = SqliteDatabase.from_settings(storage)
+    runner = MigrationRunner(database, Path(__file__).resolve().parents[1] / "migrations")
+    runner.apply_pending()
+    for _ in range(5):
+        runner.rollback_latest()
+
+    with database.connect() as connection:
+        connection.execute(
+            """
+            INSERT INTO cases (
+                id, schema_version, name, scope, status, environment, created_at, updated_at
+            )
+            VALUES ('case_00000000000000000000000000000001', '1.0', 'Legacy PCAP',
+                    'legacy scope', 'active', 'production',
+                    '2026-10-31T00:00:00Z', '2026-10-31T00:00:00Z')
+            """
+        )
+
+    runner.apply_pending()
+    runner.apply_pending()
+    with database.connect() as connection:
+        case = connection.execute(
+            "SELECT project_id, challenge_id FROM cases "
+            "WHERE id = 'case_00000000000000000000000000000001'"
+        ).fetchone()
+        challenges = connection.execute(
+            "SELECT id, source, source_id, source_hash, projection_version, environment "
+            "FROM challenges WHERE source_id = 'case_00000000000000000000000000000001'"
+        ).fetchall()
+        view = connection.execute(
+            "SELECT challenge_id FROM legacy_case_projection "
+            "WHERE case_id = 'case_00000000000000000000000000000001'"
+        ).fetchone()
+
+    assert case is not None
+    assert case["project_id"] == "prj_legacy_production"
+    assert case["challenge_id"] == "chal_legacy_00000000000000000000000000000001"
+    assert len(challenges) == 1
+    assert challenges[0]["source"] == "legacy_case_projection"
+    assert challenges[0]["projection_version"] == "legacy-case-v1"
+    assert challenges[0]["environment"] == "production"
+    assert view is not None
+    assert view["challenge_id"] == case["challenge_id"]

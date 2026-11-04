@@ -600,3 +600,121 @@ The contract is not implemented unless automated tests cover:
 - Production/test list isolation.
 - Session -> Task -> ToolBroker -> Evidence -> Report mock flow with zero direct
   DSH tool calls.
+
+## 12. Phase 2 backend implementation delta
+
+> Implementation date: 2026-10-31. This section records the exact behavior shipped by the backend-first phase-2 work. It does not change the authority model above.
+
+### 12.1 Project and Challenge persistence
+
+- `projects`, `challenges`, and `challenge_attachments` are additive control-plane tables in migrations `0016`.
+- `cases.project_id` and `cases.challenge_id` are required for new Cases. Database triggers reject a Case when the Challenge project or environment does not match.
+- Existing Cases are backfilled into one stable legacy Project per environment and one stable legacy Challenge per Case. IDs are deterministic, and source identity is recorded with `source_id`, `source_hash`, and `projection_version=legacy-case-v1`.
+- `legacy_case_projection` remains a read-only compatibility view. `/api/v1/workbench/challenges` reads persisted `challenges`, never the view.
+- New legacy Case creation still works through `/api/v1/cases`; it creates or reuses the stable legacy Project/Challenge pair.
+- Production and test Projects, Challenges, Cases, profiles, Reports, and event streams remain environment-isolated.
+
+Project DTO fields are `id`, `schema_version`, `name`, `description`, `status`, `environment`, default resource IDs, source metadata, `revision`, and timestamps.
+
+Challenge DTO fields are `id`/`challenge_id`, `schema_version`, `project_id`, `environment`, source metadata, `title`, `category`, `description`, `score`, `status`, `flag_format`, `submission_policy`, `attachment_ids`, `case_ids`, `revision`, and timestamps.
+
+`POST /api/v1/workbench/challenges/import-bundle` accepts bounded inline base64 files:
+
+```json
+{
+  "project_id": "prj_...",
+  "case_name": "Imported analysis",
+  "source_id": "bundle-1",
+  "title": "PCAP",
+  "category": "forensics",
+  "description": "Imported bundle",
+  "files": [
+    {
+      "filename": "capture.pcap",
+      "mime_type": "application/vnd.tcpdump.pcap",
+      "content_base64": "..."
+    }
+  ]
+}
+```
+
+The route returns `202` and creates an analysis Case plus `challenge_attachments` rows that reference immutable Artifacts. Filenames are plain basenames; traversal, duplicate names, and total-limit violations are rejected.
+
+**Transitional authority note:** during this phase the BFF is the single writer for the new Project/Challenge tables while the equivalent stable Cobble-core domain interface is still pending. There is no dual write. Moving these resources behind Cobble core is an explicit remaining migration item and must preserve these IDs, DTOs, and event semantics.
+
+### 12.2 Durable Idempotency-Key behavior
+
+Migration `0017` adds `idempotency_records`. Every request under `/api/v1/workbench/**` using `POST`, `PUT`, `PATCH`, or `DELETE` requires `Idempotency-Key`.
+
+- Scope is `principal + method + route`; the default local principal is `local_operator`, overridable by `X-Principal`.
+- The canonical raw request body SHA-256 is persisted.
+- Identical completed requests replay the original HTTP status, response body, `Location`/`Content-Type`/`ETag`, and add `Idempotency-Replayed: true`.
+- A reused key with a different body returns `409 idempotency.key_conflict`.
+- Records are retained for 25 hours, survive restart, and are purged only after expiry.
+- Concurrent identical requests reserve one processing row; followers wait for the completed snapshot instead of running the mutation.
+- Missing keys return `400 idempotency.key_required`.
+
+The legacy `/api/v1/cases`, `/api/v1/tasks`, and other non-Workbench compatibility routes retain a temporary no-key grace period. This is a migration exception only; clients must not treat it as the target contract. These adapters still share the same Case/Task stores and cannot create alternate facts.
+
+### 12.3 Real configuration validation
+
+`POST /model-profiles/{id}/test`, `/models`, `POST /mcp-servers/{id}/test`, and `/discover` no longer infer health from local schema alone.
+
+Model probes perform a bounded real models request and a one-token inference request. Supported real provider paths are OpenAI-compatible (`openai`, `openai-compatible`, `deepseek`) and Anthropic. Stable failure codes include:
+
+- `model.validation_unauthorized`, `model.validation_forbidden`
+- `model.validation_rate_limited`, `model.validation_upstream_failed`
+- `model.validation_timeout`, `model.validation_tls_failed`, `model.validation_dns_failed`
+- `model.validation_model_not_found`, `model.validation_response_invalid`
+- `model.validation_provider_unsupported`
+
+Responses are capped at 2 MiB and provider failures never return `valid=true`.
+
+MCP probes execute real JSON-RPC `initialize`, `notifications/initialized`, and `tools/list` over HTTP, SSE, or stdio. Tool definitions are normalized and persisted in `mcp_tool_definitions` with `allowlist_status=pending` and `execution_allowed=0`. Discovery never grants execution authority; execution still requires the static Cobble ToolBroker allowlist/schema path. Stable failures include timeout, auth, transport, JSON-RPC/protocol version, duplicate tool name, and invalid tool schema codes.
+
+Headers, environment values, API keys, and stdio secrets remain write-only and are excluded from DTOs, audit payloads, event data, and tests that inspect serialized responses.
+
+### 12.4 Asynchronous Report lifecycle
+
+`POST /api/v1/workbench/reports` and `/reports/{id}/retry` return `202` with the queued Report DTO. The background worker advances:
+
+```text
+queued -> running -> completed | failed
+```
+
+Report DTOs now include `challenge_id`, `session_id`, `generation_mode`, and `attempt_count` in addition to the existing fields.
+
+- Reporter execution uses the AgentProfile's referenced ModelProfile and a read-only Reporter profile with an empty tool allowlist.
+- DSH executes one model-only turn; report input is restricted to Challenge/Task summaries, Evidence IDs, bounded ToolRun summaries, and CandidateFlags.
+- Valid non-empty Markdown becomes a new immutable Artifact and Report Revision.
+- Failure preserves the prior successful Artifact/version and stores `failure_json`.
+- Retry always creates the next Revision; it never overwrites an older Artifact.
+- `generation_mode=deterministic_fallback` is allowed only for the test environment with explicit `allow_deterministic_fallback=true`.
+- Startup converts interrupted `running` attempts to `interrupted`, requeues the Report, and resumes it.
+
+### 12.5 Workbench event log and SSE
+
+Migration `0018` adds an append-only `workbench_events` stream plus one durable stream epoch.
+
+- Event IDs use `<stream_epoch>:<seq>`, and `seq` is monotonic across the replayable stream.
+- Reconnect uses `Last-Event-ID`; the current epoch replays strictly after the supplied sequence. A different epoch restarts from zero.
+- Scope filters are exact and include `global`, `project`, `case`, `session`, and `task`.
+- The shipped routes are:
+  - `GET /api/v1/workbench/events`
+  - `GET /api/v1/workbench/sessions/{session_id}/events`
+  - `GET /api/v1/workbench/tasks/{task_id}/events`
+- SSE payloads contain IDs, state, and bounded summaries only. API keys, headers, environment values, and raw tool output are forbidden.
+
+Implemented event families include `project.created|updated|archived`, `challenge.created|updated|archived|imported`, `case.created`, `config.validation_started|succeeded|failed`, `config.activated|rolled_back`, and `report.started|completed|failed`.
+
+### 12.6 Frontend synchronization required
+
+The frontend must synchronize these DTO changes before using the new backend:
+
+- Case, Task, and Session DTOs now include `project_id` and `challenge_id`.
+- Dashboard adds `project_count`, `challenge_count`, and `solved_challenge_count`.
+- `/challenges` items now use the full Challenge DTO from section 12.1; `source=legacy_case_projection` is no longer synthesized from Cases.
+- All Workbench mutations must send `Idempotency-Key`; retries must reuse the key and byte-identical JSON body.
+- Report list/detail/detail consumers must handle `queued|running|completed|failed`, `202`, `generation_mode`, and `attempt_count`.
+- Event consumers must parse `<stream_epoch>:<seq>` IDs and tolerate reconnect/replay.
+- Configuration validation consumers must render stable error codes and must not expect a local-only valid response.

@@ -8,8 +8,6 @@ from cobble.api.dependencies import get_workbench_service
 from cobble.api.schemas.workbench import (
     WorkbenchCaseListResponse,
     WorkbenchCaseResponse,
-    WorkbenchChallengeListResponse,
-    WorkbenchChallengeResponse,
     WorkbenchDashboardResponse,
     WorkbenchSessionListResponse,
     WorkbenchSessionResponse,
@@ -34,11 +32,15 @@ def dashboard(
 def list_cases(
     service: Annotated[WorkbenchService, Depends(get_workbench_service)],
     environment: str = Query(default="production", pattern="^(production|test)$"),
+    project_id: str | None = Query(default=None, min_length=1, max_length=128),
+    challenge_id: str | None = Query(default=None, min_length=1, max_length=128),
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = Query(default=None, min_length=1, max_length=4096),
 ) -> WorkbenchCaseListResponse:
     records, next_cursor = service.cases(
         environment=environment,
+        project_id=project_id,
+        challenge_id=challenge_id,
         limit=limit,
         cursor=cursor,
     )
@@ -55,12 +57,16 @@ def list_cases(
 def list_tasks(
     service: Annotated[WorkbenchService, Depends(get_workbench_service)],
     environment: str = Query(default="production", pattern="^(production|test)$"),
+    project_id: str | None = Query(default=None, min_length=1, max_length=128),
+    challenge_id: str | None = Query(default=None, min_length=1, max_length=128),
     status: Annotated[list[str] | None, Query()] = None,
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = Query(default=None, min_length=1, max_length=4096),
 ) -> WorkbenchTaskListResponse:
     records, next_cursor = service.tasks(
         environment=environment,
+        project_id=project_id,
+        challenge_id=challenge_id,
         limit=limit,
         cursor=cursor,
         statuses=tuple(status or ()),
@@ -78,39 +84,21 @@ def list_tasks(
 def list_sessions(
     service: Annotated[WorkbenchService, Depends(get_workbench_service)],
     environment: str = Query(default="production", pattern="^(production|test)$"),
+    project_id: str | None = Query(default=None, min_length=1, max_length=128),
+    challenge_id: str | None = Query(default=None, min_length=1, max_length=128),
     limit: int = Query(default=50, ge=1, le=200),
     cursor: str | None = Query(default=None, min_length=1, max_length=4096),
 ) -> WorkbenchSessionListResponse:
     records, next_cursor = service.sessions(
         environment=environment,
+        project_id=project_id,
+        challenge_id=challenge_id,
         limit=limit,
         cursor=cursor,
     )
     return WorkbenchSessionListResponse(
         items=[
             WorkbenchSessionResponse.model_validate(item, from_attributes=True) for item in records
-        ],
-        next_cursor=next_cursor,
-        has_more=next_cursor is not None,
-    )
-
-
-@router.get("/challenges", response_model=WorkbenchChallengeListResponse)
-def list_challenges(
-    service: Annotated[WorkbenchService, Depends(get_workbench_service)],
-    environment: str = Query(default="production", pattern="^(production|test)$"),
-    limit: int = Query(default=50, ge=1, le=200),
-    cursor: str | None = Query(default=None, min_length=1, max_length=4096),
-) -> WorkbenchChallengeListResponse:
-    records, next_cursor = service.challenges(
-        environment=environment,
-        limit=limit,
-        cursor=cursor,
-    )
-    return WorkbenchChallengeListResponse(
-        items=[
-            WorkbenchChallengeResponse.model_validate(item, from_attributes=True)
-            for item in records
         ],
         next_cursor=next_cursor,
         has_more=next_cursor is not None,
