@@ -11,6 +11,8 @@ class ReportCreateRequest(BaseModel):
     agent_profile_id: str = Field(min_length=1, max_length=128)
     title: str = Field(min_length=1, max_length=200)
     evidence_ids: list[str] = Field(default_factory=list, max_length=500)
+    session_id: str | None = Field(default=None, max_length=128)
+    allow_deterministic_fallback: bool = False
 
 
 class ReportResponse(BaseModel):
@@ -18,7 +20,9 @@ class ReportResponse(BaseModel):
 
     id: str
     case_id: str
+    challenge_id: str | None
     task_id: str
+    session_id: str | None
     agent_profile_id: str
     title: str
     status: str
@@ -26,6 +30,8 @@ class ReportResponse(BaseModel):
     artifact_id: str | None
     evidence_ids: list[str]
     failure: dict[str, object] | None
+    generation_mode: str | None
+    attempt_count: int
     created_at: str
     updated_at: str
     generated_at: str | None

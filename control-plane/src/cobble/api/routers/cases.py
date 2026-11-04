@@ -22,6 +22,8 @@ def create_case(
         name=request.name,
         scope=request.scope,
         environment=request.environment,
+        project_id=request.project_id,
+        challenge_id=request.challenge_id,
     )
     return CaseResponse.from_record(record)
 

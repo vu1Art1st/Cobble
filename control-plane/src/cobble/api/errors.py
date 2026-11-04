@@ -1,5 +1,6 @@
 """CairnRE error envelope and request correlation."""
 
+import asyncio
 import logging
 from uuid import uuid4
 
@@ -11,7 +12,8 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
 
-from cobble.errors import CairnError, ErrorCategory
+from cobble.components.idempotency import IdempotencyRecord, IdempotencyService
+from cobble.errors import CairnError, ConflictError, ErrorCategory, InvalidRequestError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,7 +41,11 @@ class ErrorResponse(BaseModel):
     error: ErrorDetail
 
 
-def register_error_handling(app: FastAPI) -> None:
+def register_error_handling(
+    app: FastAPI,
+    *,
+    idempotency: IdempotencyService | None = None,
+) -> None:
     """Register request IDs and domain exception mapping."""
 
     @app.middleware("http")
@@ -49,7 +55,15 @@ def register_error_handling(app: FastAPI) -> None:
     ) -> Response:
         request_id = _request_id(request.headers.get("x-request-id"))
         request.state.request_id = request_id
-        response = await call_next(request)
+        if idempotency is not None and _requires_idempotency(request):
+            response = await _idempotent_call(
+                request=request,
+                call_next=call_next,
+                idempotency=idempotency,
+                request_id=request_id,
+            )
+        else:
+            response = await call_next(request)
         response.headers["x-request-id"] = request_id
         return response
 
@@ -160,3 +174,174 @@ def _request_id(candidate: str | None) -> str:
     if candidate and len(candidate) <= 128 and normalized.isalnum():
         return candidate
     return f"req_{uuid4().hex}"
+
+
+async def _idempotent_call(
+    *,
+    request: Request,
+    call_next: RequestResponseEndpoint,
+    idempotency: IdempotencyService,
+    request_id: str,
+) -> Response:
+    key = request.headers.get("idempotency-key")
+    if key is None:
+        return _error_response(
+            status_code=400,
+            request_id=request_id,
+            code="idempotency.key_required",
+            category=ErrorCategory.invalid_request,
+            message="Idempotency-Key is required for Workbench mutations",
+            hint="Retry with a stable UUID or opaque key",
+            retryable=False,
+            failoverable=False,
+        )
+    body = await request.body()
+    principal = _principal(request.headers.get("x-principal"))
+    method = request.method.upper()
+    route = request.url.path
+    try:
+        claim = await asyncio.to_thread(
+            idempotency.begin,
+            principal=principal,
+            method=method,
+            route=route,
+            key=key,
+            request_body=body,
+        )
+    except CairnError as exc:
+        return _cairn_response(request_id, exc)
+    record = claim.record
+    if record is None:
+        return _cairn_response(
+            request_id,
+            InvalidRequestError(
+                code="idempotency.reservation_missing",
+                message="Idempotency reservation is unavailable",
+            ),
+        )
+    if claim.outcome == "replay":
+        return _replay_response(record)
+    if claim.outcome == "in_progress":
+        record = await _wait_for_idempotency(
+            idempotency=idempotency,
+            principal=principal,
+            method=method,
+            route=route,
+            key=key,
+        )
+        if record is None:
+            return _cairn_response(
+                request_id,
+                ConflictError(
+                    code="idempotency.in_progress",
+                    message="An identical request is still in progress",
+                ),
+            )
+        return _replay_response(record)
+    try:
+        response = await call_next(request)
+    except BaseException:
+        await asyncio.to_thread(idempotency.release, record_id=record.id)
+        raise
+    response_body, replay_response = await _buffer_response(response)
+    snapshot_headers = _snapshot_headers(response.headers)
+    await asyncio.to_thread(
+        idempotency.complete,
+        record_id=record.id,
+        status_code=response.status_code,
+        headers=snapshot_headers,
+        body=response_body,
+    )
+    return replay_response
+
+
+async def _wait_for_idempotency(
+    *,
+    idempotency: IdempotencyService,
+    principal: str,
+    method: str,
+    route: str,
+    key: str,
+) -> IdempotencyRecord | None:
+    for _ in range(600):
+        await asyncio.sleep(0.05)
+        record = await asyncio.to_thread(
+            idempotency.get,
+            principal=principal,
+            method=method,
+            route=route,
+            key=key,
+        )
+        if record is None:
+            return None
+        if record.state == "completed":
+            return record
+    return None
+
+
+async def _buffer_response(response: Response) -> tuple[bytes, Response]:
+    body_iterator = getattr(response, "body_iterator", None)
+    if body_iterator is None:
+        body = bytes(getattr(response, "body", b""))
+    else:
+        chunks = [bytes(chunk) async for chunk in body_iterator if isinstance(chunk, bytes)]
+        body = b"".join(chunks)
+    headers = _snapshot_headers(response.headers)
+    buffered = Response(
+        content=body,
+        status_code=response.status_code,
+        headers=headers,
+        background=response.background,
+    )
+    return body, buffered
+
+
+def _snapshot_headers(headers: object) -> dict[str, str]:
+    source = getattr(headers, "items", None)
+    if not callable(source):
+        return {}
+    allowed = {"content-type", "location", "etag", "last-modified"}
+    return {str(key): str(value) for key, value in source() if str(key).lower() in allowed}
+
+
+def _replay_response(record: IdempotencyRecord) -> Response:
+    if record.response_status is None or record.response_body is None:
+        raise RuntimeError("completed idempotency record is incomplete")
+    headers = dict(record.response_headers)
+    headers["idempotency-replayed"] = "true"
+    return Response(
+        content=record.response_body,
+        status_code=record.response_status,
+        headers=headers,
+    )
+
+
+def _cairn_response(request_id: str, exc: CairnError) -> JSONResponse:
+    return _error_response(
+        status_code=exc.http_status,
+        request_id=request_id,
+        code=exc.code,
+        category=exc.category,
+        message=exc.message,
+        hint=exc.hint,
+        retryable=exc.retryable,
+        failoverable=exc.failoverable,
+    )
+
+
+def _requires_idempotency(request: Request) -> bool:
+    return request.method.upper() in {
+        "POST",
+        "PUT",
+        "PATCH",
+        "DELETE",
+    } and request.url.path.startswith("/api/v1/workbench/")
+
+
+def _principal(value: str | None) -> str:
+    if value is None:
+        return "local_operator"
+    normalized = value.strip()
+    if not normalized or len(normalized) > 128:
+        return "local_operator"
+    return normalized

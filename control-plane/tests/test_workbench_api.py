@@ -44,6 +44,8 @@ def test_workbench_dashboard_tasks_and_challenges(settings_store: SettingsStore)
         {
             "id": task_id,
             "case_id": case_id,
+            "project_id": "prj_legacy_production",
+            "challenge_id": "chal_legacy_" + case_id.removeprefix("case_"),
             "goal": "Analyze PCAP one",
             "status": "created",
             "created_at": tasks.json()["items"][0]["created_at"],
@@ -56,7 +58,8 @@ def test_workbench_dashboard_tasks_and_challenges(settings_store: SettingsStore)
     assert sessions.status_code == 200
     assert sessions.json()["items"] == []
     assert challenges.status_code == 200
-    assert challenges.json()["items"][0]["challenge_id"] == case_id
+    assert challenges.json()["items"][0]["challenge_id"].startswith("chal_legacy_")
+    assert challenges.json()["items"][0]["project_id"] == "prj_legacy_production"
     assert challenges.json()["items"][0]["source"] == "legacy_case_projection"
 
 
