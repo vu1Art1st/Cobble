@@ -1,0 +1,15 @@
+export type Route="overview"|"conversations"|"tasks"|"challenges"|"reports"|"evidence"|"tools"|"models"|"mcp"|"agents"|"settings";
+export interface Session{id:string;title:string;challengeId:string;updatedAt:string;status:"active"|"paused"|"complete";model:string;agent:string;tokens:number}
+export interface Message{id:string;sessionId:string;role:"user"|"assistant";content:string;time:string;evidenceIds?:string[];reportId?:string;toolRun?:ToolRun;approval?:Approval}
+export interface ToolRun{id:string;name:string;action:string;duration:string;summary:string}
+export interface Approval{id:string;tool:string;action:string;reason:string;status:"pending"|"approved"|"rejected"}
+export interface Task{id:string;challengeId:string;sessionId:string;goal:string;status:"running"|"paused"|"queued"|"failed"|"completed"|"cancelled";model:string;progress:number;tokens:number;duration:string;updatedAt:string}
+export interface Challenge{id:string;title:string;source:string;project:string;category:string;points:number;status:"unstarted"|"analyzing"|"review"|"accepted"|"failed";attachments:number;flagFormat:string;attempts:number;sessionId:string|null;submission:string;environment:"production"|"test"|"example"}
+export interface Report{id:string;title:string;challengeId:string;sessionId:string;version:number;updatedAt:string;status:"ready"|"generating"|"failed";error?:string;evidenceIds:string[];toolRunIds:string[];candidateFlag:string|null;content:string}
+export interface Evidence{id:string;challengeId:string;type:"artifact"|"observation"|"candidate";title:string;locator:string;summary:string;source:string;toolRunId:string;sessionId:string;confidence:"observed"|"inferred"|"assumed";createdAt:string;content:string}
+export interface ModelProfile{id:string;name:string;provider:string;baseUrl:string;model:string;credentialHint:string;contextWindow:number;maxTokens:number;reasoning:"low"|"medium"|"high";timeout:number;retries:number;isDefault:boolean;status:"healthy"|"degraded"|"unknown";lastError?:string}
+export interface McpServer{id:string;name:string;transport:"http"|"sse"|"stdio";endpoint:string;enabled:boolean;status:"healthy"|"offline"|"unknown";tools:string[];calls:number;failureRate:number;lastError?:string}
+export interface AgentProfile{id:string;name:string;role:string;description:string;modelId:string;prompt:string;tools:string[];tokenBudget:number;timeout:number;concurrency:number;subagents:number;readonly:boolean;version:number}
+export interface Tool{id:string;name:string;category:string;description:string;status:"available"|"disabled";source:"native"|"mcp";calls:number;successRate:number;allowlisted:boolean}
+export interface Settings{environment:"production"|"test";concurrency:number;logLevel:"debug"|"info"|"warn"|"error";retentionDays:number;autoApproveReadonly:boolean;requireFlagConfirmation:boolean;redactSecrets:boolean}
+export interface WorkbenchData{sessions:Session[];messages:Message[];tasks:Task[];challenges:Challenge[];reports:Report[];evidence:Evidence[];models:ModelProfile[];mcp:McpServer[];agents:AgentProfile[];tools:Tool[];settings:Settings}
