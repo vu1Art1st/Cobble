@@ -214,6 +214,13 @@ func main() {
 			os.Exit(1)
 		}
 
+	case "secret-set", "secret-get", "secret-list", "secret-rotate", "secret-delete",
+		"secret-rollback", "secret-check", "secret-reference":
+		if err := runSecretCommand(fs, bb, defaultRuntimeDir); err != nil {
+			writeSecretError(err)
+			os.Exit(1)
+		}
+
 	case "":
 		opts := options{
 			workerPath:  *workerPath,

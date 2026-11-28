@@ -8,6 +8,7 @@
 This file records Phase 3 progress honestly. It is updated per slice; a slice is
 only marked done when its gate output is recorded here.
 
+
 ## Phase 3A · Project / Challenge into Cobble core
 
 ### Done
@@ -118,17 +119,66 @@ reproduced against baseline `94766d2` (e.g. `git show 94766d2:… | ruff check -
 yields the same `UP037`). They are therefore recorded as pre-existing debt rather
 than fixed inside this phase.
 
-### Not done yet (3A remainder)
+### 3A is complete
 
-- BFF routes still read/write their own `projects`/`challenges` tables. Core is
-  not yet in the BFF write path, so **the BFF is still the primary writer**.
-- BFF primary-write removal, projection rebuild-from-core in the BFF, and
-  republishing the workbench SSE stream from core events are pending.
+All three steps landed: core owns the Project/Challenge domain and its events, the
+BFF drives every write through `wb-apply`, and the BFF event stream now carries
+core's own events. Nothing in 3A reads/writes `projects`/`challenges` in the BFF
+except as a rebuildable projection.
 
-## Phase 3B · Secret Store
+## Phase 3B · Secret store
 
-Not started. API keys, MCP headers/env, and platform credentials are still stored
-in control-plane SQLite columns as plaintext.
+### Done: the core-side store
+
+`internal/secretstore` + migration V15 (`secrets`, `secret_versions`,
+`secret_references`) give core an encrypted credential store:
+
+- **AEAD, standard library only.** AES-256-GCM with a fresh random nonce per
+  version and the secret name *and* version as associated data, so a ciphertext
+  swapped between names or versions fails authentication.
+- **The key is separate from the ciphertext.** `COBBLE_MASTER_KEY` (hex or
+  base64, 32 bytes) or a key file created `0600` and refused if it is group- or
+  world-readable; `key_fingerprint` identifies the key without revealing it.
+- **Versions and rollback.** `rotate` appends a version, `rollback` moves the
+  pointer back and is itself reversible; `rollback` proves the target still
+  decrypts before adopting it.
+- **Reference checks.** `secret-delete` refuses while an owner references the
+  secret and names every owner; `secret-reference list|add|remove` maintains that
+  registry.
+- **Health without decryption for the caller.** `secret-list`/`secret-check`
+  report `ok|unreadable`, which is what the control plane will mirror instead of
+  the value.
+- **Redaction.** Only `secret-get` prints a value. Metadata responses, list,
+  check, reference output and every error envelope carry name, hint, scope,
+  version, fingerprint and health — never a value, nonce or ciphertext.
+
+Evidence:
+
+- `internal/secretstore/secretstore_test.go` (10 tests): round trip; a
+  second, out-of-band SQLite connection confirms the plaintext appears in no
+  table while the hint does; wrong master key and corrupted ciphertext both fail
+  closed with `ErrUnreadable`; a ciphertext opened under another name or version
+  fails; rotate keeps history and rollback restores both directions; a secret
+  still decrypts after close/reopen; delete is refused while referenced (the error
+  names the owner) and succeeds after the reference is removed; key-file lifecycle
+  covers `0600` creation, reload stability, the environment override, and refusal
+  of a `0644` key file; `AllChecks` flips a secret from `ok` to `unreadable` when
+  its ciphertext is damaged.
+- End-to-end CLI run against a scratch database: set → reference → refused delete
+  (`secret_referenced`, owner named) → rotate → rollback (value restored) → wrong
+  key (`secret_unreadable`, exit 1) → `0644` key file (`master_key_invalid`,
+  exit 1) → reference removed → delete. `grep` over the database file and the key
+  file finds no plaintext; the key file is `0600`.
+
+### Not yet done in 3B
+
+1. Wire the control plane onto the store: typed client, `secret-set|get|list`
+   verbs behind the configuration API, and reference registration when a
+   configuration names a secret.
+2. Migrate `configuration_resources.secret_json` into core, then drop the column
+   (with a down path) and stop returning secrets from any BFF response.
+3. Redaction assertions across BFF logs, audit rows, SSE payloads, error
+   responses and test output.
 
 ## Phase 3C · Workbench product write APIs
 
@@ -150,4 +200,10 @@ idempotency middleware, and no `Deprecation`/`Sunset` schedule is published yet.
   through `wb-apply`, and the BFF's tables are a projection it rebuilds from a
   core export. What is *not* moved: artifact content and the `challenge_attachments`
   artifact links, plus Case records, all of which remain control-plane resources.
-- **Are secrets off plaintext SQLite?** **No.** Phase 3B has not started.
+- **Are secrets off plaintext SQLite?** **Core is ready; the BFF is not switched
+  over yet.** Core now has a real secret store (AES-256-GCM, master key separate
+  from the ciphertext, versions, rollback, reference checks, health) reachable
+  through `cobble secret-*`. The control plane still reads and writes
+  `configuration_resources.secret_json` in plaintext: wiring the BFF onto the
+  store, migrating that column and deleting it are the remaining 3B work, so the
+  old plaintext answer still holds for the BFF database.

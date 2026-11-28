@@ -839,13 +839,51 @@ replays an export. `before` and `after` counts must match; replaying the same
 export twice must not duplicate rows. Domain events are append-only and survive a
 projection delete.
 
-**Core-emitted events.** Project/Challenge lifecycle transitions now emit
-`project.created|archived`, `challenge.created`, `case.scope.linked`,
-`challenge.attachments.replaced`, `projection.deleted`, and
-`projection.rebuilt` from core into `workbench_domain_events`. The Phase 2 BFF
-event log remains the SSE transport until the Phase 3D event unification lands.
+**Core-emitted events.** Project/Challenge lifecycle transitions emit
+`project.created|updated|archived`, `challenge.created|updated|archived`,
+`case.scope.linked`, `challenge.attachments.replaced`, `projection.deleted`, and
+`projection.rebuilt` from core into `workbench_domain_events`, served by
+`wb-events`. The fact families (`project.*`, `challenge.*`) are projected verbatim
+into the BFF event log, which remains the SSE transport; core's audit-only events
+are not surfaced yet.
 
-**Still pending in this section.** Routing the BFF read/write paths through these
-verbs, deleting the BFF primary-write code, and republishing events from the core
-stream are the remaining 3A steps; until they land, the BFF tables are still the
-serving copy and `docs/BACKEND_PHASE3_STATUS.md` records that honestly.
+**3A is complete.** Every BFF read and write for Project/Challenge goes through
+these verbs, the BFF no longer authors those facts, and the events the UI sees are
+core's own (see "Event origin" above). Artifact content, `challenge_attachments`
+links and Case records remain control-plane resources.
+
+### 13.2 Secret store verbs (Phase 3B)
+
+Cobble core owns credentials. The BFF stores a secret *reference* (name, hint,
+scope) and a health status, and it can only obtain a value by asking core; it
+never holds one in its own database, logs or API responses.
+
+| Command | Output |
+| --- | --- |
+| `cobble secret-set --name N --value-file F [--hint H] [--scope S]` | metadata + `current_version` |
+| `cobble secret-rotate --name N --value-file F [--hint H]` | metadata for the new version |
+| `cobble secret-get --name N` | metadata plus `value` (the only verb that prints a value) |
+| `cobble secret-list` | `key_fingerprint` and per-secret metadata with health |
+| `cobble secret-check` | `key_fingerprint` and a name→`ok\|unreadable` health map |
+| `cobble secret-rollback --name N --version K` | metadata pointing at version K |
+| `cobble secret-delete --name N [--force]` | `deleted`; refused while referenced |
+| `cobble secret-reference --action list\|add\|remove --name N --owner-kind K --owner-id I` | the owners that depend on a secret |
+
+Storage is AES-256-GCM from the Go standard library: one random nonce per version,
+with the secret name and version as associated data, so a ciphertext moved to
+another name or version fails authentication instead of decrypting. Tables
+(`secrets`, `secret_versions`, `secret_references`) hold metadata, nonces and
+ciphertext only; `hint` is deliberately human-readable and must never contain the
+value. Versions are append-only, so `rotate` then `rollback` is reversible.
+
+The 32-byte master key is separate from the database: `COBBLE_MASTER_KEY` (hex or
+base64) or a key file whose permissions must be `0600`
+(`COBBLE_MASTER_KEY_FILE`, default `var/data/master.key`, created on first use and
+refused if group- or world-readable). `key_fingerprint` is a non-reversible
+8-byte digest of the key, so an operator can tell a key change from a value
+change without ever seeing the key.
+
+Error codes: `unknown_secret`, `secret_referenced` (the message names every
+owner), `master_key_invalid`, `secret_unreadable` (wrong key, truncated or
+corrupted ciphertext), `invalid_input`. None of them echo a value, and neither do
+successful metadata responses.
