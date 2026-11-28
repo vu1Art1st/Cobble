@@ -185,12 +185,23 @@ COBBLE_COOKIE_PATH=var/data/cookies.json
 | `./start.sh` / `./start.sh start` | 前台启动 self-heal 自治运行 |
 | `./start.sh --daemon` | 无旧实例时后台启动 self-heal |
 | `./start.sh run` / `./start.sh debug` | 前台直接运行一轮 `run`，仅调试使用 |
+| `./start.sh workbench` / `ui` | 启动工作台（控制面 BFF + 前端页面），默认后台 |
+| `./start.sh workbench --dev` | 工作台改用 Vite 开发服务器（:5173，热更新） |
+| `./start.sh start --with-workbench` | core 与工作台一起启动（前后端同时起） |
 | `./start.sh check` | 配置检查 + 构建 + 平台连通性检查 |
 | `./start.sh build` | 仅构建 `bin/cobble` |
-| `./start.sh status` | 查看进程、心跳、数据库、日志状态 |
-| `./start.sh logs` / `./start.sh log` | 查看最近 supervisor 日志和最新 agent 日志 |
-| `./start.sh stop` | 停止 start 或 `--daemon` 启动的进程 |
+| `./start.sh status` | 查看 core 与工作台的进程、心跳、数据库、日志状态 |
+| `./start.sh logs` / `./start.sh log` | 查看 supervisor、agent 与控制面日志 |
+| `./start.sh stop` | 停止由 start、workbench 或 `--daemon` 启动的全部进程 |
 | `./start.sh restart` | 停止旧实例并后台重启 self-heal，正式运行推荐 |
+
+工作台说明：
+
+- `./start.sh workbench` 只起控制面（页面由控制面托管 `frontend/dist`），**不需要平台凭据**，因此没有 `cobble.env` 也能用来看页面；需要 core 时加 `--with-core`，或直接用 `start --with-workbench`。
+- 页面是 hash 路由：`/#overview`、`/#conversations`、`/#tools`、`/#settings` 等；接口在 `/api/v1/`。
+- 端口默认取 `control-plane/config/app.yaml`（`127.0.0.1:8765`），可用 `--port` 或 `COBBLE_CP_PORT` 覆盖；`--dev` 下 `COBBLE_FE_PORT` 覆盖 Vite 端口，代理会自动指向实际控制面端口。
+- PID 与日志同样落在 `var/`：`var/data/control-plane.pid`、`var/data/frontend.pid`、`var/data/logs/{control-plane,frontend}.log`。
+- `stop` 会校验 PID 身份后再发信号：PID 被其他进程复用时只清理 PID 文件，不会误杀。
 
 默认运行文件：
 

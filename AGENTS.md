@@ -190,6 +190,7 @@ fi
 | 12 | 启动控制面后 `GET /api/v1/health` | `{"status":"ok","service":"cobble"}` |
 | 13 | `python3 -m json.tool benchmarks/harness_cases.json` | JSON 合法 |
 | 14 | `scripts/mock_e2e.py 18080` + `./start.sh --no-build check` | exit 0，`platform check ok` + `检查通过`（验完关闭 mock） |
+| 15 | `./start.sh workbench --no-build`（bash 与 zsh 各一次）后 `curl -s http://127.0.0.1:8765/`，再 `./start.sh stop` | 页面 `HTTP=200`（控制面托管 `frontend/dist`）；`stop` 后端口释放且无残留 PID 文件 |
 
 注意：`cd frontend` 后 `pnpm` 依 `packageManager` 解析为 11.6.0；在 `frontend/` 之外调用裸 `pnpm` 会落到
 10.33.0 legacy，`pnpm install` 需 `CI=true pnpm install --frozen-lockfile`。
