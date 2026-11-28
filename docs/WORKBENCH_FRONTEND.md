@@ -39,7 +39,7 @@ Reports, Evidence, Tools, Models, MCP, Agents and Settings. Screens use
 ## Unsupported backend surfaces
 
 - Conversation turn history and message submission.
-- Task retry, cancel and pause controls.
+- Task retry, cancel and pause controls exist (`POST /api/v1/tasks/{id}/{pause,resume,cancel,retry}` plus `can_*` flags); the UI still needs to call them.
 - CandidateFlag submission and authoritative attempt outcomes.
 - Workbench approval decisions need `arguments_sha256` (available).
 - Settings and runtime safety controls. (Configuration delete now exists; a project

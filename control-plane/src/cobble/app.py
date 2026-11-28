@@ -347,6 +347,7 @@ def create_app(
         application.state.case_catalog = case_catalog
         application.state.task_catalog = task_catalog
         application.state.task_event_log = task_event_log
+        application.state.task_execution_journal = task_execution_journal
         application.state.evidence_catalog = evidence_catalog
         application.state.tool_broker = tool_broker
         application.state.tool_catalog = tool_catalog
@@ -397,6 +398,7 @@ def create_app(
     application.state.case_catalog = case_catalog
     application.state.task_catalog = task_catalog
     application.state.task_event_log = task_event_log
+    application.state.task_execution_journal = task_execution_journal
     application.state.evidence_catalog = evidence_catalog
     application.state.tool_broker = tool_broker
     application.state.tool_catalog = tool_catalog

@@ -4,7 +4,14 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from threading import RLock
 
-from cobble.agent.state import TaskState, ensure_transition
+from cobble.agent.state import (
+    TaskState,
+    can_cancel,
+    can_pause,
+    can_resume,
+    can_retry,
+    ensure_transition,
+)
 from cobble.components.audit_log import AuditLog
 from cobble.components.task_events import TaskEventLog
 from cobble.errors import InvalidRequestError
@@ -155,6 +162,93 @@ class TaskExecutionJournal:
                 actor=actor,
                 payload=completed,
             )
+        return updated
+
+    def pause(self, task_id: str, *, actor: str) -> TaskRecord:
+        """Pause a running task. Pausing a paused task is a no-op."""
+
+        with self.serialized():
+            task = self._tasks.get(task_id)
+            if task.status == TaskState.paused.value:
+                return task
+            if not can_pause(task.status):
+                raise InvalidRequestError(
+                    code="task.not_pausable",
+                    message=f"Task in state {task.status} cannot be paused",
+                )
+            return self._control(task, TaskState.paused, "task.paused", "operator_pause", actor)
+
+    def resume(self, task_id: str, *, actor: str) -> TaskRecord:
+        """Resume a paused task into planning."""
+
+        with self.serialized():
+            task = self._tasks.get(task_id)
+            if not can_resume(task.status):
+                raise InvalidRequestError(
+                    code="task.not_paused",
+                    message="Task is not paused",
+                )
+            return self._control(task, TaskState.planning, "task.resumed", "operator_resume", actor)
+
+    def cancel(self, task_id: str, *, actor: str) -> TaskRecord:
+        """Cancel a task. Cancelling a cancelled task is a no-op."""
+
+        with self.serialized():
+            task = self._tasks.get(task_id)
+            if task.status == TaskState.cancelled.value:
+                return task
+            if not can_cancel(task.status):
+                raise InvalidRequestError(
+                    code="task.not_cancellable",
+                    message=f"Task in state {task.status} cannot be cancelled",
+                )
+            return self._control(
+                task, TaskState.cancelled, "task.cancelled", "operator_cancel", actor
+            )
+
+    def retry(self, task_id: str, *, actor: str) -> TaskRecord:
+        """Restart a failed, cancelled or interrupted task from planning."""
+
+        with self.serialized():
+            task = self._tasks.get(task_id)
+            if not can_retry(task.status):
+                raise InvalidRequestError(
+                    code="task.not_retryable",
+                    message=f"Task in state {task.status} cannot be retried",
+                )
+            return self._control(
+                task, TaskState.planning, "task.retry_requested", "operator_retry", actor
+            )
+
+    def _control(
+        self,
+        task: TaskRecord,
+        target: TaskState,
+        event_kind: str,
+        reason: str,
+        actor: str,
+    ) -> TaskRecord:
+        """Apply one operator control action and record its own event."""
+
+        updated = self.transition(task, target, reason=reason, actor=actor)
+        payload: JsonObject = {
+            "task_id": task.id,
+            "from_state": task.status,
+            "to_state": target.value,
+            "reason": reason,
+        }
+        self._events.append(
+            task_id=task.id,
+            kind=event_kind,
+            actor=actor,
+            payload=payload,
+        )
+        self._audit.append(
+            case_id=task.case_id,
+            kind=event_kind,
+            actor=actor,
+            payload=payload,
+        )
         return updated
 
     def checkpoint(

@@ -14,6 +14,7 @@ from cobble.components.projects import ProjectChallengeService
 from cobble.components.reports import ReportService
 from cobble.components.task_catalog import TaskCatalog
 from cobble.components.task_events import TaskEventLog
+from cobble.components.task_execution import TaskExecutionJournal
 from cobble.components.task_recovery import TaskRecoveryCoordinator
 from cobble.components.tool_review import ToolReview
 from cobble.components.workbench import WorkbenchService
@@ -58,6 +59,13 @@ def get_task_catalog(request: Request) -> TaskCatalog:
 
     catalog: TaskCatalog = request.app.state.task_catalog
     return catalog
+
+
+def get_task_execution_journal(request: Request) -> TaskExecutionJournal:
+    """Return the task transition journal."""
+
+    journal: TaskExecutionJournal = request.app.state.task_execution_journal
+    return journal
 
 
 def get_task_event_log(request: Request) -> TaskEventLog:

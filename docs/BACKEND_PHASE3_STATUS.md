@@ -86,7 +86,7 @@ BFF-authored because they describe BFF-owned case and artifact work.
   rebuild `before == after`, `created=2` → renamed payload exits 1 with
   `{"error":{"code":"source_hash_conflict",…}}` and the stored row is unchanged.
 - `control-plane`: `mypy --strict src` → Success (132 files);
-  `pytest -q` → 235 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
+  `pytest -q` → 241 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
   this phase touches.
 - Core write protocol smoke (temp DB): `project.create` minted
   `prj_2f4beda6…` (revision 1) → `challenge.create` + `project.update` in one batch
@@ -216,6 +216,14 @@ out of core. The route reads `request.api_key.get_secret_value()` instead.
   id alone is impossible. Missing digest → `422`; wrong digest →
   `409 approval.arguments_mismatch` with the approval left pending. The audit row
   records the digest the reviewer was bound to.
+- **Task controls.** `POST /api/v1/tasks/{id}/{pause,resume,cancel,retry}` with
+  `can_pause` / `can_resume` / `can_cancel` / `can_retry` on every task response.
+  Refusals are typed (`task.not_pausable`, `task.not_paused`,
+  `task.not_cancellable`, `task.not_retryable`); `pause` and `cancel` are
+  idempotent no-ops when already applied, so a retried request cannot
+  double-apply. Each applied action records its own timeline event and audit row.
+  The state machine gained `cancelled` as a target from every non-terminal state
+  and an explicit retry path from `failed` / `cancelled` back to `planning`.
 - **Configuration delete.** `DELETE` on each of the three configuration kinds
   returns `204`, requires `If-Match` and `Idempotency-Key`, releases the core
   secret references it registered, and emits `config.deleted` (kind, name,
@@ -243,10 +251,13 @@ another that a wrong digest is `409 approval.arguments_mismatch`.
 
 ### Not yet done in 3C
 
-1. Session create/update/detail; turn history and cancel.
-2. Task pause/resume/cancel/retry with `can_pause` / `can_resume` / `can_cancel`.
-3. CandidateFlag create/ground/reject; Submission create/list/detail.
-4. Settings read/write/version/audit.
+1. Session create/update/detail; turn history, messages and cancel. The product
+   Session and Turn of contract §4.4/§4.6 do not exist yet: `GET
+   /workbench/sessions` currently projects the prompt-bound `agent_sessions`
+   bindings, and there is no turn table at all. This is a build, not a wiring
+   pass, and it has to be bound to the DSH runtime that actually produces turns.
+2. CandidateFlag create/ground/reject; Submission create/list/detail.
+3. Settings read/write/version/audit.
 5. Idempotency and revision coverage over the new writes, with the 3D
    compatibility pass. (The idempotency middleware already covers every mutation
    under `/api/v1/workbench/`, DELETE included.)

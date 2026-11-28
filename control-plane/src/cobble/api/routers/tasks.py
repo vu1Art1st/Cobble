@@ -14,6 +14,7 @@ from cobble.api.dependencies import (
     get_evidence_catalog,
     get_task_catalog,
     get_task_event_log,
+    get_task_execution_journal,
 )
 from cobble.api.schemas.evidence import EvidenceResponse
 from cobble.api.schemas.tasks import (
@@ -28,6 +29,7 @@ from cobble.components.audit_log import AuditLog
 from cobble.components.evidence_catalog import EvidenceCatalog
 from cobble.components.task_catalog import TaskCatalog
 from cobble.components.task_events import TaskEventLog
+from cobble.components.task_execution import TaskExecutionJournal
 from cobble.errors import InvalidRequestError
 from cobble.settings import EventStreamSettings
 
@@ -91,6 +93,52 @@ def capture_flag_evidence(
         },
     )
     return EvidenceResponse.from_record(record)
+
+
+def _control_actor() -> str:
+    """The single local operator identity used by workbench controls."""
+
+    return "local_operator"
+
+
+@router.post("/tasks/{task_id}/pause", response_model=TaskResponse)
+def pause_task(
+    task_id: str,
+    journal: Annotated[TaskExecutionJournal, Depends(get_task_execution_journal)],
+) -> TaskResponse:
+    """Pause a running task. Pausing a paused task changes nothing."""
+
+    return TaskResponse.from_record(journal.pause(task_id, actor=_control_actor()))
+
+
+@router.post("/tasks/{task_id}/resume", response_model=TaskResponse)
+def resume_task(
+    task_id: str,
+    journal: Annotated[TaskExecutionJournal, Depends(get_task_execution_journal)],
+) -> TaskResponse:
+    """Resume a paused task into planning."""
+
+    return TaskResponse.from_record(journal.resume(task_id, actor=_control_actor()))
+
+
+@router.post("/tasks/{task_id}/cancel", response_model=TaskResponse)
+def cancel_task(
+    task_id: str,
+    journal: Annotated[TaskExecutionJournal, Depends(get_task_execution_journal)],
+) -> TaskResponse:
+    """Cancel a task. Cancelling a cancelled task changes nothing."""
+
+    return TaskResponse.from_record(journal.cancel(task_id, actor=_control_actor()))
+
+
+@router.post("/tasks/{task_id}/retry", response_model=TaskResponse)
+def retry_task(
+    task_id: str,
+    journal: Annotated[TaskExecutionJournal, Depends(get_task_execution_journal)],
+) -> TaskResponse:
+    """Restart a failed, cancelled or interrupted task from planning."""
+
+    return TaskResponse.from_record(journal.retry(task_id, actor=_control_actor()))
 
 
 @router.get("/tasks/{task_id}/timeline", response_model=TimelineResponse)

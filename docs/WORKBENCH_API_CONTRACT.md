@@ -980,3 +980,34 @@ from a server configuration appears in the response.
 - **Setting a default needs no new endpoint**: `PATCH /projects/{id}` already
   accepts `default_model_id` and `default_agent_id`, and the project response
   returns them.
+
+### 13.4 Task controls (Phase 3C)
+
+A task carries four capability flags so a client renders only the controls that
+can actually work: `can_pause`, `can_resume`, `can_cancel`, `can_retry`. They
+describe the state, not the caller.
+
+| Endpoint | Legal from | Repeat behaviour |
+| --- | --- | --- |
+| `POST /api/v1/tasks/{id}/pause` | `planning`, `executing` | already `paused` → `200`, no new event |
+| `POST /api/v1/tasks/{id}/resume` | `paused` | not paused → `400 task.not_paused` |
+| `POST /api/v1/tasks/{id}/cancel` | every non-terminal state | already `cancelled` → `200`, no new event |
+| `POST /api/v1/tasks/{id}/retry` | `failed`, `cancelled`, `interrupted` | otherwise → `400 task.not_retryable` |
+
+Each returns the updated task (same shape as `GET /tasks/{id}`), so the caller
+never has to re-read. Refusals are explicit and typed: `task.not_pausable`,
+`task.not_paused`, `task.not_cancellable`, `task.not_retryable`, plus the
+existing `task.state_conflict` when the underlying transition table rejects the
+move. `resume` and `retry` both re-enter `planning`, because that is the only
+state an Agent turn may start from.
+
+`pause` and `cancel` are idempotent on purpose — repeating them does not fail and
+does not append a second state change — so a retried control request cannot
+double-apply. Every applied action writes one `task.*` event to the task timeline
+(`task.paused`, `task.resumed`, `task.cancelled`, `task.retry_requested`) on top
+of the generic `task.state_changed`, and one audit row with the same payload.
+
+State machine additions this required: `cancelled` is now reachable from every
+non-terminal state and is terminal, and `failed` / `cancelled` can return to
+`planning` through an explicit retry or recovery. Nothing else changed; the
+existing legal transitions are untouched.
