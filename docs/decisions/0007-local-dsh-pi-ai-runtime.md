@@ -25,6 +25,12 @@ The `scripts/dsh.ps1` wrapper always invokes the local binary and sets:
 DSH_HOME=<repo>/.runtime/dsh-home
 ```
 
+> Amendment (2026-11-28): both the Windows wrappers (`scripts/dsh.ps1`,
+> `scripts/dsh-profiles.ps1`) and `.runtime/dsh-home` are gone. The project-local DSH
+> home is now `<repo>/var/dsh-home`, resolved from `control-plane/config/app.yaml`
+> (`harness.dsh_home`). The decision itself — project-local, Git-ignored DSH runtime
+> with profile isolation — is unchanged.
+
 Profile templates live under `harness/profiles/` and are synchronized into the isolated
 home by `scripts/dsh-profiles.ps1`. Runtime profiles, sessions, and plugin `node_modules`
 remain Git-ignored.

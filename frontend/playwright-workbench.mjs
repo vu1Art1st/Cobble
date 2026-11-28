@@ -1,6 +1,6 @@
 import {chromium} from "playwright-core";
 import {mkdir,writeFile} from "node:fs/promises";
-const out="/home/xue/Cobble-worktrees/frontend-realignment/frontend/artifacts";
+const out="/home/kali/Desktop/Cobble/frontend/artifacts";
 await mkdir(out,{recursive:true});
 const browser=await chromium.launch({executablePath:"/opt/google/chrome/chrome",headless:true,args:["--no-sandbox"]});
 const results=[];

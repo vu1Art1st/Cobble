@@ -11,7 +11,7 @@ def main() -> None:
     config = DshRuntimeConfig(
         profile="cairn-sdk",
         patches=(repo_root / "harness" / "patches" / "cairn-sdk-fake-provider.yml",),
-        dsh_home=repo_root / ".runtime" / "dsh-home",
+        dsh_home=repo_root / "var" / "dsh-home",
         workspace=repo_root,
         provider="cairn-mock",
         model="cairn-mock",
@@ -31,7 +31,7 @@ def main() -> None:
     finally:
         adapter.close()
     session_files = tuple(
-        (repo_root / ".runtime" / "dsh-home" / "sessions").rglob(
+        (repo_root / "var" / "dsh-home" / "sessions").rglob(
             f"{result.session_id}/session.v4.jsonl.zstd"
         )
     )

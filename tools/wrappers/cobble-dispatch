@@ -1,41 +1,131 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# ---------------------------------------------------------------------------
+# cobble-dispatch — the SINGLE implementation behind every tools/bin/* name.
+#
+# tools-install.sh (install_wrappers) exposes this file as a symlink for every
+# tool name in the offline pack, so `tools/bin/<name>` is always a link here and
+# this script branches on "$name". Do NOT reintroduce per-name wrapper files:
+# they drift, and a stale copy silently reverts the fixes below.
+#
+# Written for bash AND zsh (the interactive login shell of this host) and for
+# both `executed` and `sourced` use; see the locator block.
+#
+# Invariants from the 2026-11-28 build restore — do not undo:
+#   1. Never export LD_LIBRARY_PATH globally. Host binaries must keep loading
+#      host glibc/OpenSSL. Rootfs binaries are started through the rootfs loader
+#      by cobble_rootfs_exec() (defined in tools/env.sh).
+#   2. tshark must run under cobble_rootfs_exec_isolated(): its binary comes from
+#      the rootfs but Wireshark would otherwise read host 4.x data files and
+#      abort every dissection with DISSECTOR_ASSERT_NOT_REACHED.
+#   3. MAGIC stays scoped to `file`; a global export breaks the host libmagic
+#      that python-magic uses.
+#   4. PERL5LIB stays scoped to `exiftool`; the rootfs modules are built for
+#      perl 5.34 while the host perl is 5.40.
+#   5. radare2 needs its own usr/lib on LD_LIBRARY_PATH for the duration of the
+#      call, otherwise the host 6.0.5 is loaded instead of the bundled 6.2.4.
+# ---------------------------------------------------------------------------
 
-TOOLS_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Portable self-location: works under bash and zsh, executed or sourced.
+if [ -n "${ZSH_VERSION:-}" ]; then
+  _cobble_self="${(%):-%x}"
+elif [ -n "${BASH_VERSION:-}" ]; then
+  _cobble_self="${BASH_SOURCE[0]}"
+else
+  _cobble_self="$0"
+fi
+TOOLS_ROOT="$(cd "$(dirname "$_cobble_self")/.." && pwd)"
+unset _cobble_self
 # shellcheck source=../env.sh
 . "$TOOLS_ROOT/env.sh"
+
 name="${0##*/}"
-rootfs_exec() {
-    local command_name="$1"
-    if [ -x "$COBBLE_ROOTFS/usr/bin/$command_name" ]; then
-        exec "$COBBLE_ROOTFS/usr/bin/$command_name" "$@"
-    elif [ -x "/usr/bin/$command_name" ]; then
-        exec "/usr/bin/$command_name" "$@"
-    fi
-    echo "tools/bin/$name: target missing" >&2
-    exit 127
-}
+missing() { echo "tools/bin/$name: target missing" >&2; exit 127; }
+unknown() { echo "tools/bin/$name: unknown Cobble command" >&2; exit 127; }
+
 case "$name" in
-    python|python3) exec "$TOOLS_ROOT/python/bin/python3" "$@" ;;
-    pip) exec "$TOOLS_ROOT/python/bin/python3" -m pip "$@" ;;
-    go|gofmt) exec "$GOROOT/bin/$name" "$@" ;;
-    7z|7zz)
-        if [ -x "$TOOLS_ROOT/opt/7zip/7zz" ]; then exec "$TOOLS_ROOT/opt/7zip/7zz" "$@"; fi
-        if [ -x "/usr/bin/7z" ]; then exec "/usr/bin/7z" "$@"; fi
-        echo "tools/bin/$name: target missing" >&2; exit 127 ;;
-    upx) exec "$TOOLS_ROOT/opt/upx/upx" "$@" ;;
-    r2|rabin2|radare2) exec "$TOOLS_ROOT/opt/radare2-root/usr/bin/$name" "$@" ;;
-    file|strings|readelf|objdump|unzip|openssl|xxd|tshark|capinfos|exiftool|zbarimg|curl)
-        rootfs_exec "$name" "$@" ;;
-    binwalk)
-        export PYTHONPATH="$COBBLE_ROOTFS/usr/lib/python3/dist-packages:$COBBLE_ROOTFS/usr/lib/python3.10/dist-packages${PYTHONPATH:+:$PYTHONPATH}"
-        if [ -x "$COBBLE_ROOTFS/usr/bin/binwalk" ]; then exec "$COBBLE_ROOTFS/usr/bin/binwalk" "$@"; fi
-        echo "tools/bin/binwalk: target missing" >&2; exit 127 ;;
-    tar|gzip)
-        if [ -x "/usr/bin/$name" ]; then exec "/usr/bin/$name" "$@"; fi
-        exec "$TOOLS_ROOT/opt/static-cli/applets/$name" "$@" ;;
-    *)
-        if [ -x "$TOOLS_ROOT/opt/static-cli/bin/$name" ]; then exec "$TOOLS_ROOT/opt/static-cli/bin/$name" "$@"; fi
-        if [ -x "$TOOLS_ROOT/opt/static-cli/applets/$name" ]; then exec "$TOOLS_ROOT/opt/static-cli/applets/$name" "$@"; fi
-        echo "tools/bin/$name: unknown Cobble command" >&2; exit 127 ;;
+  # --- bundled runtimes -----------------------------------------------------
+  python | python3)
+    if [ -x "$TOOLS_ROOT/python/bin/python3" ]; then exec "$TOOLS_ROOT/python/bin/python3" "$@"; fi
+    if [ -x "/usr/bin/python3" ]; then exec "/usr/bin/python3" "$@"; fi
+    missing ;;
+  pip)
+    if [ -x "$TOOLS_ROOT/python/bin/python3" ]; then exec "$TOOLS_ROOT/python/bin/python3" -m pip "$@"; fi
+    missing ;;
+  go | gofmt)
+    if [ -x "$GOROOT/bin/$name" ]; then exec "$GOROOT/bin/$name" "$@"; fi
+    missing ;;
+  7z | 7zz)
+    if [ -x "$TOOLS_ROOT/opt/7zip/7zz" ]; then exec "$TOOLS_ROOT/opt/7zip/7zz" "$@"; fi
+    if [ -x "/usr/bin/7z" ]; then exec "/usr/bin/7z" "$@"; fi
+    missing ;;
+  upx)
+    if [ -x "$TOOLS_ROOT/opt/upx/upx" ]; then exec "$TOOLS_ROOT/opt/upx/upx" "$@"; fi
+    missing ;;
+
+  # --- radare2: private library path, host fallback -------------------------
+  r2 | rabin2 | radare2)
+    if [ -x "$COBBLE_RADARE2_HOME/usr/bin/$name" ]; then
+      export LD_LIBRARY_PATH="$COBBLE_RADARE2_LIB${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+      exec "$COBBLE_RADARE2_HOME/usr/bin/$name" "$@"
+    fi
+    if [ -x "/usr/bin/$name" ]; then exec "/usr/bin/$name" "$@"; fi
+    missing ;;
+
+  # --- rootfs binaries started through the rootfs loader --------------------
+  file)
+    if [ -x "$COBBLE_ROOTFS/usr/bin/file" ]; then
+      export MAGIC="$COBBLE_ROOTFS_MAGIC"
+      cobble_rootfs_exec "$COBBLE_ROOTFS/usr/bin/file" "$@"
+    fi
+    unset MAGIC
+    if [ -x "/usr/bin/file" ]; then exec "/usr/bin/file" "$@"; fi
+    missing ;;
+  tshark)
+    if [ -x "$COBBLE_ROOTFS/usr/bin/tshark" ]; then
+      cobble_rootfs_exec_isolated "$COBBLE_ROOTFS/usr/bin/tshark" "$@"
+    fi
+    if [ -x "/usr/bin/tshark" ]; then exec "/usr/bin/tshark" "$@"; fi
+    missing ;;
+  strings | objdump | readelf | unzip | openssl | xxd | zbarimg | capinfos)
+    if [ -x "$COBBLE_ROOTFS/usr/bin/$name" ]; then
+      cobble_rootfs_exec "$COBBLE_ROOTFS/usr/bin/$name" "$@"
+    fi
+    if [ -x "/usr/bin/$name" ]; then exec "/usr/bin/$name" "$@"; fi
+    missing ;;
+
+  # --- rootfs scripts that need a specific interpreter ----------------------
+  binwalk)
+    export PYTHONPATH="$COBBLE_ROOTFS/usr/lib/python3/dist-packages:$COBBLE_ROOTFS/usr/lib/python3.10/dist-packages${PYTHONPATH:+:$PYTHONPATH}"
+    if [ -x "$COBBLE_ROOTFS/usr/bin/python3.10" ] && [ -x "$COBBLE_ROOTFS/usr/bin/binwalk" ]; then
+      cobble_rootfs_exec "$COBBLE_ROOTFS/usr/bin/python3.10" "$COBBLE_ROOTFS/usr/bin/binwalk" "$@"
+    fi
+    if [ -x "$COBBLE_ROOTFS/usr/bin/binwalk" ]; then exec "$COBBLE_ROOTFS/usr/bin/binwalk" "$@"; fi
+    missing ;;
+  exiftool)
+    if [ -x "$COBBLE_ROOTFS/usr/bin/exiftool" ] && [ -x "$COBBLE_ROOTFS/usr/bin/perl" ]; then
+      exec env PERL5LIB="$COBBLE_ROOTFS_PERL5LIB" \
+        "$COBBLE_ROOTFS/usr/bin/perl" "$COBBLE_ROOTFS/usr/bin/exiftool" "$@"
+    fi
+    if [ -x "$COBBLE_ROOTFS/usr/bin/exiftool" ]; then exec "$COBBLE_ROOTFS/usr/bin/exiftool" "$@"; fi
+    if [ -x "/usr/bin/exiftool" ]; then exec "/usr/bin/exiftool" "$@"; fi
+    missing ;;
+
+  # --- explicit host / static fallbacks ------------------------------------
+  curl)
+    if [ -x "$COBBLE_ROOTFS/usr/bin/curl" ]; then
+      cobble_rootfs_exec "$COBBLE_ROOTFS/usr/bin/curl" "$@"
+    fi
+    if [ -x "/usr/bin/curl" ]; then exec "/usr/bin/curl" "$@"; fi
+    missing ;;
+  tar | gzip)
+    if [ -x "/usr/bin/$name" ]; then exec "/usr/bin/$name" "$@"; fi
+    if [ -x "$TOOLS_ROOT/opt/static-cli/applets/$name" ]; then exec "$TOOLS_ROOT/opt/static-cli/applets/$name" "$@"; fi
+    missing ;;
+
+  # --- statically linked CLI pack ------------------------------------------
+  *)
+    if [ -x "$TOOLS_ROOT/opt/static-cli/bin/$name" ]; then exec "$TOOLS_ROOT/opt/static-cli/bin/$name" "$@"; fi
+    if [ -x "$TOOLS_ROOT/opt/static-cli/applets/$name" ]; then exec "$TOOLS_ROOT/opt/static-cli/applets/$name" "$@"; fi
+    unknown ;;
 esac

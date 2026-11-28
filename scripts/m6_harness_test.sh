@@ -38,8 +38,17 @@ PY
 fi
 
 echo "[3/3] structured tshark fields produce evidence metadata"
-PCAP="task/工业数据流量分析之风机转速分析/题目/02.pcapng"
-if [ -f "$PCAP" ]; then
+# This check needs a Modbus-over-TCP capture. The original contest fixture lived
+# at task/工业数据流量分析之风机转速分析/题目/02.pcapng; task/ was folded into var/
+# in the 2026-11-28 runtime migration (see AGENTS.md), so resolve the capture
+# from the runtime data root and skip the check when no candidate exists.
+PCAP=""
+for _c in "task/工业数据流量分析之风机转速分析/题目/02.pcapng" \
+          var/data/*/ex/02.pcapng \
+          var/data/*/题目/02.pcapng; do
+  if [ -f "$_c" ]; then PCAP="$_c"; break; fi
+done
+if [ -n "$PCAP" ] && [ -f "$PCAP" ]; then
   PCAP="$PCAP" "$PY" - <<'PY' | "$PY" worker/main.py > /tmp/cobble-m6-tshark.json
 import json, os
 params = {

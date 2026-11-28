@@ -47,14 +47,14 @@ Reports, Evidence, Tools, Models, MCP, Agents and Settings. Screens use
 
 ## Verification
 
-Run from the remote worktree, not Windows:
+Run from the repository checkout, not Windows:
 
 ```bash
-cd /home/xue/Cobble-worktrees/frontend-integration/frontend
-/home/xue/.local/node24/bin/node node_modules/typescript/bin/tsc -p tsconfig.json --noEmit
-/home/xue/.local/node24/bin/node node_modules/vitest/vitest.mjs run
-/home/xue/.local/node24/bin/node node_modules/vite/bin/vite.js build
-/home/xue/.local/node24/bin/node playwright-phase2-integration.mjs
+cd frontend
+pnpm run typecheck
+pnpm test
+pnpm run build
+pnpm exec node playwright-phase2-integration.mjs
 ```
 
 The Phase 2 live check starts an in-process local MCP server and the repository
@@ -72,4 +72,4 @@ Verified outcomes:
 - Model probe failure rendered `model.validation_*`; MCP discovery rendered the real `echo` tool as pending.
 - Desktop 1440x1000, laptop 1024x768 and mobile 390x844 passed all ten routes with no horizontal overflow.
 
-Artifacts: `/home/xue/Cobble-worktrees/frontend-integration/task/frontend-integration/playwright-phase2/`.
+Artifacts: `var/evidence/frontend/playwright-phase2/` (gitignored runtime output).

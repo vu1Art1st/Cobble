@@ -1,6 +1,7 @@
 import {chromium} from "playwright-core";
 import {mkdir,writeFile} from "node:fs/promises";
-const out="/home/xue/Cobble-worktrees/frontend-integration/task/frontend-integration/playwright";
+import {fileURLToPath} from "node:url";
+const out=fileURLToPath(new URL("../var/evidence/frontend/playwright/",import.meta.url));
 await mkdir(out,{recursive:true});
 const browser=await chromium.launch({executablePath:"/opt/google/chrome/chrome",headless:true,args:["--no-sandbox"]});
 const results=[];

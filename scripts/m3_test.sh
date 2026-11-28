@@ -6,10 +6,11 @@ cd "$(dirname "$0")/.."
 
 GO="${GO:-}"
 if [ -z "$GO" ]; then
-  if command -v go >/dev/null 2>&1; then
+  # Prefer the bundled offline toolchain (tools/env.sh isolates it correctly).
+  if [ -x "$PWD/tools/bin/go" ]; then
+    GO="$PWD/tools/bin/go"
+  elif command -v go >/dev/null 2>&1; then
     GO=go
-  elif [ -x "$HOME/.local/share/mise/installs/go/1.27.3/bin/go" ]; then
-    GO="$HOME/.local/share/mise/installs/go/1.27.3/bin/go"
   else
     echo "go not found" >&2
     exit 1
@@ -39,7 +40,7 @@ echo "[2/6] whitelisted tool runs and normalizes output"
 "$BIN" -db "$DB" -state "$STATE" -once
 "$BIN" -db "$DB" ls | grep -q '"status":"done"'
 "$BIN" -db "$DB" ls | grep -q 'ELF'
-LOGS="$(ls data/tool-logs/*.stdout | tail -1)"
+LOGS="$(ls "$COBBLE_WORKDIR"/data/tool-logs/*.stdout | tail -1)"
 [ -s "$LOGS" ] || { echo "raw stdout log missing" >&2; exit 1; }
 
 echo "[3/6] non-whitelisted tools are rejected"

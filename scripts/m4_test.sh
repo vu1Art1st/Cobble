@@ -6,9 +6,9 @@ cd "$(dirname "$0")/.."
 
 GO="${GO:-}"
 if [ -z "$GO" ]; then
-  if command -v go >/dev/null 2>&1; then GO=go
-  elif [ -x "$HOME/.local/share/mise/installs/go/1.27.3/bin/go" ]; then
-    GO="$HOME/.local/share/mise/installs/go/1.27.3/bin/go"
+  # Prefer the bundled offline toolchain (tools/env.sh isolates it correctly).
+  if [ -x "$PWD/tools/bin/go" ]; then GO="$PWD/tools/bin/go"
+  elif command -v go >/dev/null 2>&1; then GO=go
   else echo "go not found" >&2; exit 1; fi
 fi
 command -v python3 >/dev/null || { echo "python3 not found" >&2; exit 1; }

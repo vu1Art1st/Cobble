@@ -1,8 +1,17 @@
 #!/usr/bin/env bash
 # Build and verify a self-contained Cobble release archive.
-set -Eeuo pipefail
+set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+# Portable self-location: works under bash and zsh, executed or sourced.
+if [ -n "${ZSH_VERSION:-}" ]; then
+  _cobble_self="${(%):-%x}"
+elif [ -n "${BASH_VERSION:-}" ]; then
+  _cobble_self="${BASH_SOURCE[0]}"
+else
+  _cobble_self="$0"
+fi
+ROOT_DIR="$(cd "$(dirname "$_cobble_self")/.." && pwd)"
+unset _cobble_self
 cd "$ROOT_DIR"
 
 die() {
@@ -46,6 +55,7 @@ mkdir -p "$OUT_DIR" dist
 rm -f "$ARCHIVE" "$SHA_FILE"
 
 package_paths=(
+  AGENTS.md
   README.md
   go.mod
   go.sum
@@ -66,8 +76,9 @@ package_paths=(
   worker
 )
 
-for path in "${package_paths[@]}"; do
-  [[ -e "$path" ]] || die "missing package path: $path"
+# NOTE: loop variable must not be "path" (zsh binds it to PATH).
+for _p in "${package_paths[@]}"; do
+  [[ -e "$_p" ]] || die "missing package path: $_p"
 done
 
 tar \
@@ -92,6 +103,7 @@ echo "[3/5] verifying archive manifest"
 manifest="$(mktemp)"
 tar -tzf "$ARCHIVE" > "$manifest"
 for required in \
+  Cobble/AGENTS.md \
   Cobble/bin/cobble \
   Cobble/start.sh \
   Cobble/worker/main.py \

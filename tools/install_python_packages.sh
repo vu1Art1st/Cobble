@@ -2,7 +2,16 @@
 set -euo pipefail
 
 # Build-time only. Requires network access to the configured PyPI mirrors.
-ROOT="${COBBLE_ROOT:-$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)}"
+# Portable self-location: works under bash and zsh, executed or sourced.
+if [ -n "${ZSH_VERSION:-}" ]; then
+  _cobble_self="${(%):-%x}"
+elif [ -n "${BASH_VERSION:-}" ]; then
+  _cobble_self="${BASH_SOURCE[0]}"
+else
+  _cobble_self="$0"
+fi
+ROOT="${COBBLE_ROOT:-$(cd "$(dirname "$_cobble_self")/.." && pwd)}"
+unset _cobble_self
 PY="$ROOT/tools/bin/python"
 REQ="$ROOT/tools/python-requirements.txt"
 ZBAR_DIR="$ROOT/tools/rootfs/usr/lib/x86_64-linux-gnu"

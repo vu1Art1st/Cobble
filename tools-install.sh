@@ -1,8 +1,17 @@
 #!/usr/bin/env bash
 # Rebuild Cobble's ignored binary entry points and portable offline tool packs.
-set -Eeuo pipefail
+set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Portable self-location: works under bash and zsh, executed or sourced.
+if [ -n "${ZSH_VERSION:-}" ]; then
+  _cobble_self="${(%):-%x}"
+elif [ -n "${BASH_VERSION:-}" ]; then
+  _cobble_self="${BASH_SOURCE[0]}"
+else
+  _cobble_self="$0"
+fi
+ROOT_DIR="$(cd "$(dirname "$_cobble_self")" && pwd)"
+unset _cobble_self
 TOOLS_DIR="$ROOT_DIR/tools"
 # shellcheck source=tools/mirrors.env
 . "$TOOLS_DIR/mirrors.env"
@@ -81,10 +90,11 @@ acquire_lock() {
 }
 
 checksum_ok() {
-    local path="$1" expected="$2"
-    [ -f "$path" ] || return 1
+    # NOTE: "path" is a zsh special parameter bound to PATH; avoid it here.
+    local _f="$1" expected="$2"
+    [ -f "$_f" ] || return 1
     [ -n "$expected" ] || return 0
-    [ "$(sha256sum "$path" | awk '{print $1}')" = "$expected" ]
+    [ "$(sha256sum "$_f" | awk '{print $1}')" = "$expected" ]
 }
 
 download() {
@@ -209,7 +219,11 @@ install_rootfs_runtime() {
     apt_options
     local debs="$DOWNLOAD_DIR/debs"; mkdir -p "$debs"
     local -a packages=()
-    mapfile -t packages < <(grep -vE '^[[:space:]]*(#|$)' "$TOOLS_DIR/apt-packages.txt")
+    # zsh has no mapfile; process substitution + read loop works in both shells.
+    packages=()
+    while IFS= read -r _pkg; do
+        [ -n "$_pkg" ] && packages+=("$_pkg")
+    done < <(grep -vE '^[[:space:]]*(#|$)' "$TOOLS_DIR/apt-packages.txt")
     packages+=(curl busybox-static)
     local package file need_update=0
     deb_cached() {
@@ -547,16 +561,27 @@ install_static_pack() {
 install_wrappers() {
     local bin="$TOOLS_DIR/bin" name
     mkdir -p "$bin"
+    # Only link names the dispatcher handles explicitly plus names that ship as
+    # real binaries in opt/static-cli/bin. Applet-only names (grep, sed, awk, ps,
+    # find, ...) live in opt/static-cli/applets and are deliberately NOT linked:
+    # a tools/bin/<name> entry shadows the real applet and makes `command -v`,
+    # `file` and readlink-based tooling report the dispatcher script instead of
+    # the static binary. Keep this list in sync with tools/bin in the pack.
+    #
+    # HARD links, not symlinks: cobble-dispatch branches on "${0##*/}", and
+    # start.sh canonicalizes tool paths with `realpath -m`, which resolves a
+    # symlink to tools/wrappers/cobble-dispatch and loses the tool name
+    # (exit 127 "unknown Cobble command"). A hard link keeps $0 and survives
+    # canonicalization while still sharing one implementation.
     for name in python python3 pip go gofmt 7z 7zz upx r2 rabin2 radare2 \
         file strings readelf objdump unzip openssl xxd tshark capinfos exiftool \
         zbarimg binwalk curl tar gzip rg fd fdfind jq yq sqlite3 tree bat batcat busybox \
         zstd xz bsdtar lsof strace socat pstree fuser killall dasel mlr qsv sd \
-        choose hexyl fzf sponge pv rga rga-preproc rga-fzf scc diff bzip2 cpio ps \
-        free top watch nc wget less grep find xargs sed awk; do
-        ln -sfn ../wrappers/cobble-dispatch "$bin/$name"
+        choose hexyl fzf sponge pv rga rga-preproc rga-fzf scc; do
+        ln -f "$TOOLS_DIR/wrappers/cobble-dispatch" "$bin/$name"
     done
-    ln -sfn ../cobble-toolcheck "$bin/cobble-toolcheck"
-    ln -sfn ../wrappers/ghidra-headless-capped "$bin/ghidra-headless-capped"
+    ln -f "$TOOLS_DIR/cobble-toolcheck" "$bin/cobble-toolcheck"
+    ln -f "$TOOLS_DIR/wrappers/ghidra-headless-capped" "$bin/ghidra-headless-capped"
     chmod 0755 "$TOOLS_DIR/cobble-toolcheck" "$TOOLS_DIR"/wrappers/*
 }
 

@@ -2,7 +2,7 @@
 name = "cobble-control-plane"
 version = "0.1.0"
 description = "Cobble full-profile control plane and local workbench services"
-requires-python = ">=3.12,<3.13"
+requires-python = ">=3.14,<3.15"
 dependencies = [
   "fastapi>=0.115,<1",
   "httpx>=0.28,<1",
@@ -30,9 +30,18 @@ harness = ["deepseek-harness-sdk==0.2.1rc2"]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+# Migration 2026-11-28: the previous default index (mirrors.aliyun.com) is not
+# reachable from this host. Measured through the local proxy, tuna is the fastest
+# reachable mirror (~0.89 MB/s wheel throughput, 0.42s index latency) with
+# pypi.org as fallback (~0.77 MB/s).
 [[tool.uv.index]]
-url = "https://mirrors.aliyun.com/pypi/simple/"
+name = "tuna"
+url = "https://pypi.tuna.tsinghua.edu.cn/simple/"
 default = true
+
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple/"
 
 [tool.hatch.build.targets.wheel]
 packages = ["src/cobble"]
@@ -43,7 +52,7 @@ pythonpath = ["src"]
 testpaths = ["tests"]
 
 [tool.ruff]
-target-version = "py312"
+target-version = "py314"
 line-length = 100
 src = ["src", "tests"]
 extend-exclude = [".pytest_cache", ".ruff_cache", "pytest-cache-files-*"]
@@ -55,7 +64,7 @@ select = ["E", "F", "I", "UP", "B", "SIM", "RUF"]
 quote-style = "double"
 
 [tool.mypy]
-python_version = "3.12"
+python_version = "3.14"
 strict = true
 files = ["src"]
 mypy_path = "src"

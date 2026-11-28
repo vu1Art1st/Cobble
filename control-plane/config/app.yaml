@@ -71,7 +71,7 @@ harness:
   patches:
     - "../../harness/patches/cairn-sdk-fake-provider.yml"
   prompt_state_patch: "../../harness/patches/cairn-prompt-state.yml"
-  dsh_home: "../../.runtime/dsh-home"
+  dsh_home: "../../var/dsh-home"
   workspace: ".."
   provider: "cairn-mock"
   model: "cairn-mock"

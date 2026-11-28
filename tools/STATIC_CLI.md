@@ -38,7 +38,7 @@ fdfind --hidden --no-ignore --type f .
 tree -a -L 3 -n
 jq '.items[] | select(.score > 0)' data.json
 yq '.services.web.image' compose.yml
-sqlite3 -readonly -json data/cobble.db 'SELECT id,status FROM challenges LIMIT 20'
+sqlite3 -readonly -json var/data/cobble.db 'SELECT id,status FROM challenges LIMIT 20'
 bat --plain --paging=never --color=never --line-range 1:120 source.py
 hexyl -n 512 sample.bin
 bsdtar -tf archive.tar

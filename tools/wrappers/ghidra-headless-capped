@@ -1,45 +1,33 @@
 #!/usr/bin/env bash
 set -euo pipefail
+# ---------------------------------------------------------------------------
+# ghidra-headless-capped (tools wrapper)
+#
+# tools-install.sh exposes this file as tools/bin/ghidra-headless-capped, while
+# tools/manifest.json declares the RUNTIME command as
+# scripts/ghidra-headless-capped. Keeping two copies of the capping logic
+# guaranteed drift, so this wrapper now delegates and the scripts/ version is the
+# single implementation.
+#
+# deploy/ghidra-headless-capped is deliberately NOT this file: it targets the
+# container image (GHIDRA_INSTALL_DIR, defaults to /opt/ghidra) where the tools
+# pack and scripts/ may be absent.
+# ---------------------------------------------------------------------------
 
-TOOLS_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
-# shellcheck source=../env.sh
-. "$TOOLS_ROOT/env.sh"
-
-if [ "${1:-}" = "-help" ] || [ "${1:-}" = "--help" ]; then
-    exec "$GHIDRA_HOME/support/analyzeHeadless" -help
-fi
-if [ "$#" -lt 1 ]; then
-    echo "usage: ghidra-headless-capped <binary> [analyzeHeadless args...]" >&2
-    exit 64
-fi
-input="$1"
-shift
-[ -f "$input" ] || { echo "ghidra: input not found: $input" >&2; exit 66; }
-
-size="$(stat -c %s "$input")"
-if [ "$size" -lt 5242880 ]; then
-    heap=384
-elif [ "$size" -lt 26214400 ]; then
-    heap=512
+# Portable self-location: works under bash and zsh, executed or sourced.
+if [ -n "${ZSH_VERSION:-}" ]; then
+  _cobble_self="${(%):-%x}"
+elif [ -n "${BASH_VERSION:-}" ]; then
+  _cobble_self="${BASH_SOURCE[0]}"
 else
-    heap=640
+  _cobble_self="$0"
 fi
+TOOLS_ROOT="$(cd "$(dirname "$_cobble_self")/.." && pwd)"
+unset _cobble_self
 
-mkdir -p "$TOOLS_ROOT/run"
-lock="$TOOLS_ROOT/run/ghidra.lock"
-exec 9>"$lock"
-flock -n 9 || { echo "ghidra: another instance is running" >&2; exit 75; }
-project="$(mktemp -d "${TMPDIR:-/tmp}/ghidra-cobble.XXXXXX")"
-cleanup() { rm -rf "$project"; }
-trap cleanup EXIT INT TERM
-ulimit -v 4194304 || true
-
-export JAVA_HOME
-export MAXMEM="${heap}m"
-export _JAVA_OPTIONS="-Xmx${heap}m -XX:+UseSerialGC -XX:CompressedClassSpaceSize=64m -XX:MaxMetaspaceSize=128m -XX:ReservedCodeCacheSize=32m -Djava.awt.headless=true"
-set +e
-timeout -k 15s 900s "$GHIDRA_HOME/support/analyzeHeadless" \
-    "$project" CobbleProject -import "$input" -deleteProject "$@"
-rc=$?
-cleanup
-exit "$rc"
+TARGET="$TOOLS_ROOT/../scripts/ghidra-headless-capped"
+if [ -x "$TARGET" ]; then
+  exec "$TARGET" "$@"
+fi
+echo "ghidra-headless-capped: missing $TARGET" >&2
+exit 127

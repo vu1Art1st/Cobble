@@ -13,7 +13,7 @@
 - Real bounded ModelProfile and MCP validate/discover probes with local fake HTTP/SSE/stdio coverage.
 - Append-only Workbench event stream with `<stream_epoch>:<seq>` replay and project/case/session/task SSE endpoints.
 - Queued asynchronous Reports, model-only DSH Reporter runner, immutable Markdown Artifacts/Revisions, failure preservation, explicit deterministic fallback, and restart recovery.
-- The model-only DSH patch keeps the low-level filesystem and shell service providers required by the SDK JSON-RPC bootstrap while all executable tool plugins remain disabled. Harness patch paths now resolve from `control-plane/config` to the repository-level `harness/` and `.runtime/dsh-home`.
+- The model-only DSH patch keeps the low-level filesystem and shell service providers required by the SDK JSON-RPC bootstrap while all executable tool plugins remain disabled. Harness patch paths now resolve from `control-plane/config` to the repository-level `harness/` and `var/dsh-home` (moved from `.runtime/dsh-home` by the 2026-11-28 runtime consolidation).
 
 ## Compatibility
 

@@ -11,7 +11,7 @@ def main() -> None:
     config = DshRuntimeConfig(
         profile="cairn-sdk",
         patches=(repo_root / "harness" / "patches" / "cairn-strata.yml",),
-        dsh_home=repo_root / ".runtime" / "dsh-home",
+        dsh_home=repo_root / "var" / "dsh-home",
         workspace=repo_root,
         provider="local-strata",
         model="strata",

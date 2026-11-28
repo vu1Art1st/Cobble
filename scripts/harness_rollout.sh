@@ -33,9 +33,9 @@ esac
 
 GO="${GO:-}"
 if [ -z "$GO" ]; then
-  if command -v go >/dev/null 2>&1; then GO=go
-  elif [ -x "$HOME/.local/share/mise/installs/go/1.27.3/bin/go" ]; then
-    GO="$HOME/.local/share/mise/installs/go/1.27.3/bin/go"
+  # Prefer the bundled offline toolchain (tools/env.sh isolates it correctly).
+  if [ -x "$PWD/tools/bin/go" ]; then GO="$PWD/tools/bin/go"
+  elif command -v go >/dev/null 2>&1; then GO=go
   else echo "go not found" >&2; exit 1; fi
 fi
 
@@ -47,5 +47,5 @@ bash scripts/m6_harness_test.sh
 if [ "$MODE" != "rollback" ]; then
   bash scripts/m4_test.sh
 fi
-tools/bin/python scripts/harness_bench.py --db data/cobble.db --out "data/tests/harness-bench-${MODE}.jsonl"
+tools/bin/python scripts/harness_bench.py --db var/data/cobble.db --out "var/data/tests/harness-bench-${MODE}.jsonl"
 echo "HARNESS_ROLLOUT_OK mode=$MODE"

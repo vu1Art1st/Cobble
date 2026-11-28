@@ -1018,23 +1018,53 @@ COBBLE_COOKIE_PATH=var/data/cookies.json
 
 ## 目录结构
 
+顶层目录按"是否入库"分三类。完整的归属规则、运行期产物写入约束、禁止提交清单和
+构建门禁见 [`AGENTS.md`](AGENTS.md)。
+
+**源码与配置（入库）**
+
 ```text
 cmd/cobble/              Go CLI 和入口
-internal/blackboard/     SQLite 状态存储
-internal/platform/       比赛平台 HTTP 适配
-internal/gateway/         模型网关、预算、审计日志
-internal/state/           轮次状态机、orchestrator、submitter
-internal/worker/          Go worker executor 和 self-shim
-worker/                   Python one-shot worker
-worker/handlers/          具体工具 handler
-tools/manifest.json       工具白名单和 schema
-skills/manifest.json      技能卡片
-start.sh                  一键启动、检查、后台管理和日志入口
-scripts/                  mock、测试和运维脚本
-deploy/                   native/systemd/Docker 部署
-var/data/                 运行期附件、工具日志、模型审计日志和 self-heal 记录
-runs/                     本地测试运行目录，已忽略
+internal/                Go core：blackboard、platform、gateway、state、worker
+worker/                  Python one-shot worker 与 handlers/runtime
+skills/                  技能卡片与参考资料（manifest.json 为索引）
+tools/                   离线工具链：manifest.json、env.sh、wrappers、python、rootfs、opt
+control-plane/           FastAPI 控制面：src、config、migrations、prompts、tests
+frontend/                React/Vite 工作台前端
+harness/                 DSH 运行时适配：patches、plugins、profiles、scripts
+testing/                 模拟比赛平台（testing.mockplatform）
+scripts/                 模拟平台、验收（m0/m3/m4/m5/m6）、打包与运维脚本
+deploy/                  native/systemd/Docker 部署
+profiles/                打包用的 profile 定义
+benchmarks/              harness 基准用例与数据
+docs/                    架构与决策文档（docs/README.md 为索引，docs/decisions/ 为 ADR）
+start.sh                 一键启动、检查、后台管理和日志入口
+tools-install.sh         重建离线工具链
 ```
+
+**运行期（不入库，统一写入 `var/`）**
+
+```text
+var/data/                核心运行期状态：cobble.db、state.json、sessions、logs、selfheal、model-calls、题目目录
+var/cache/               Go 构建缓存与 GOPATH
+var/dsh-home/            DSH 运行时主目录
+var/evidence/            运行证据：截图、前端 Playwright 产物
+var/scenarios/           模拟场景输入
+var/runs/                整轮运行快照（tar.gz）
+var/archive/             历史归档（tar.gz）
+var/backup/              迁移与回滚快照
+```
+
+**构建产物与本地依赖（不入库）**
+
+```text
+bin/cobble               start.sh build 的产物
+frontend/dist/           Vite 构建产物
+*/node_modules/、control-plane/.venv/            本地依赖
+tools/{python,rootfs,opt,downloads,logs,run}     离线工具链内容
+```
+
+运行期产物只允许写入上述位置；禁止在仓库根新增运行期目录或散落日志、截图与凭据。
 
 ## 开发约定
 
