@@ -1,7 +1,7 @@
 # Cobble Workbench API Contract
 
 > Status: authoritative for the workbench backend
-> Date: 2026-10-31
+> Date: 2026-11-28 (Phase 3 delta appended; Phase 1/2 sections unchanged)
 > Scope: Cobble core domain services and the migration-period Workbench BFF
 > Related: `ARCHITECTURE_REALIGNMENT.md`, ADR-0029, `PLATFORM_CONTRACT.md`
 
@@ -718,3 +718,77 @@ The frontend must synchronize these DTO changes before using the new backend:
 - Report list/detail/detail consumers must handle `queued|running|completed|failed`, `202`, `generation_mode`, and `attempt_count`.
 - Event consumers must parse `<stream_epoch>:<seq>` IDs and tolerate reconnect/replay.
 - Configuration validation consumers must render stable error codes and must not expect a local-only valid response.
+
+## 13. Phase 3 backend implementation delta
+
+Sections 1–12 remain authoritative and unchanged. This section records the
+Phase 3 additions. It is additive: no existing DTO, field, error code, or route
+semantics were altered.
+
+### 13.1 Project and Challenge move to Cobble core (Phase 3A)
+
+Phase 2 left Project/Challenge persistence single-writer in the Python BFF
+(`docs/BACKEND_PHASE2_STATUS.md`, Remaining Risk 1). Phase 3A moves the domain
+into Cobble core and demotes the BFF tables to a replayable projection.
+
+**Fact source.** Cobble core owns the durable records in `var/data/cobble.db`.
+The BFF must call core (or read a projection rebuilt from a core export) and must
+not author these records itself.
+
+**Core schema.** `internal/blackboard` migration v14 adds, additively and
+idempotently, these tables (core already had an unrelated runtime `challenges`
+table keyed by platform `pid`, so the domain table is explicitly namespaced):
+
+| Table | Meaning |
+| --- | --- |
+| `projects` | Workbench project, `prj_` ids, `UNIQUE (environment, source, source_id)` |
+| `workbench_challenges` | Workbench challenge, `chal_` ids, `UNIQUE (environment, source, project_id, source_id)` |
+| `workbench_challenge_attachments` | challenge → artifact attachments with `ordinal` |
+| `workbench_case_scopes` | `case_id` → `(challenge_id, project_id, environment)` mapping |
+| `workbench_domain_events` | append-only core-emitted domain event stream |
+
+Preserved Phase 2 semantics: `prj_`/`chal_` ids, `environment`, `source`
+(`platform|local|import|legacy_case_projection`), `external_id`, `source_id`,
+`source_hash` (64 lowercase hex), `projection_version`, and monotonic `revision`
+(>= 1).
+
+**Core command surface.** The BFF consumes these verbs; each prints exactly one
+JSON object on stdout, and failures print one JSON envelope on stderr with a
+non-zero exit code.
+
+| Command | Output |
+| --- | --- |
+| `cobble wb-status --environment <env>` | `{"environment":…,"counts":{projects,challenges,attachments,case_scopes}}` |
+| `cobble wb-export --environment <env>` | full replayable export (`projects`, `challenges`, `attachments`, `case_scopes`) |
+| `cobble wb-import --environment <env> --file <json>` | `RebuildReport`; accepts a full export or a single `{project, challenge}` bundle |
+| `cobble wb-rebuild --environment <env> --file <json>` | `RebuildReport` with `before`/`after` counts; accepts a full export only |
+
+**Error codes.** Core refuses to overwrite on identity/hash conflicts:
+
+| Code | Meaning |
+| --- | --- |
+| `source_hash_conflict` | same source identity re-imported with a different `source_hash`; the stored row is left untouched |
+| `identity_conflict` | a source identity or a stable id is already bound to a different record |
+| `unknown_project` | challenge import references a project that core does not have |
+| `invalid_input` | id prefix, environment, source, revision, `source_hash` shape, or `submission_policy_json` is invalid |
+
+**Idempotent migration.** Re-running `wb-import` with a byte-identical payload
+creates nothing, re-emits no event, and reports `created=0, replayed=N`. A
+`source_hash` mismatch is refused rather than overwritten, which is the required
+"hash conflict must not clobber" rule.
+
+**Disposable projection.** `wb-rebuild` deletes the environment's projection and
+replays an export. `before` and `after` counts must match; replaying the same
+export twice must not duplicate rows. Domain events are append-only and survive a
+projection delete.
+
+**Core-emitted events.** Project/Challenge lifecycle transitions now emit
+`project.created|archived`, `challenge.created`, `case.scope.linked`,
+`challenge.attachments.replaced`, `projection.deleted`, and
+`projection.rebuilt` from core into `workbench_domain_events`. The Phase 2 BFF
+event log remains the SSE transport until the Phase 3D event unification lands.
+
+**Still pending in this section.** Routing the BFF read/write paths through these
+verbs, deleting the BFF primary-write code, and republishing events from the core
+stream are the remaining 3A steps; until they land, the BFF tables are still the
+serving copy and `docs/BACKEND_PHASE3_STATUS.md` records that honestly.
