@@ -10,11 +10,12 @@ import { discoverMcp, listMcp, saveMcp } from "./workbench/mcp";
 import { listModels, saveModel, testModel } from "./workbench/models";
 import { createReport, listReports, reportContent, retryReport } from "./workbench/reports";
 import { getSettings, saveSettings } from "./workbench/settings";
-import { cancelTurn, createSessionUnsupported, getSession, listSessionTurns, listSessions, renameSession, sendMessage } from "./workbench/sessions";
+import { cancelTurn, createSessionUnsupported, getSession, listSessionTurns, listSessions, listTurnMessages, renameSession, sendMessage } from "./workbench/sessions";
 import { controlTask, getTask, listTasks, type TaskControl } from "./workbench/tasks";
 import { DECLARED_BLOCKED, detectCapabilities, type Probe } from "./workbench/capabilities";
 import { listToolDefinitions } from "./workbench/tools";
-import type { ApprovalDto, SessionDetailDto, TaskDetailDto, TurnDto } from "./workbench/contracts";
+import type { Turn, TurnMessage } from "./workbench-types";
+import type { ApprovalDto as ApprovalWireDto, SessionDetailDto, TaskDetailDto, TurnDto, TurnMessageDto } from "./workbench/contracts";
 
 export const apiSource = { mode: (import.meta.env.VITE_WORKBENCH_DATA_MODE === "mock" ? "mock" : "remote") as "mock" | "remote", label: import.meta.env.VITE_WORKBENCH_DATA_MODE === "mock" ? "Demo data ? explicit test Mock Adapter" : "Remote Workbench API" };
 /**
@@ -63,6 +64,8 @@ function mapTask(value: TaskDto, sessionId: string, detail: TaskDetailDto | null
     lastTurnStatus: session?.last_turn_status ?? null,
   };
 }
+const mapTurn = (value: TurnDto): Turn => ({ id: value.id, taskId: value.task_id, sessionId: value.session_id, turnNo: value.turn_no, role: value.role, inputSummary: value.input_summary, status: value.status, finishReason: value.finish_reason, cancelRequested: Boolean(value.cancel_requested_at), llmCallId: value.llm_call_id, toolRunIds: value.tool_run_ids, createdAt: value.created_at ? dateLabel(value.created_at) : null });
+const mapTurnMessage = (value: TurnMessageDto): TurnMessage => ({ id: value.id, turnId: value.turn_id, seq: value.seq, role: value.role, content: value.content, truncated: value.truncated, createdAt: dateLabel(value.created_at) });
 const formatElapsed = (milliseconds: number): string => {
   const seconds = Math.max(0, Math.round(milliseconds / 1000));
   if (seconds < 60) return `${seconds}s`;
@@ -131,7 +134,7 @@ async function loadRemote(signal?: AbortSignal): Promise<WorkbenchData> {
   const capabilities = await detectCapabilities(CAPABILITY_PROBES, signal);
   return { projects, sessions, messages: [], tasks, challenges: challengeDtos.map(value => mapChallenge(value, projects, sessions)), reports, evidence, models, mcp, agents, tools, settings: settingsResult.value === null ? null : { environment: settingsResult.value.environment === "test" ? "test" as const : "production" as const, revision: settingsResult.value.revision, values: settingsResult.value.values, fields: settingsResult.value.fields.map(field => ({ field: field.field, writable: field.writable, value: field.value, reason: field.reason, owner: field.owner })), updatedAt: dateLabel(settingsResult.value.updated_at) }, settingsError: settingsResult.error, dashboard, approvals: approvals.map(mapApproval), capabilities: [...DECLARED_BLOCKED.map(item => ({ ...item, available: false })), ...capabilities] };
 }
-const mapApproval = (value: ApprovalDto): WorkbenchData["approvals"][number] => ({ id: value.id, caseId: value.case_id, tool: value.tool, action: value.action, reason: `${value.arguments_summary} | ${value.reason}`, argumentsSha256: value.arguments_sha256, status: value.status === "approved" || value.status === "rejected" ? value.status : "pending" as const });
+const mapApproval = (value: ApprovalWireDto): WorkbenchData["approvals"][number] => ({ id: value.id, caseId: value.case_id, tool: value.tool, action: value.action, reason: `${value.arguments_summary} | ${value.reason}`, argumentsSha256: value.arguments_sha256, status: value.status === "approved" || value.status === "rejected" ? value.status : "pending" as const });
 async function loadMock(): Promise<WorkbenchData> {
   const { workbenchApi: mock } = await import("./workbench-mock");
   const value = await mock.load();
@@ -160,16 +163,19 @@ export const workbenchApi = {
    * no route for it, so calling one would be a fabricated failure.
    */
   createSession: (): Promise<never> => Promise.reject(new WorkbenchApiError("Session creation is not served by this backend. No session was created.", 501, "capability.unavailable", "", createSessionUnsupported)),
-  sendMessage: (taskId: string, userRequest: string, idempotencyKey?: string) => sendMessage(taskId, userRequest, idempotencyKey ? { idempotencyKey } : undefined),
+  sendMessage: (taskId: string, userRequest: string, idempotencyKey?: string): Promise<Turn> => sendMessage(taskId, userRequest, idempotencyKey ? { idempotencyKey } : undefined).then(mapTurn),
   taskControl: (taskId: string, action: TaskControl, idempotencyKey?: string) => controlTask(taskId, action, idempotencyKey ? { idempotencyKey } : undefined),
-  cancelTurn: (turnId: string, idempotencyKey?: string) => cancelTurn(turnId, idempotencyKey ? { idempotencyKey } : undefined),
-  listSessionTurns: (sessionId: string, signal?: AbortSignal) => listSessionTurns(sessionId, signal),
+  cancelTurn: (turnId: string, idempotencyKey?: string): Promise<Turn> => cancelTurn(turnId, idempotencyKey ? { idempotencyKey } : undefined).then(mapTurn),
+  listSessionTurns: (sessionId: string, signal?: AbortSignal): Promise<Turn[]> => listSessionTurns(sessionId, signal).then(turns => turns.map(mapTurn)),
+  listTurnMessages: (turnId: string, signal?: AbortSignal): Promise<TurnMessage[]> => listTurnMessages(turnId, signal).then(messages => messages.map(mapTurnMessage)),
   renameSession: (sessionId: string, title: string, idempotencyKey?: string) => renameSession(sessionId, title, idempotencyKey ? { idempotencyKey } : undefined),
   saveSettings: (values: Record<string, number>, expectedRevision: number, idempotencyKey?: string) => saveSettings(values, expectedRevision, WORKBENCH_ENVIRONMENT, idempotencyKey ? { idempotencyKey } : undefined),
   /** No backend route writes a candidate or a submission; declaring it is honest. */
   submitFlag: (): Promise<never> => Promise.reject(new WorkbenchApiError("Candidate grounding and submission are not served by this backend. Nothing was submitted.", 501, "capability.unavailable", "", "POST /api/v1/challenges/{challenge_id}/submissions")),
   saveModel, testModel, saveMcp, discoverMcp, saveAgent, validateAgent, retryReport, createReport,
-  decideApproval: (approval: ApprovalDto, decision: "approved" | "rejected") => decideApproval(approval.id, decision, approval.arguments_sha256).then(() => undefined),
+  // The decision is bound to the reviewed arguments, so it takes the hash the
+  // approval was listed with rather than an id alone.
+  decideApproval: (approval: { id: string; argumentsSha256: string }, decision: "approved" | "rejected") => decideApproval(approval.id, decision, approval.argumentsSha256).then(() => undefined),
 };
 export type { StreamState };
 export { jsonText };

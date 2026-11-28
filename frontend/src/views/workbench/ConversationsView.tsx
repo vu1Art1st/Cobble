@@ -1,21 +1,83 @@
-import {Database,FileText,MessageSquare,MoreHorizontal,Paperclip,Plus,Search,ShieldCheck} from "lucide-react";
-import {useState} from "react";
+import {Database,FileText,MessageSquare,MoreHorizontal,Paperclip,Pencil,Plus,Search,ShieldCheck,Square} from "lucide-react";
+import {useEffect,useState} from "react";
 import {Button} from "@/components/ui/Button";
-import {Badge,Empty,formatTokens,Notice} from "@/components/workbench/Primitives";
-import type {Route,WorkbenchData} from "@/lib/workbench-types";
+import {Badge,Empty,formatTokens,Notice,Status} from "@/components/workbench/Primitives";
+import type {Approval,Route,Turn,TurnMessage,WorkbenchData} from "@/lib/workbench-types";
 import {cn} from "@/lib/utils";
-interface Props{data:WorkbenchData;sessionId:string;selectSession:(id:string)=>void;newSession:()=>void;navigate:(r:Route)=>void}
+interface Props{
+ data:WorkbenchData;sessionId:string;selectSession:(id:string)=>void;newSession:()=>void;navigate:(r:Route)=>void;
+ listTurns:(sessionId:string,signal?:AbortSignal)=>Promise<Turn[]>;
+ listMessages:(turnId:string,signal?:AbortSignal)=>Promise<TurnMessage[]>;
+ sendMessage:(taskId:string,text:string,idempotencyKey:string)=>Promise<unknown>;
+ cancelTurn:(turnId:string,idempotencyKey:string)=>Promise<unknown>;
+ renameSession:(sessionId:string,title:string,idempotencyKey:string)=>Promise<unknown>;
+ decideApproval:(approval:Approval,decision:"approved"|"rejected")=>Promise<void>;
+}
+/**
+ * The conversation is rebuilt from persisted turns and messages, so a refresh
+ * restores the transcript instead of only the session list. A message is a turn
+ * on the session's task, because that is how the runtime binds a Session.
+ */
 export function ConversationsView(p:Props){
  const[search,setSearch]=useState("");const[drawer,setDrawer]=useState(false);const[context,setContext]=useState(false);
+ const[turns,setTurns]=useState<Turn[]>([]);const[messages,setMessages]=useState<Record<string,TurnMessage[]>>({});
+ const[historyError,setHistoryError]=useState("");const[actionError,setActionError]=useState("");
+ const[draft,setDraft]=useState("");const[intentKey,setIntentKey]=useState("");const[busy,setBusy]=useState(false);
+ const[titleDraft,setTitleDraft]=useState("");const[renaming,setRenaming]=useState(false);
  const session=p.data.sessions.find(s=>s.id===p.sessionId)??p.data.sessions[0];
  const task=p.data.tasks.find(t=>t.id===session?.taskId);const challenge=p.data.challenges.find(c=>c.id===session?.challengeId);
  const approvals=p.data.approvals.filter(a=>a.caseId===session?.caseId&&a.status==="pending");
- const list=<><div className="session-list-header"><div><h2>Conversations</h2><Badge>{p.data.sessions.length}</Badge></div><Button variant="ghost" size="icon-sm" aria-label="New conversation" onClick={p.newSession}><Plus size={17}/></Button></div><div className="session-search"><Search size={15}/><input aria-label="Search conversations" placeholder="Search conversations" value={search} onChange={e=>setSearch(e.target.value)}/></div><div className="session-list">{p.data.sessions.filter(s=>s.title.toLowerCase().includes(search.toLowerCase())).map(s=><button key={s.id} className={cn("session-item",s.id===session?.id&&"selected")} onClick={()=>{p.selectSession(s.id);setDrawer(false)}}><span className="session-title"><strong>{s.title}</strong><MoreHorizontal size={16}/></span><small>{p.data.challenges.find(c=>c.id===s.challengeId)?.title??"Challenge not projected"}</small><span className="session-meta"><span className={cn("session-state",s.status)}/>{s.updatedAt}<span>{s.tokens===null?"Tokens not projected":formatTokens(s.tokens)}</span></span></button>)}{p.data.sessions.length===0&&<Empty title="No sessions" detail="The backend has no session projections in this environment."/>}</div></>;
+ const sessionId=session?.id??"";
+ // The global stream calls refetch on every event, which re-reads session detail;
+ // its turn count and last status are the signal that new turns exist.
+ const historyVersion=`${sessionId}:${session?.turnCount??0}:${session?.lastTurnStatus??""}`;
+ useEffect(()=>{
+  if(!sessionId){setTurns([]);setMessages({});return}
+  const controller=new AbortController();let cancelled=false;
+  void (async()=>{
+   try{
+    const loaded=await p.listTurns(sessionId,controller.signal);
+    if(cancelled)return;
+    setTurns(loaded);setHistoryError("");
+    const entries=await Promise.all(loaded.map(async turn=>[turn.id,await p.listMessages(turn.id,controller.signal)] as const));
+    if(!cancelled)setMessages(Object.fromEntries(entries));
+   }catch(cause){if(!cancelled)setHistoryError(cause instanceof Error?`${cause.message}${"detail" in cause&&typeof cause.detail==="string"?` | ${cause.detail}`:""}`:"Turn history could not be read.")}
+  })();
+  return ()=>{cancelled=true;controller.abort()};
+ },[historyVersion,sessionId,p]);
+ const submit=async()=>{
+  if(!session?.taskId||!draft.trim())return;
+  setActionError("");
+  // The key belongs to this operator action: it survives a retry of this send.
+  const key=intentKey||crypto.randomUUID();setIntentKey(key);setBusy(true);
+  try{await p.sendMessage(session.taskId,draft.trim(),key);setDraft("");setIntentKey("")}
+  catch(cause){setActionError(cause instanceof Error?`${cause.message}${"detail" in cause&&typeof cause.detail==="string"?` | ${cause.detail}`:""}`:"The message was not accepted.")}
+  finally{setBusy(false)}
+ };
+ const cancel=async(turn:Turn)=>{
+  setActionError("");
+  try{await p.cancelTurn(turn.id,crypto.randomUUID())}
+  catch(cause){setActionError(cause instanceof Error?cause.message:"The turn could not be cancelled.")}
+ };
+ const rename=async()=>{
+  if(!session||!titleDraft.trim())return;
+  setActionError("");
+  try{await p.renameSession(session.id,titleDraft.trim(),crypto.randomUUID());setRenaming(false);setTitleDraft("")}
+  catch(cause){setActionError(cause instanceof Error?cause.message:"The title could not be saved.")}
+ };
+ const list=<><div className="session-list-header"><div><h2>Conversations</h2><Badge>{p.data.sessions.length}</Badge></div><Button variant="ghost" size="icon-sm" aria-label="New conversation" onClick={p.newSession} title="Session creation is not served by this backend"><Plus size={17}/></Button></div><div className="session-search"><Search size={15}/><input aria-label="Search conversations" placeholder="Search conversations" value={search} onChange={e=>setSearch(e.target.value)}/></div><div className="session-list">{p.data.sessions.filter(s=>s.title.toLowerCase().includes(search.toLowerCase())).map(s=><button key={s.id} className={cn("session-item",s.id===session?.id&&"selected")} onClick={()=>{p.selectSession(s.id);setDrawer(false)}}><span className="session-title"><strong>{s.title}</strong><MoreHorizontal size={16}/></span><small>{p.data.challenges.find(c=>c.id===s.challengeId)?.title??"No challenge bound"}</small><span className="session-meta"><span className={cn("session-state",s.status)}/>{s.updatedAt}<span>{s.tokens===null?"No usage yet":formatTokens(s.tokens)}</span></span></button>)}{p.data.sessions.length===0&&<Empty title="No sessions" detail="The runtime binds a Session when it starts a Turn, so a session appears here after the first task turn."/>}</div></>;
  return <div className="conversations-layout"><aside className="sessions-panel">{list}</aside>{drawer&&<div className="drawer-layer md:hidden"><button className="drawer-scrim" aria-label="Close sessions" onClick={()=>setDrawer(false)}/><aside className="mobile-sessions">{list}</aside></div>}
- <section className="conversation-panel"><header className="conversation-header"><Button variant="ghost" size="icon-sm" className="md:hidden" aria-label="Show sessions" onClick={()=>setDrawer(true)}><MessageSquare size={18}/></Button><div className="conversation-title"><h1>{session?.title??"Conversations"}</h1><p>{challenge?.title??"Session projection"}<span>?</span>{session?.id}</p></div><Button variant="ghost" size="icon-sm" aria-label="Conversation details" onClick={()=>setContext(!context)}><Database size={17}/></Button></header>
- <div className="message-scroll"><div className="message-column"><Notice tone="error">Session message history and turn submission are not implemented. Only the runtime session projection is restored.</Notice>
- {approvals.map(a=><div className="approval-box" key={a.id}><div className="approval-title"><ShieldCheck size={17}/><strong>Approval required</strong><Badge>{a.id}</Badge></div><p><code>{a.tool}</code> ? {a.action}</p><small>{a.reason}</small><Notice>The Workbench approval decision route is unavailable. No approval state was changed.</Notice></div>)}
- {session&&<Empty title="Messages unavailable" detail="GET /sessions/{id}/turns and /turns/{id}/messages must be implemented before history can be restored."/>}</div></div>
- <div className="composer-wrap"><div className="composer"><textarea aria-label="Message Cobble" disabled placeholder="Message submission is unavailable: the backend turn endpoint is not implemented." rows={2}/><div className="composer-toolbar"><div><Button variant="ghost" size="icon-sm" aria-label="Attach files" disabled title="Attachment API is not available"><Paperclip size={17}/></Button></div><Button size="sm" disabled>Backend turn endpoint unavailable</Button></div></div><p className="composer-note"><ShieldCheck size={12}/>No message was written locally or sent to a model.</p></div></section>
- <aside className={cn("context-panel",context&&"mobile-open")}><div className="context-header"><h2>Session context</h2></div><div className="context-section"><span className="context-label">Current task</span>{task?<button className="context-task" onClick={()=>p.navigate("tasks")}><strong>{task.goal}</strong><small>{task.id} ? {task.status}</small></button>:<p className="muted-copy">No linked task in the projection.</p>}</div><div className="context-section"><span className="context-label">Linked output</span><button className="context-link" onClick={()=>p.navigate("evidence")}><Database size={16}/><span><strong>Evidence</strong><small>Case-scoped browser</small></span></button><button className="context-link" onClick={()=>p.navigate("reports")}><FileText size={16}/><span><strong>Reports</strong><small>Persisted report artifacts</small></span></button></div><div className="context-section"><span className="context-label">Agent & model</span><div className="context-definition"><span>Agent</span><strong>{session?.agent??"Not projected"}</strong><span>Model</span><strong>{session?.model??"Not projected"}</strong><span>Control</span><strong>Backend endpoints unavailable</strong></div></div></aside></div>
+ <section className="conversation-panel"><header className="conversation-header"><Button variant="ghost" size="icon-sm" className="md:hidden" aria-label="Show sessions" onClick={()=>setDrawer(true)}><MessageSquare size={18}/></Button><div className="conversation-title">{renaming?<span className="title-edit"><input aria-label="Session title" value={titleDraft} onChange={e=>setTitleDraft(e.target.value)}/><Button size="sm" onClick={()=>void rename()}>Save</Button><Button size="sm" variant="ghost" onClick={()=>setRenaming(false)}>Cancel</Button></span>:<><h1>{session?.title??"Conversations"}</h1><Button variant="ghost" size="icon-sm" aria-label="Rename session" onClick={()=>{setRenaming(true);setTitleDraft(session?.title??"")}}><Pencil size={15}/></Button></>}<p>{challenge?.title??"No challenge bound"}<span>?</span>{session?.id}</p>{session&&<p>{session.turnCount} turns · last turn {session.lastTurnStatus??"none"}{session.lastFinishReason?` · ${session.lastFinishReason}`:""}</p>}</div><Button variant="ghost" size="icon-sm" aria-label="Conversation details" onClick={()=>setContext(!context)}><Database size={17}/></Button></header>
+ <div className="message-scroll"><div className="message-column">
+ {historyError&&<Notice tone="error">Turn history could not be read: {historyError}</Notice>}
+ {actionError&&<Notice tone="error">{actionError}</Notice>}
+ {approvals.map(a=><div className="approval-box" key={a.id}><div className="approval-title"><ShieldCheck size={17}/><strong>Approval required</strong><Badge>{a.id}</Badge></div><p><code>{a.tool}</code> ? {a.action}</p><small>{a.reason}</small><div className="approval-actions"><Button size="sm" onClick={()=>void p.decideApproval(a,"approved")}>Approve</Button><Button size="sm" variant="outline" onClick={()=>void p.decideApproval(a,"rejected")}>Reject</Button><span className="approval-binding">Decision binds to arguments_sha256 <code>{a.argumentsSha256.slice(0,12)}…</code></span></div></div>)}
+ {turns.map(turn=><div className="turn" key={turn.id}>
+  <div className="turn-user"><span className="turn-meta">Turn {turn.turnNo} · {turn.role} · {turn.createdAt??"started"}</span><p>{turn.inputSummary}</p></div>
+  {(messages[turn.id]??[]).map(message=><div className={cn("turn-message",message.role==="assistant"?"assistant":"tool")} key={message.id}><span className="turn-meta">{message.role}{message.truncated?" · truncated by the backend":""}</span><pre>{message.content}</pre></div>)}
+  <div className="turn-footer"><Status value={turn.status}/>{turn.finishReason&&<span className="turn-meta">finish: {turn.finishReason}</span>}{turn.cancelRequested&&<span className="turn-meta">cancel requested</span>}{turn.toolRunIds.length>0&&<Button size="sm" variant="ghost" onClick={()=>p.navigate("tools")}>{turn.toolRunIds.length} tool run{turn.toolRunIds.length===1?"":"s"}</Button>}{turn.status==="running"&&<Button size="sm" variant="outline" onClick={()=>void cancel(turn)}><Square size={13}/>Stop</Button>}</div>
+ </div>)}
+ {turns.length===0&&!historyError&&<Empty title="No turns yet" detail={session?.taskId?"Send a message to start the first turn.":"This session has no bound task, so no turn can be submitted."}/>}</div></div>
+ <div className="composer-wrap"><div className="composer"><textarea aria-label="Message Cobble" rows={2} value={draft} disabled={!session?.taskId||busy} placeholder={session?.taskId?"Describe the next step for this task…":"This session has no bound task, so a turn cannot be submitted."} onChange={e=>setDraft(e.target.value)} onKeyDown={event=>{if(event.key==="Enter"&&!event.shiftKey){event.preventDefault();void submit()}}}/><div className="composer-toolbar"><div><Button variant="ghost" size="icon-sm" aria-label="Attach files" disabled title="Attachment upload uses the Challenge import route; inline message attachments are not served"><Paperclip size={17}/></Button></div><Button size="sm" disabled={!session?.taskId||busy||!draft.trim()} onClick={()=>void submit()}>{busy?"Submitting…":"Send turn"}</Button></div></div><p className="composer-note"><ShieldCheck size={12}/>{session?.taskId?"The turn is submitted to the backend with one Idempotency-Key per message.":"No task is bound to this session."}</p></div></section>
+ <aside className={cn("context-panel",context&&"mobile-open")}><div className="context-header"><h2>Session context</h2></div><div className="context-section"><span className="context-label">Current task</span>{task?<button className="context-task" onClick={()=>p.navigate("tasks")}><strong>{task.goal}</strong><small>{task.id} ? {task.status} ? {task.turns===null?"no turns":`${task.turns} turns`}</small></button>:<p className="muted-copy">No linked task in the projection.</p>}</div><div className="context-section"><span className="context-label">Linked output</span><button className="context-link" onClick={()=>p.navigate("evidence")}><Database size={16}/><span><strong>Evidence</strong><small>Case-scoped browser</small></span></button><button className="context-link" onClick={()=>p.navigate("reports")}><FileText size={16}/><span><strong>Reports</strong><small>Persisted report artifacts</small></span></button></div><div className="context-section"><span className="context-label">Agent & model</span><div className="context-definition"><span>Agent</span><strong>{session?.agent??"Not reported"}</strong><span>Model</span><strong>{session?.model??"Not reported"}</strong><span>Usage</span><strong>{session?.tokens===null?"No usage recorded":formatTokens(session.tokens)}</strong><span>Turns</span><strong>{session?.turnCount??0}</strong></div></div></aside></div>
 }

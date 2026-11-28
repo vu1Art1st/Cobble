@@ -3,7 +3,7 @@ import {useQuery} from "@tanstack/react-query";
 import {WorkbenchShell} from "@/app/WorkbenchShell";
 import {ErrorState,Loading,Notice} from "@/components/workbench/Primitives";
 import {errorText,workbenchApi} from "@/lib/workbench-api";
-import type {Route} from "@/lib/workbench-types";
+import type {Approval,Route} from "@/lib/workbench-types";
 import {ChallengesView} from "@/views/workbench/ChallengesView";
 import {ConversationsView} from "@/views/workbench/ConversationsView";
 import {DashboardView} from "@/views/workbench/DashboardView";
@@ -24,6 +24,8 @@ export function App():JSX.Element{
  const navigate=(next:Route)=>{window.location.hash=next;setRoute(next)};const selectSession=(id:string)=>{if(data?.sessions.some(item=>item.id===id)){setSessionId(id);navigate("conversations")}else setActionError("Session history is not available for this backend projection.")};
  const selectEvidence=(id:string)=>{setEvidenceId(id);navigate("evidence")};const selectReport=(id:string)=>{setReportId(id);navigate("reports")};
  const update=async(operation:()=>Promise<unknown>)=>{setActionError("");try{await operation();await refetch()}catch(cause){setActionError(errorText(cause));throw cause}};
+ const renameSession=async(id:string,title:string,key:string)=>{await workbenchApi.renameSession(id,title,key);await refetch()};
+ const decideApproval=async(approval:Approval,decision:"approved"|"rejected")=>{try{await workbenchApi.decideApproval(approval,decision);await refetch()}catch(cause){setActionError(errorText(cause))}};
  if(isLoading||!data)return error?<ErrorState error={error} retry={()=>void refetch()}/>:<Loading/>;
  const newSession=()=>{const blocked=data.capabilities.find(item=>item.key==="session.create");setActionError(blocked?`${blocked.reason} (${blocked.endpoint}). No session was created.`:"Session creation is not served by this backend. No session was created.")};
  let page:JSX.Element;
@@ -38,7 +40,6 @@ export function App():JSX.Element{
   case"mcp":page=<McpView data={data} saveMcp={async(server,requestKey)=>{const saved=await workbenchApi.saveMcp(server,requestKey);await refetch();return saved}} discoverMcp={workbenchApi.discoverMcp}/>;break;
   case"agents":page=<AgentsView data={data} saveAgent={async(agent,requestKey)=>{const saved=await workbenchApi.saveAgent(agent,requestKey);await refetch();return saved}}/>;break;
   case"settings":page=<SettingsView data={data} settingsError={data.settingsError??""} save={async(values,expectedRevision,idempotencyKey)=>{await update(()=>workbenchApi.saveSettings(values,expectedRevision,idempotencyKey))}} reload={async()=>{await refetch()}}/>;break;
-  default:page=<ConversationsView data={data} sessionId={sessionId} selectSession={setSessionId} newSession={newSession} navigate={navigate}/>;
- }
+  default:page=<ConversationsView data={data} sessionId={sessionId} selectSession={setSessionId} newSession={newSession} navigate={navigate} listTurns={workbenchApi.listSessionTurns} listMessages={workbenchApi.listTurnMessages} sendMessage={workbenchApi.sendMessage} cancelTurn={workbenchApi.cancelTurn} renameSession={renameSession} decideApproval={decideApproval}/>; }
  return <WorkbenchShell route={route} data={data} navigate={navigate} newSession={newSession}>{streamState==="polling"&&<Notice>Live event stream unavailable. Refreshing from the backend every 15 seconds.</Notice>}{actionError&&<Notice tone="error">{actionError}<button className="ml-4 underline" onClick={()=>setActionError("")}>Dismiss</button></Notice>}{page}</WorkbenchShell>
 }
