@@ -26,6 +26,12 @@ only marked done when its gate output is recorded here.
   (`source_hash_conflict`, `identity_conflict`, `unknown_project`, `invalid_input`).
 - Core-emitted domain events for project/challenge/attachment/case-scope/projection
   transitions.
+- BFF integration boundary `control-plane/src/cobble/core/client.py`: the only
+  module allowed to speak the core protocol. It maps core error codes onto the BFF
+  taxonomy (`source_hash_conflict`/`identity_conflict` → `ConflictError`,
+  `unknown_project` → `ResourceNotFoundError`, `invalid_input` →
+  `InvalidRequestError`, anything else → `StorageError`) and reports a missing or
+  stale binary, timeouts, malformed stdout, and non-JSON stderr safely.
 - Contract delta section 13.1.
 
 ### Evidence
@@ -42,6 +48,23 @@ only marked done when its gate output is recorded here.
   import #2 `created=0,replayed=2` → status `1/1/1/1` → export 1496 B →
   rebuild `before == after`, `created=2` → renamed payload exits 1 with
   `{"error":{"code":"source_hash_conflict",…}}` and the stored row is unchanged.
+- `control-plane`: `mypy --strict src` → Success (132 files);
+  `pytest -q` → 193 passed; `ruff check`/`ruff format --check` clean on every file
+  this phase touches.
+- `control-plane/tests/test_core_client.py` (13 tests) covers count parsing,
+  non-integer and missing counts, all four core error-code mappings, unknown
+  codes, non-JSON stderr, malformed stdout, a missing binary, temp-file payload
+  passing, and a real `bin/cobble` roundtrip (import → idempotent re-import →
+  status → export → rebuild parity → refused hash conflict).
+
+### Baseline gate caveat (pre-existing, not introduced here)
+
+`ruff check .` over the whole control plane reports 46 `UP037` findings across 26
+files, and `ruff format --check .` wants to reformat
+`src/cobble/storage/audit.py` and `src/cobble/tools/readiness.py`. Both were
+reproduced against baseline `94766d2` (e.g. `git show 94766d2:… | ruff check -`
+yields the same `UP037`). They are therefore recorded as pre-existing debt rather
+than fixed inside this phase.
 
 ### Not done yet (3A remainder)
 
