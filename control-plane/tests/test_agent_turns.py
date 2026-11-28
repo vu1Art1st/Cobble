@@ -247,6 +247,14 @@ def test_agent_turn_binds_and_reuses_immutable_session(
             },
         )
         timeline = client.get(f"/api/v1/tasks/{task_id}/timeline").json()["events"]
+        task_turns = client.get(f"/api/v1/tasks/{task_id}/turns").json()["turns"]
+        session_turns = client.get(f"/api/v1/sessions/{first.json()['session_id']}/turns").json()[
+            "turns"
+        ]
+        first_turn = client.get(f"/api/v1/turns/{first.json()['turn_id']}").json()
+        first_messages = client.get(f"/api/v1/turns/{first.json()['turn_id']}/messages").json()
+        missing_turn = client.get("/api/v1/turns/turn_missing")
+        unknown_task_turns = client.get("/api/v1/tasks/task_missing/turns")
         verification = client.get(f"/api/v1/audit/cases/{case_id}/verify").json()
         usage = client.get("/api/v1/usage/summary", params={"case_id": case_id}).json()
         call = client.get(f"/api/v1/llm/calls/{first.json()['llm_call_id']}").json()
@@ -298,6 +306,25 @@ def test_agent_turn_binds_and_reuses_immutable_session(
     assert call["usage_source"] == "provider"
     assert call["cache_read_tokens"] == 2
     assert other_case_id != case_id
+    # Turn history is real: one record per executed turn, newest first.
+    assert [item["turn_no"] for item in task_turns] == [2, 1]
+    assert [item["role"] for item in task_turns] == ["planner", "planner"]
+    assert all(item["status"] == "completed" for item in task_turns)
+    assert [item["turn_no"] for item in session_turns] == [1, 2]
+    assert task_turns[1]["input_summary"] == "Plan the first read-only step"
+    assert task_turns[0]["input_summary"] == "Inspect the verifier"
+    assert first_turn["finish_reason"] == "stop"
+    assert first_turn["llm_call_id"] == first.json()["llm_call_id"]
+    assert first_turn["usage"]["total_tokens"] == 15
+    assert first_turn["finished_at"] is not None
+    assert first_messages["turn_id"] == first.json()["turn_id"]
+    assert [item["role"] for item in first_messages["messages"]] == ["user", "assistant"]
+    assert first_messages["messages"][0]["content"] == "Plan the first read-only step"
+    assert first_messages["messages"][1]["content"] == "CAIRN_AGENT_TURN_OK"
+    assert missing_turn.status_code == 404
+    assert missing_turn.json()["error"]["code"] == "turn.not_found"
+    assert unknown_task_turns.status_code == 404
+    assert unknown_task_turns.json()["error"]["code"] == "task.not_found"
 
 
 def test_agent_turn_requires_agent_mode(
@@ -440,10 +467,18 @@ def test_agent_turn_failure_marks_session_failed(
             "/api/v1/usage/summary",
             params={"case_id": row["case_id"] if row else ""},
         )
+        turns = client.get(f"/api/v1/tasks/{task_id}/turns").json()["turns"]
+        messages = client.get(f"/api/v1/turns/{turns[0]['id']}/messages").json()["messages"]
 
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "model.runtime_turn_failed"
     assert row is not None and row["status"] == "failed"
+    # A failed turn still leaves history, and the failure is on the record.
+    assert len(turns) == 1
+    assert turns[0]["status"] == "failed"
+    assert turns[0]["error"]["code"] == "model.runtime_turn_failed"
+    assert turns[0]["finished_at"] is not None
+    assert [item["role"] for item in messages] == ["user"]
     assert usage.status_code == 200
     assert usage.json()["failed_calls"] == 1
     assert usage.json()["incomplete_usage_calls"] == 1

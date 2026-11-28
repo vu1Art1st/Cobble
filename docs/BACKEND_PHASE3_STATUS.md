@@ -86,7 +86,7 @@ BFF-authored because they describe BFF-owned case and artifact work.
   rebuild `before == after`, `created=2` → renamed payload exits 1 with
   `{"error":{"code":"source_hash_conflict",…}}` and the stored row is unchanged.
 - `control-plane`: `mypy --strict src` → Success (132 files);
-  `pytest -q` → 241 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
+  `pytest -q` → 245 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
   this phase touches.
 - Core write protocol smoke (temp DB): `project.create` minted
   `prj_2f4beda6…` (revision 1) → `challenge.create` + `project.update` in one batch
@@ -224,6 +224,14 @@ out of core. The route reads `request.api_key.get_secret_value()` instead.
   double-apply. Each applied action records its own timeline event and audit row.
   The state machine gained `cancelled` as a target from every non-terminal state
   and an explicit retry path from `failed` / `cancelled` back to `planning`.
+- **Turn history.** Every Agent turn now persists a first-class record
+  (`workbench_turns` + `workbench_turn_messages`, migration 0023) with turn
+  number, status, finish reason, usage, LLM call, tool run ids, error and bounded
+  message excerpts, readable through `GET /tasks/{id}/turns`,
+  `GET /sessions/{id}/turns`, `GET /turns/{id}` and `GET /turns/{id}/messages`.
+  `POST /tasks/{id}/turns` returns `turn_id` / `turn_status`, so the client needs
+  no second lookup. A turn is settled once and never rewritten, which is the
+  precondition for a cancel path that races the running thread.
 - **Configuration delete.** `DELETE` on each of the three configuration kinds
   returns `204`, requires `If-Match` and `Idempotency-Key`, releases the core
   secret references it registered, and emits `config.deleted` (kind, name,
@@ -280,8 +288,11 @@ before the Session/Turn endpoints are advertised to the frontend.
 
 ### Not yet done in 3C
 
-1. Session create/update/detail, the Turn record and its read endpoints, then
-   turn cancel (see the design decision above).
+1. Session create/update/detail (title, status, aggregates) and turn cancel.
+   Turn cancel needs harness-side interruption: a turn runs synchronously inside
+   the serialization lock, so cancelling means interrupting the run and letting
+   the coordinator settle the turn as `cancelled` — the storage already refuses
+   to rewrite a settled turn, so the ordering is safe either way.
 2. CandidateFlag create/ground/reject; Submission create/list/detail.
 3. Settings read/write/version/audit.
 5. Idempotency and revision coverage over the new writes, with the 3D

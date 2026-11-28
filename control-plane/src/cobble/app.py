@@ -32,6 +32,7 @@ from cobble.api.routers.tool_calls import router as tool_calls_router
 from cobble.api.routers.tool_definitions import router as tool_definitions_router
 from cobble.api.routers.tool_readiness import router as tool_readiness_router
 from cobble.api.routers.tool_review import router as tool_review_router
+from cobble.api.routers.turns import router as turns_router
 from cobble.api.routers.usage import router as usage_router
 from cobble.api.routers.workbench import router as workbench_router
 from cobble.audit.exporter import AuditExporter
@@ -90,6 +91,7 @@ from cobble.storage.tool_runs import ToolRunRepository
 from cobble.storage.usage import UsageLedgerRepository
 from cobble.storage.workbench_core_events import CoreEventCursorRepository
 from cobble.storage.workbench_events import WorkbenchEventRepository
+from cobble.storage.workbench_turns import WorkbenchTurnRepository
 from cobble.tools.automation_handlers import automation_handlers
 from cobble.tools.broker import ToolBroker
 from cobble.tools.catalog import ToolCatalog
@@ -206,6 +208,7 @@ def create_app(
     )
     agent_session_repository = AgentSessionRepository(database)
     task_checkpoint_repository = TaskCheckpointRepository(database)
+    workbench_turn_repository = WorkbenchTurnRepository(database)
     task_intent_repository = TaskIntentRepository(database)
     usage_ledger_repository = UsageLedgerRepository(database)
     approval_repository = ApprovalRepository(database)
@@ -283,6 +286,7 @@ def create_app(
         journal=task_execution_journal,
         mirror=session_mirror,
         usage=usage_ledger_repository,
+        turns=workbench_turn_repository,
     )
     task_recovery_coordinator = TaskRecoveryCoordinator(task_execution_journal)
     agent_orchestrator = AgentOrchestrator(
@@ -347,6 +351,7 @@ def create_app(
         application.state.case_catalog = case_catalog
         application.state.task_catalog = task_catalog
         application.state.task_event_log = task_event_log
+        application.state.workbench_turn_repository = workbench_turn_repository
         application.state.task_execution_journal = task_execution_journal
         application.state.evidence_catalog = evidence_catalog
         application.state.tool_broker = tool_broker
@@ -398,6 +403,7 @@ def create_app(
     application.state.case_catalog = case_catalog
     application.state.task_catalog = task_catalog
     application.state.task_event_log = task_event_log
+    application.state.workbench_turn_repository = workbench_turn_repository
     application.state.task_execution_journal = task_execution_journal
     application.state.evidence_catalog = evidence_catalog
     application.state.tool_broker = tool_broker
@@ -430,6 +436,7 @@ def create_app(
     application.include_router(context_policy_router)
     application.include_router(context_router)
     application.include_router(tasks_router)
+    application.include_router(turns_router)
     application.include_router(agent_turns_router)
     application.include_router(orchestration_router)
     application.include_router(artifacts_router)

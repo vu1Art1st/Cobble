@@ -27,6 +27,7 @@ from cobble.harness.session_mirror import SessionMirror
 from cobble.prompts import PromptRegistry
 from cobble.settings import EventStreamSettings, SettingsStore, StorageSettings
 from cobble.storage.usage import UsageLedgerRepository
+from cobble.storage.workbench_turns import WorkbenchTurnRepository
 from cobble.tools.broker import ToolBroker
 from cobble.tools.catalog import ToolCatalog
 from cobble.tools.frida_sessions import FridaSessionManager
@@ -66,6 +67,13 @@ def get_task_execution_journal(request: Request) -> TaskExecutionJournal:
 
     journal: TaskExecutionJournal = request.app.state.task_execution_journal
     return journal
+
+
+def get_workbench_turn_repository(request: Request) -> WorkbenchTurnRepository:
+    """Return the persisted turn history."""
+
+    turns: WorkbenchTurnRepository = request.app.state.workbench_turn_repository
+    return turns
 
 
 def get_task_event_log(request: Request) -> TaskEventLog:

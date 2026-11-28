@@ -26,7 +26,7 @@ Reports, Evidence, Tools, Models, MCP, Agents and Settings. Screens use
 | Project | Connected read adapter | Full Project DTO is mapped and used to resolve Challenge project names. No Project screen is exposed yet. |
 | Challenge | Connected | Full Phase 2 DTO: project, category, score, status, flag format, submission policy, attachments, linked cases and revision. |
 | Case | Connected read list | Project and Challenge IDs are projected through the Phase 2 DTO. |
-| Session | Connected read list | Includes project, challenge and task IDs. Turn history and message submission remain unavailable. |
+| Session | Connected read list | Includes project, challenge and task IDs. Turn history is now available per task, session and turn. Turn cancel and Session title/status editing remain unavailable. |
 | Task | Connected read list | Includes project and challenge IDs. Search is local to the cursor-loaded list; task control remains unavailable. |
 | Report | Connected async lifecycle | Create and retry accept `202`, use durable Idempotency-Key requests, display `queued|running|completed|failed`, generation mode and attempt count, and persist versions/Artifacts. |
 | Evidence/Artifact | Connected through compatibility `/api/v1` routes | List and original content reads are real. |
@@ -75,3 +75,5 @@ Verified outcomes:
 - Desktop 1440x1000, laptop 1024x768 and mobile 390x844 passed all ten routes with no horizontal overflow.
 
 Artifacts: `var/evidence/frontend/playwright-phase2/` (gitignored runtime output).
+
+- Turn history is available (`GET /tasks/{id}/turns`, `GET /sessions/{id}/turns`, `GET /turns/{id}`, `GET /turns/{id}/messages`), and the turn endpoint returns `turn_id`; turn **cancel** and Session title/status editing are not yet available.

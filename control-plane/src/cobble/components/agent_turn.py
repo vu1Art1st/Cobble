@@ -24,6 +24,7 @@ from cobble.storage.usage import (
     TokenUsageValues,
     UsageLedgerRepository,
 )
+from cobble.storage.workbench_turns import TurnRecord, WorkbenchTurnRepository
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +33,7 @@ class AgentTurnResult:
 
     task: TaskRecord
     session: AgentSessionRecord
+    turn: TurnRecord
     plan: ContextPlanRecord
     prompt_state: PromptStateRecord
     checkpoint: TaskCheckpointRecord
@@ -57,6 +59,7 @@ class AgentTurnCoordinator:
         journal: TaskExecutionJournal,
         mirror: SessionMirror,
         usage: UsageLedgerRepository,
+        turns: WorkbenchTurnRepository,
     ) -> None:
         self._planner = planner
         self._prompt_state = prompt_state
@@ -65,6 +68,7 @@ class AgentTurnCoordinator:
         self._journal = journal
         self._mirror = mirror
         self._usage = usage
+        self._turns = turns
 
     def run(
         self,
@@ -172,6 +176,7 @@ class AgentTurnCoordinator:
     ) -> AgentTurnResult:
         session: AgentSessionRecord | None = None
         state: PromptStateRecord | None = None
+        turn: TurnRecord | None = None
         llm_call: LlmCallRecord | None = None
         attempt: LlmAttemptRecord | None = None
         run_started = perf_counter()
@@ -188,6 +193,14 @@ class AgentTurnCoordinator:
                 session_id=session_id,
                 existing=existing_session,
             )
+            turn = self._turns.open(
+                case_id=task.case_id,
+                task_id=task.id,
+                session_id=session.id,
+                role=role.value,
+                input_summary=user_request,
+            )
+            self._turns.append_message(turn_id=turn.id, role="user", content=user_request)
             control_status = self._control.status()
             llm_call = self._usage.start_call(
                 case_id=task.case_id,
@@ -315,9 +328,23 @@ class AgentTurnCoordinator:
                 call_id=llm_call.id,
                 usage=usage_values,
             )
+            self._turns.append_message(
+                turn_id=turn.id,
+                role="assistant",
+                content=dsh_result.final_response,
+            )
+            self._turns.finish(
+                turn_id=turn.id,
+                status="completed",
+                finish_reason=dsh_result.finish_reason,
+                usage=_usage_payload(usage_values),
+                llm_call_id=llm_call.id,
+                tool_run_ids=_tool_run_ids(dsh_result.events),
+            )
             return AgentTurnResult(
                 task=task,
                 session=completed,
+                turn=self._turns.get(turn.id),
                 plan=plan.record,
                 prompt_state=state,
                 checkpoint=checkpoint,
@@ -349,6 +376,13 @@ class AgentTurnCoordinator:
                     elapsed_ms=elapsed_ms,
                     error_category=error.category.value,
                     error_code=error.code,
+                )
+            if turn is not None:
+                self._turns.finish(
+                    turn_id=turn.id,
+                    status="failed",
+                    error={"code": error.code, "category": error.category.value},
+                    llm_call_id=None if llm_call is None else llm_call.id,
                 )
             self._handle_failure(
                 task=task,
@@ -563,6 +597,32 @@ class AgentTurnCoordinator:
                 code="harness.mode_agent_required",
                 message="Agent turns require Agent harness mode",
             )
+
+
+def _usage_payload(usage: TokenUsageValues) -> JsonObject:
+    """Project turn usage into its stored JSON object."""
+
+    return {
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
+        "total_tokens": usage.total_tokens,
+        "cache_read_tokens": usage.cache_read_tokens,
+        "cache_write_tokens": usage.cache_write_tokens,
+        "reasoning_tokens": usage.reasoning_tokens,
+        "usage_source": usage.usage_source,
+        "usage_complete": usage.usage_complete,
+    }
+
+
+def _tool_run_ids(events: tuple[dict[str, object], ...]) -> tuple[str, ...]:
+    """Collect the tool run ids a turn produced, in first-seen order."""
+
+    seen: dict[str, None] = {}
+    for event in events:
+        candidate = event.get("tool_run_id")
+        if isinstance(candidate, str) and candidate:
+            seen.setdefault(candidate, None)
+    return tuple(seen)
 
 
 def _usage_values(usage: object) -> TokenUsageValues:

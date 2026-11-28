@@ -1011,3 +1011,34 @@ State machine additions this required: `cancelled` is now reachable from every
 non-terminal state and is terminal, and `failed` / `cancelled` can return to
 `planning` through an explicit retry or recovery. Nothing else changed; the
 existing legal transitions are untouched.
+
+### 13.5 Turn history (Phase 3C)
+
+The workbench executes Agent turns in the control plane, so it now records one
+**Turn** per invocation instead of leaving history implicit:
+
+| Endpoint | Returns |
+| --- | --- |
+| `GET /api/v1/tasks/{task_id}/turns` | a task's turns, newest first (`limit` ≤ 200) |
+| `GET /api/v1/sessions/{session_id}/turns` | one Session's turns in `turn_no` order |
+| `GET /api/v1/turns/{turn_id}` | one turn |
+| `GET /api/v1/turns/{turn_id}/messages` | the turn's bounded message excerpts in order |
+
+A turn carries `turn_no` (monotonic inside its session), `role`, `input_summary`,
+`status`, `finish_reason`, `usage`, `llm_call_id`, `tool_run_ids`, `error`,
+`created_at` / `updated_at` / `finished_at`. Status is one of `queued`,
+`running`, `waiting_approval`, `completed`, `failed`, `cancelled`,
+`interrupted` — the runtime uses `running` then `completed` or `failed` today,
+and the remaining values are reserved for the approval and cancel paths.
+
+`POST /api/v1/tasks/{task_id}/turns` now returns `turn_id` and `turn_status`
+alongside the Session and Checkpoint identity, so a client can fetch the turn's
+history without a second lookup. The `messages` list holds role-tagged excerpts
+(`system` / `user` / `assistant` / `tool`) truncated to 8000 characters with a
+`truncated` flag set when content was cut; **the DSH session log remains the
+authoritative content source**, this is a bounded projection.
+
+A turn is settled exactly once: a terminal turn is never rewritten, so a late or
+duplicated settle keeps the first terminal status, reason and error. This is what
+makes the cancel path safe to build on top — a cancel that races the running
+thread cannot be silently overwritten by it.

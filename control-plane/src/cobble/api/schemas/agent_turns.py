@@ -29,6 +29,8 @@ class AgentTurnResponse(BaseModel):
 
     case_id: str
     task_id: str
+    turn_id: str
+    turn_status: str
     session_id: str
     session_status: str
     task_status: str
@@ -63,6 +65,8 @@ class AgentTurnResponse(BaseModel):
         return cls(
             case_id=result.task.case_id,
             task_id=result.task.id,
+            turn_id=result.turn.id,
+            turn_status=result.turn.status,
             session_id=result.session.id,
             session_status=result.session.status,
             task_status=result.task.status,
