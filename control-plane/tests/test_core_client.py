@@ -60,6 +60,8 @@ def test_status_requires_counts_object(tmp_path: Path) -> None:
         ("source_hash_conflict", ConflictError),
         ("identity_conflict", ConflictError),
         ("unknown_project", ResourceNotFoundError),
+        ("unknown_challenge", ResourceNotFoundError),
+        ("revision_conflict", ConflictError),
         ("invalid_input", InvalidRequestError),
     ],
 )
@@ -167,3 +169,82 @@ def test_real_core_project_challenge_roundtrip(tmp_path: Path) -> None:
     with pytest.raises(ConflictError):
         client.import_payload("production", conflicting)
     assert client.status("production")["projects"] == 1
+
+
+def test_apply_sends_operation_envelope(tmp_path: Path) -> None:
+    snapshot = tmp_path / "ops.json"
+    body = (
+        "while [ $# -gt 0 ]; do\n"
+        '  if [ "$1" = "--file" ]; then cp "$2" ' + str(snapshot) + "; fi\n"
+        "  shift\n"
+        "done\n"
+        'echo \'{"environment":"production","results":[]}\'\n'
+    )
+    client = client_for(tmp_path, body)
+    payload = {"operations": [{"op": "project.create", "project": {"name": "x"}}]}
+    assert client.apply("production", payload["operations"]) == {
+        "environment": "production",
+        "results": [],
+    }
+    assert json.loads(snapshot.read_text(encoding="utf-8")) == payload
+
+
+@pytest.mark.skipif(
+    not (CORE_BINARY.exists() and os.access(CORE_BINARY, os.X_OK)),
+    reason="bin/cobble is not built; run ./start.sh build",
+)
+def test_real_core_write_protocol_and_revision_conflict(tmp_path: Path) -> None:
+    client = CoreProjectChallengeClient(binary=CORE_BINARY, db_path=tmp_path / "core.db")
+
+    created = client.apply(
+        "production",
+        [{"op": "project.create", "project": {"name": "Protocol", "environment": "production"}}],
+    )
+    results = created["results"]
+    assert isinstance(results, list)
+    first = results[0]
+    assert isinstance(first, dict)
+    project_id = first["project_id"]
+    assert isinstance(project_id, str)
+    assert project_id.startswith("prj_")
+    assert first["revision"] == 1
+
+    updated = client.apply(
+        "production",
+        [
+            {
+                "op": "project.update",
+                "id": project_id,
+                "expected_revision": 1,
+                "project_patch": {"name": "Protocol v2"},
+            }
+        ],
+    )
+    updated_results = updated["results"]
+    assert isinstance(updated_results, list)
+    assert updated_results[0]["revision"] == 2  # type: ignore[index]
+
+    with pytest.raises(ConflictError):
+        client.apply(
+            "production",
+            [
+                {
+                    "op": "project.update",
+                    "id": project_id,
+                    "expected_revision": 1,
+                    "project_patch": {"name": "stale"},
+                }
+            ],
+        )
+
+    archived = client.apply(
+        "production", [{"op": "project.archive", "id": project_id, "expected_revision": 2}]
+    )
+    archived_results = archived["results"]
+    assert isinstance(archived_results, list)
+    assert archived_results[0]["revision"] == 3  # type: ignore[index]
+
+    export = client.export("production")
+    projects = export["projects"]
+    assert isinstance(projects, list)
+    assert projects[0]["status"] == "archived"  # type: ignore[index]

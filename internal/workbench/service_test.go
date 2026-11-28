@@ -3,6 +3,7 @@ package workbench
 import (
 	"errors"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"cobble/internal/blackboard"
@@ -246,7 +247,6 @@ func TestImportValidation(t *testing.T) {
 		{"empty name", ProjectInput{ID: "prj_x", Name: "  ", Environment: "production", Source: "import", SourceID: "s"}},
 		{"bad environment", ProjectInput{ID: "prj_x", Name: "n", Environment: "staging", Source: "import", SourceID: "s"}},
 		{"bad source", ProjectInput{ID: "prj_x", Name: "n", Environment: "production", Source: "magic", SourceID: "s"}},
-		{"missing source id", ProjectInput{ID: "prj_x", Name: "n", Environment: "production", Source: "import"}},
 		{"bad hash", ProjectInput{ID: "prj_x", Name: "n", Environment: "production", Source: "import", SourceID: "s", SourceHash: "zz"}},
 	}
 	for _, testCase := range cases {
@@ -321,5 +321,164 @@ func TestApplyMigratesIdempotently(t *testing.T) {
 	}
 	if counts["projects"] != 1 || counts["challenges"] != 1 || counts["attachments"] != 1 || counts["case_scopes"] != 1 {
 		t.Fatalf("apply duplicated rows: %v", counts)
+	}
+}
+
+func TestCreateProjectMintsIdentity(t *testing.T) {
+	svc, board := newService(t)
+	project, err := svc.CreateProject(ProjectInput{Name: "Fresh", Environment: "production"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if !strings.HasPrefix(project.ID, "prj_") {
+		t.Fatalf("id not minted: %q", project.ID)
+	}
+	if project.Source != "local" || project.SourceID != project.ID {
+		t.Fatalf("local defaults wrong: source=%q source_id=%q id=%q", project.Source, project.SourceID, project.ID)
+	}
+	if project.Revision != 1 || project.Status != "active" {
+		t.Fatalf("unexpected initial record: %+v", project)
+	}
+	if project.SourceHash == "" {
+		t.Fatal("create must compute a source hash")
+	}
+	events, err := board.CountDomainEvents()
+	if err != nil || events != 1 {
+		t.Fatalf("create must emit exactly one event: events=%d err=%v", events, err)
+	}
+}
+
+func TestUpdateProjectBumpsRevisionAndKeepsSourceHash(t *testing.T) {
+	svc, _ := newService(t)
+	created, err := svc.CreateProject(ProjectInput{Name: "Before", Environment: "production"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	name := "After"
+	updated, err := svc.UpdateProject(created.ID, ProjectPatch{Name: &name}, created.Revision)
+	if err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	if updated.Name != "After" || updated.Revision != created.Revision+1 {
+		t.Fatalf("update did not bump revision: %+v", updated)
+	}
+	if updated.SourceHash != created.SourceHash {
+		t.Fatalf("local edit must not rewrite the source hash: %q -> %q", created.SourceHash, updated.SourceHash)
+	}
+	if _, err := svc.UpdateProject(created.ID, ProjectPatch{Name: &name}, created.Revision); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("stale revision must conflict, got %v", err)
+	}
+	empty := "  "
+	if _, err := svc.UpdateProject(created.ID, ProjectPatch{Name: &empty}, updated.Revision); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("empty name must be rejected, got %v", err)
+	}
+	if _, err := svc.UpdateProject("prj_missing", ProjectPatch{Name: &name}, 1); !errors.Is(err, ErrUnknownProject) {
+		t.Fatalf("unknown project must be reported, got %v", err)
+	}
+}
+
+func TestArchiveProjectRequiresMatchingRevision(t *testing.T) {
+	svc, _ := newService(t)
+	created, err := svc.CreateProject(ProjectInput{Name: "ToArchive", Environment: "production"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := svc.ArchiveProject(created.ID, created.Revision+5); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("wrong revision must conflict, got %v", err)
+	}
+	archived, err := svc.ArchiveProject(created.ID, created.Revision)
+	if err != nil {
+		t.Fatalf("archive: %v", err)
+	}
+	if archived.Status != "archived" || archived.Revision != created.Revision+1 {
+		t.Fatalf("archive wrong: %+v", archived)
+	}
+}
+
+func TestChallengeCreateUpdateArchive(t *testing.T) {
+	svc, _ := newService(t)
+	project, err := svc.CreateProject(ProjectInput{Name: "Host", Environment: "production"})
+	if err != nil {
+		t.Fatalf("project: %v", err)
+	}
+	challenge, err := svc.CreateChallenge(ChallengeInput{ProjectID: project.ID, Title: "Notes", Environment: "production"})
+	if err != nil {
+		t.Fatalf("create challenge: %v", err)
+	}
+	if !strings.HasPrefix(challenge.ID, "chal_") || challenge.Revision != 1 {
+		t.Fatalf("challenge not minted: %+v", challenge)
+	}
+	score := int64(500)
+	status := "solved"
+	updated, err := svc.UpdateChallenge(challenge.ID, ChallengePatch{Score: &score, Status: &status}, challenge.Revision)
+	if err != nil {
+		t.Fatalf("update challenge: %v", err)
+	}
+	if updated.Score != 500 || updated.Status != "solved" || updated.Revision != 2 {
+		t.Fatalf("challenge update wrong: %+v", updated)
+	}
+	if _, err := svc.UpdateChallenge(challenge.ID, ChallengePatch{Score: &score}, challenge.Revision); !errors.Is(err, ErrRevisionConflict) {
+		t.Fatalf("stale challenge revision must conflict, got %v", err)
+	}
+	archived, err := svc.ArchiveChallenge(challenge.ID, updated.Revision)
+	if err != nil {
+		t.Fatalf("archive challenge: %v", err)
+	}
+	if archived.Status != "archived" {
+		t.Fatalf("challenge not archived: %+v", archived)
+	}
+	if _, err := svc.ArchiveChallenge("chal_missing", 1); !errors.Is(err, ErrUnknownChallenge) {
+		t.Fatalf("unknown challenge must be reported, got %v", err)
+	}
+}
+
+func TestApplyOperationsRunsOrderedProtocol(t *testing.T) {
+	svc, _ := newService(t)
+	project := ProjectInput{Name: "Protocol", Environment: "production"}
+	results, err := svc.ApplyOperations("production", []Operation{{Op: "project.create", Project: &project}})
+	if err != nil {
+		t.Fatalf("apply: %v", err)
+	}
+	if len(results) != 1 || results[0].ProjectID == "" {
+		t.Fatalf("unexpected results: %+v", results)
+	}
+	projectID := results[0].ProjectID
+
+	// The challenge references the id minted by the previous operation, so it is
+	// created in a second call; bundle.import remains the one-shot path.
+	challenge := ChallengeInput{Title: "First", Environment: "production", ProjectID: projectID}
+	results, err = svc.ApplyOperations("production", []Operation{{Op: "challenge.create", Challenge: &challenge}})
+	if err != nil {
+		t.Fatalf("apply challenge: %v", err)
+	}
+	if len(results) != 1 || results[0].ChallengeID == "" {
+		t.Fatalf("unexpected challenge result: %+v", results)
+	}
+	challengeID := results[0].ChallengeID
+
+	name := "Protocol v2"
+	score := int64(42)
+	followUp := []Operation{
+		{Op: "project.update", ID: projectID, ExpectedRevision: 1, ProjectPatch: &ProjectPatch{Name: &name}},
+		{Op: "challenge.update", ID: challengeID, ExpectedRevision: 1, ChallengePatch: &ChallengePatch{Score: &score}},
+		{Op: "challenge.archive", ID: challengeID, ExpectedRevision: 2},
+	}
+	results, err = svc.ApplyOperations("production", followUp)
+	if err != nil {
+		t.Fatalf("apply follow-up: %v", err)
+	}
+	if results[0].Revision != 2 || results[1].Revision != 2 || results[2].Revision != 3 {
+		t.Fatalf("unexpected revisions: %+v", results)
+	}
+	if _, err := svc.ApplyOperations("production", []Operation{{Op: "project.mystery"}}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("unknown op must be rejected, got %v", err)
+	}
+	if _, err := svc.ApplyOperations("production", nil); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("empty operation list must be rejected, got %v", err)
+	}
+	// Environment mismatch is refused rather than silently retargeted.
+	wrongEnv := ProjectInput{Name: "Elsewhere", Environment: "test"}
+	if _, err := svc.ApplyOperations("production", []Operation{{Op: "project.create", Project: &wrongEnv}}); !errors.Is(err, ErrInvalidInput) {
+		t.Fatalf("environment mismatch must be rejected, got %v", err)
 	}
 }

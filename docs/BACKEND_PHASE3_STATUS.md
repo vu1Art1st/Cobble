@@ -26,6 +26,12 @@ only marked done when its gate output is recorded here.
   (`source_hash_conflict`, `identity_conflict`, `unknown_project`, `invalid_input`).
 - Core-emitted domain events for project/challenge/attachment/case-scope/projection
   transitions.
+- Core write API and ordered protocol: `CreateProject`/`CreateChallenge` mint
+  `prj_`/`chal_` ids and derive `source_id`, while `UpdateProject`/
+  `UpdateChallenge`/`ArchiveProject`/`ArchiveChallenge` enforce optimistic
+  `expected_revision` and never rewrite `source_hash` on local edits (Phase 2 BFF
+  semantics). `cobble wb-apply` executes `{"operations":[…]}` in order and fails
+  fast with `revision_conflict` / `unknown_challenge`.
 - BFF integration boundary `control-plane/src/cobble/core/client.py`: the only
   module allowed to speak the core protocol. It maps core error codes onto the BFF
   taxonomy (`source_hash_conflict`/`identity_conflict` → `ConflictError`,
@@ -49,9 +55,14 @@ only marked done when its gate output is recorded here.
   rebuild `before == after`, `created=2` → renamed payload exits 1 with
   `{"error":{"code":"source_hash_conflict",…}}` and the stored row is unchanged.
 - `control-plane`: `mypy --strict src` → Success (132 files);
-  `pytest -q` → 193 passed; `ruff check`/`ruff format --check` clean on every file
+  `pytest -q` → 197 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
   this phase touches.
-- `control-plane/tests/test_core_client.py` (13 tests) covers count parsing,
+- Core write protocol smoke (temp DB): `project.create` minted
+  `prj_2f4beda6…` (revision 1) → `challenge.create` + `project.update` in one batch
+  (revisions 1 and 2) → stale `expected_revision` exits 1 with
+  `{"error":{"code":"revision_conflict","message":"operation 0 (project.update): …"}}`
+  and the stored revision stays 2.
+- `control-plane/tests/test_core_client.py` (17 tests) covers count parsing,
   non-integer and missing counts, all four core error-code mappings, unknown
   codes, non-JSON stderr, malformed stdout, a missing binary, temp-file payload
   passing, and a real `bin/cobble` roundtrip (import → idempotent re-import →

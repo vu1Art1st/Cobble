@@ -762,6 +762,7 @@ non-zero exit code.
 | `cobble wb-export --environment <env>` | full replayable export (`projects`, `challenges`, `attachments`, `case_scopes`) |
 | `cobble wb-import --environment <env> --file <json>` | `RebuildReport`; accepts a full export or a single `{project, challenge}` bundle |
 | `cobble wb-rebuild --environment <env> --file <json>` | `RebuildReport` with `before`/`after` counts; accepts a full export only |
+| `cobble wb-apply --environment <env> --file <json>` | `{"environment":…,"results":[…]}` for the ordered write protocol below |
 
 **Error codes.** Core refuses to overwrite on identity/hash conflicts:
 
@@ -770,7 +771,31 @@ non-zero exit code.
 | `source_hash_conflict` | same source identity re-imported with a different `source_hash`; the stored row is left untouched |
 | `identity_conflict` | a source identity or a stable id is already bound to a different record |
 | `unknown_project` | challenge import references a project that core does not have |
+| `unknown_challenge` | a challenge id is not present in core |
+| `revision_conflict` | an update/archive passed an `expected_revision` that no longer matches; the stored row is unchanged |
 | `invalid_input` | id prefix, environment, source, revision, `source_hash` shape, or `submission_policy_json` is invalid |
+
+**Core write protocol.** `wb-apply` takes `{"operations":[…]}` and executes the
+operations in order, failing fast. Each operation is individually durable, so a
+refusal reports the failing index (`operation 0 (project.update): …`) while every
+earlier operation stays committed. Supported operations:
+
+| `op` | Required fields | Result |
+| --- | --- | --- |
+| `project.create` | `project` | mints `prj_<hex>` when `id` is absent |
+| `project.update` | `id`, `project_patch`, `expected_revision` | revision bumped, `source_hash` preserved |
+| `project.archive` | `id`, `expected_revision` | `status=archived` |
+| `challenge.create` | `challenge` (with `project_id`) | mints `chal_<hex>` when `id` is absent |
+| `challenge.update` | `id`, `challenge_patch`, `expected_revision` | revision bumped |
+| `challenge.archive` | `id`, `expected_revision` | `status=archived` |
+| `bundle.import` | `bundle` | one-shot project + challenge import |
+
+Identity rules: core mints `prj_`/`chal_` ids for creates, and derives
+`source_id` from `external_id` when present, otherwise from the minted id.
+`source` defaults to `local` for creates. Operation environments must match the
+command environment; a mismatch is refused rather than silently retargeted.
+`source_hash` tracks the imported upstream content, so local edits bump
+`revision` without rewriting it, matching the Phase 2 BFF rules.
 
 **Idempotent migration.** Re-running `wb-import` with a byte-identical payload
 creates nothing, re-emits no event, and reports `created=0, replayed=N`. A

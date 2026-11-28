@@ -52,8 +52,14 @@ def _raise_core_error(code: str, message: str) -> NoReturn:
                 message=message,
                 hint="That stable id or source identity is already bound to another record.",
             )
-        case "unknown_project":
-            raise ResourceNotFoundError(code="workbench.core.unknown_project", message=message)
+        case "revision_conflict":
+            raise ConflictError(
+                code="workbench.core.revision_conflict",
+                message=message,
+                hint="Re-read the resource and retry with its current revision (If-Match).",
+            )
+        case "unknown_project" | "unknown_challenge":
+            raise ResourceNotFoundError(code=f"workbench.core.{code}", message=message)
         case "invalid_input":
             raise InvalidRequestError(code="workbench.core.invalid_input", message=message)
         case _:
@@ -110,6 +116,18 @@ class CoreProjectChallengeClient:
         """Delete the projection and replay a full export, reporting before/after."""
 
         return self._run_with_payload("wb-rebuild", environment, payload)
+
+    def apply(
+        self, environment: Environment, operations: list[dict[str, object]]
+    ) -> dict[str, object]:
+        """Run the ordered create/update/archive write protocol against core.
+
+        Operations apply in order and fail fast. Each one is individually durable,
+        so a refusal reports the failing operation in the message while every
+        earlier operation stays committed.
+        """
+
+        return self._run_with_payload("wb-apply", environment, {"operations": operations})
 
     def _run_with_payload(
         self, verb: str, environment: Environment, payload: dict[str, object]

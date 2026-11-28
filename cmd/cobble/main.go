@@ -208,7 +208,7 @@ func main() {
 			}
 		}
 
-	case "wb-status", "wb-export", "wb-import", "wb-rebuild":
+	case "wb-status", "wb-export", "wb-import", "wb-rebuild", "wb-apply":
 		if err := runWorkbenchCommand(fs, bb); err != nil {
 			writeWorkbenchError(err)
 			os.Exit(1)
@@ -930,6 +930,26 @@ func runWorkbenchCommand(fs *flag.FlagSet, bb *blackboard.Blackboard) error {
 		}
 		return printJSON(export)
 
+	case "wb-apply":
+		if strings.TrimSpace(*file) == "" {
+			return fmt.Errorf("wb-apply requires --file")
+		}
+		blob, err := os.ReadFile(*file)
+		if err != nil {
+			return err
+		}
+		var request struct {
+			Operations []workbench.Operation `json:"operations"`
+		}
+		if err := json.Unmarshal(blob, &request); err != nil {
+			return fmt.Errorf("decode operations: %w", err)
+		}
+		results, err := service.ApplyOperations(*environment, request.Operations)
+		if err != nil {
+			return err
+		}
+		return printJSON(map[string]any{"environment": *environment, "results": results})
+
 	case "wb-import", "wb-rebuild":
 		if strings.TrimSpace(*file) == "" {
 			return fmt.Errorf("%s requires --file", verb)
@@ -988,8 +1008,12 @@ func writeWorkbenchError(err error) {
 		code = "source_hash_conflict"
 	case errors.Is(err, workbench.ErrIdentityConflict):
 		code = "identity_conflict"
+	case errors.Is(err, workbench.ErrRevisionConflict):
+		code = "revision_conflict"
 	case errors.Is(err, workbench.ErrUnknownProject):
 		code = "unknown_project"
+	case errors.Is(err, workbench.ErrUnknownChallenge):
+		code = "unknown_challenge"
 	case errors.Is(err, workbench.ErrInvalidInput):
 		code = "invalid_input"
 	}

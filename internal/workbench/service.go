@@ -24,6 +24,8 @@ var (
 	ErrIdentityConflict   = errors.New("workbench: identity conflict")
 	ErrSourceHashConflict = errors.New("workbench: source hash conflict")
 	ErrUnknownProject     = errors.New("workbench: unknown project")
+	ErrRevisionConflict   = errors.New("workbench: revision conflict")
+	ErrUnknownChallenge   = errors.New("workbench: unknown challenge")
 )
 
 // Event type vocabulary emitted by Cobble core.
@@ -162,8 +164,18 @@ type RebuildReport struct {
 // A differing hash for the same source identity is refused instead of overwritten.
 func (s *Service) ImportProject(in ProjectInput) (blackboard.Project, bool, error) {
 	name := strings.TrimSpace(in.Name)
+	if strings.TrimSpace(in.ID) == "" {
+		minted, err := randomID("prj_")
+		if err != nil {
+			return blackboard.Project{}, false, err
+		}
+		in.ID = minted
+	}
 	if err := validateID("prj_", in.ID); err != nil {
 		return blackboard.Project{}, false, err
+	}
+	if strings.TrimSpace(in.Source) == "" {
+		in.Source = "local"
 	}
 	if name == "" {
 		return blackboard.Project{}, false, fmt.Errorf("%w: project name is required", ErrInvalidInput)
@@ -175,7 +187,13 @@ func (s *Service) ImportProject(in ProjectInput) (blackboard.Project, bool, erro
 		return blackboard.Project{}, false, err
 	}
 	if strings.TrimSpace(in.SourceID) == "" {
-		return blackboard.Project{}, false, fmt.Errorf("%w: project source_id is required", ErrInvalidInput)
+		// A locally authored project derives its identity from the stable id, as the
+		// Phase 2 BFF did; importers still pass an explicit upstream identity.
+		if external := strings.TrimSpace(in.ExternalID); external != "" {
+			in.SourceID = external
+		} else {
+			in.SourceID = in.ID
+		}
 	}
 	hash, err := resolveHash(in.SourceHash, projectHashInput{
 		Name: name, Description: in.Description, Status: normalizeProjectStatus(in.Status),
@@ -237,11 +255,21 @@ func (s *Service) ImportProject(in ProjectInput) (blackboard.Project, bool, erro
 
 // ImportChallenge inserts a challenge once and treats an identical re-import as a no-op.
 func (s *Service) ImportChallenge(in ChallengeInput) (blackboard.WorkbenchChallenge, bool, error) {
+	if strings.TrimSpace(in.ID) == "" {
+		minted, err := randomID("chal_")
+		if err != nil {
+			return blackboard.WorkbenchChallenge{}, false, err
+		}
+		in.ID = minted
+	}
 	if err := validateID("chal_", in.ID); err != nil {
 		return blackboard.WorkbenchChallenge{}, false, err
 	}
 	if err := validateID("prj_", in.ProjectID); err != nil {
 		return blackboard.WorkbenchChallenge{}, false, fmt.Errorf("%w: challenge project_id is invalid", ErrInvalidInput)
+	}
+	if strings.TrimSpace(in.Source) == "" {
+		in.Source = "local"
 	}
 	if strings.TrimSpace(in.Title) == "" {
 		return blackboard.WorkbenchChallenge{}, false, fmt.Errorf("%w: challenge title is required", ErrInvalidInput)
@@ -253,7 +281,11 @@ func (s *Service) ImportChallenge(in ChallengeInput) (blackboard.WorkbenchChalle
 		return blackboard.WorkbenchChallenge{}, false, err
 	}
 	if strings.TrimSpace(in.SourceID) == "" {
-		return blackboard.WorkbenchChallenge{}, false, fmt.Errorf("%w: challenge source_id is required", ErrInvalidInput)
+		if external := strings.TrimSpace(in.ExternalID); external != "" {
+			in.SourceID = external
+		} else {
+			in.SourceID = in.ID
+		}
 	}
 	policy := strings.TrimSpace(in.SubmissionPolicyJSON)
 	if policy == "" {
@@ -532,14 +564,81 @@ func (s *Service) Rebuild(environment string, export Export) (RebuildReport, err
 	return report, nil
 }
 
-// ArchiveProject marks a project archived with a revision bump.
-func (s *Service) ArchiveProject(id string) (blackboard.Project, error) {
+// CreateProject mints a stable id when absent and persists a locally authored project.
+func (s *Service) CreateProject(in ProjectInput) (blackboard.Project, error) {
+	if strings.TrimSpace(in.Source) == "" {
+		in.Source = "local"
+	}
+	project, _, err := s.ImportProject(in)
+	return project, err
+}
+
+// ProjectPatch carries the mutable project fields. Identity fields are immutable.
+type ProjectPatch struct {
+	Name           *string `json:"name,omitempty"`
+	Description    *string `json:"description,omitempty"`
+	DefaultModelID *string `json:"default_model_id,omitempty"`
+	DefaultAgentID *string `json:"default_agent_id,omitempty"`
+	DefaultCaseID  *string `json:"default_case_id,omitempty"`
+}
+
+// UpdateProject applies a patch under an optimistic revision check. The source
+// hash is deliberately preserved: it tracks the imported upstream content, not
+// local edits, matching the Phase 2 BFF rules.
+func (s *Service) UpdateProject(id string, patch ProjectPatch, expectedRevision int64) (blackboard.Project, error) {
 	project, found, err := s.store.GetProject(id)
 	if err != nil {
 		return blackboard.Project{}, err
 	}
 	if !found {
 		return blackboard.Project{}, fmt.Errorf("%w: %s", ErrUnknownProject, id)
+	}
+	if err := checkRevision(project.Revision, expectedRevision); err != nil {
+		return blackboard.Project{}, err
+	}
+	if patch.Name != nil {
+		name := strings.TrimSpace(*patch.Name)
+		if name == "" {
+			return blackboard.Project{}, fmt.Errorf("%w: project name must not be empty", ErrInvalidInput)
+		}
+		project.Name = name
+	}
+	if patch.Description != nil {
+		project.Description = *patch.Description
+	}
+	if patch.DefaultModelID != nil {
+		project.DefaultModelID = *patch.DefaultModelID
+	}
+	if patch.DefaultAgentID != nil {
+		project.DefaultAgentID = *patch.DefaultAgentID
+	}
+	if patch.DefaultCaseID != nil {
+		project.DefaultCaseID = *patch.DefaultCaseID
+	}
+	project.Revision++
+	project.UpdatedAt = s.now()
+	if err := s.store.UpdateProject(project); err != nil {
+		return blackboard.Project{}, err
+	}
+	if _, err := s.emit(EventProjectUpdated, "project", project.ID, project.ID, project.Environment, map[string]any{
+		"project_id": project.ID, "revision": project.Revision,
+	}); err != nil {
+		return blackboard.Project{}, err
+	}
+	return project, nil
+}
+
+// ArchiveProject marks a project archived under an optimistic revision check.
+func (s *Service) ArchiveProject(id string, expectedRevision int64) (blackboard.Project, error) {
+	project, found, err := s.store.GetProject(id)
+	if err != nil {
+		return blackboard.Project{}, err
+	}
+	if !found {
+		return blackboard.Project{}, fmt.Errorf("%w: %s", ErrUnknownProject, id)
+	}
+	if err := checkRevision(project.Revision, expectedRevision); err != nil {
+		return blackboard.Project{}, err
 	}
 	if project.Status == "archived" {
 		return project, nil
@@ -556,6 +655,267 @@ func (s *Service) ArchiveProject(id string) (blackboard.Project, error) {
 		return blackboard.Project{}, err
 	}
 	return project, nil
+}
+
+// CreateChallenge mints a stable id when absent and persists a locally authored challenge.
+func (s *Service) CreateChallenge(in ChallengeInput) (blackboard.WorkbenchChallenge, error) {
+	if strings.TrimSpace(in.Source) == "" {
+		in.Source = "local"
+	}
+	challenge, _, err := s.ImportChallenge(in)
+	return challenge, err
+}
+
+// ChallengePatch carries the mutable challenge fields.
+type ChallengePatch struct {
+	Title                *string `json:"title,omitempty"`
+	Category             *string `json:"category,omitempty"`
+	Description          *string `json:"description,omitempty"`
+	Score                *int64  `json:"score,omitempty"`
+	Status               *string `json:"status,omitempty"`
+	FlagFormat           *string `json:"flag_format,omitempty"`
+	SubmissionPolicyJSON *string `json:"submission_policy_json,omitempty"`
+}
+
+// UpdateChallenge applies a patch under an optimistic revision check.
+func (s *Service) UpdateChallenge(id string, patch ChallengePatch, expectedRevision int64) (blackboard.WorkbenchChallenge, error) {
+	challenge, found, err := s.store.GetWorkbenchChallenge(id)
+	if err != nil {
+		return blackboard.WorkbenchChallenge{}, err
+	}
+	if !found {
+		return blackboard.WorkbenchChallenge{}, fmt.Errorf("%w: %s", ErrUnknownChallenge, id)
+	}
+	if err := checkRevision(challenge.Revision, expectedRevision); err != nil {
+		return blackboard.WorkbenchChallenge{}, err
+	}
+	if patch.Title != nil {
+		title := strings.TrimSpace(*patch.Title)
+		if title == "" {
+			return blackboard.WorkbenchChallenge{}, fmt.Errorf("%w: challenge title must not be empty", ErrInvalidInput)
+		}
+		challenge.Title = title
+	}
+	if patch.Category != nil {
+		challenge.Category = *patch.Category
+	}
+	if patch.Description != nil {
+		challenge.Description = *patch.Description
+	}
+	if patch.Score != nil {
+		if *patch.Score < 0 {
+			return blackboard.WorkbenchChallenge{}, fmt.Errorf("%w: challenge score must not be negative", ErrInvalidInput)
+		}
+		challenge.Score = *patch.Score
+	}
+	if patch.Status != nil {
+		challenge.Status = normalizeChallengeStatus(*patch.Status)
+	}
+	if patch.FlagFormat != nil {
+		challenge.FlagFormat = *patch.FlagFormat
+	}
+	if patch.SubmissionPolicyJSON != nil {
+		policy := strings.TrimSpace(*patch.SubmissionPolicyJSON)
+		if policy == "" {
+			policy = "{}"
+		}
+		if !json.Valid([]byte(policy)) {
+			return blackboard.WorkbenchChallenge{}, fmt.Errorf("%w: submission_policy_json is not valid JSON", ErrInvalidInput)
+		}
+		challenge.SubmissionPolicyJSON = policy
+	}
+	challenge.Revision++
+	challenge.UpdatedAt = s.now()
+	if err := s.store.UpdateWorkbenchChallenge(challenge); err != nil {
+		return blackboard.WorkbenchChallenge{}, err
+	}
+	if _, err := s.emit(EventChallengeUpdated, "challenge", challenge.ID, challenge.ProjectID, challenge.Environment, map[string]any{
+		"challenge_id": challenge.ID, "revision": challenge.Revision,
+	}); err != nil {
+		return blackboard.WorkbenchChallenge{}, err
+	}
+	return challenge, nil
+}
+
+// ArchiveChallenge marks a challenge archived under an optimistic revision check.
+func (s *Service) ArchiveChallenge(id string, expectedRevision int64) (blackboard.WorkbenchChallenge, error) {
+	challenge, found, err := s.store.GetWorkbenchChallenge(id)
+	if err != nil {
+		return blackboard.WorkbenchChallenge{}, err
+	}
+	if !found {
+		return blackboard.WorkbenchChallenge{}, fmt.Errorf("%w: %s", ErrUnknownChallenge, id)
+	}
+	if err := checkRevision(challenge.Revision, expectedRevision); err != nil {
+		return blackboard.WorkbenchChallenge{}, err
+	}
+	if challenge.Status == "archived" {
+		return challenge, nil
+	}
+	challenge.Status = "archived"
+	challenge.Revision++
+	challenge.UpdatedAt = s.now()
+	if err := s.store.UpdateWorkbenchChallenge(challenge); err != nil {
+		return blackboard.WorkbenchChallenge{}, err
+	}
+	if _, err := s.emit(EventChallengeDeleted, "challenge", challenge.ID, challenge.ProjectID, challenge.Environment, map[string]any{
+		"challenge_id": challenge.ID, "revision": challenge.Revision,
+	}); err != nil {
+		return blackboard.WorkbenchChallenge{}, err
+	}
+	return challenge, nil
+}
+
+// Operation is one command in the core write protocol the BFF drives.
+type Operation struct {
+	Op               string          `json:"op"`
+	Project          *ProjectInput   `json:"project,omitempty"`
+	Challenge        *ChallengeInput `json:"challenge,omitempty"`
+	Bundle           *BundleInput    `json:"bundle,omitempty"`
+	ID               string          `json:"id,omitempty"`
+	ExpectedRevision int64           `json:"expected_revision,omitempty"`
+	ProjectPatch     *ProjectPatch   `json:"project_patch,omitempty"`
+	ChallengePatch   *ChallengePatch `json:"challenge_patch,omitempty"`
+}
+
+// OperationResult reports the outcome of one operation.
+type OperationResult struct {
+	Op          string `json:"op"`
+	ProjectID   string `json:"project_id,omitempty"`
+	ChallengeID string `json:"challenge_id,omitempty"`
+	Revision    int64  `json:"revision,omitempty"`
+	Created     bool   `json:"created,omitempty"`
+}
+
+// ApplyOperations runs the ordered write protocol. Operations apply in order and
+// fail fast; each one is individually durable, so a failure reports the failing
+// index while every earlier operation stays committed.
+func (s *Service) ApplyOperations(environment string, operations []Operation) ([]OperationResult, error) {
+	if err := validateEnvironment(environment); err != nil {
+		return nil, err
+	}
+	if len(operations) == 0 {
+		return nil, fmt.Errorf("%w: at least one operation is required", ErrInvalidInput)
+	}
+	results := make([]OperationResult, 0, len(operations))
+	for index, operation := range operations {
+		result, err := s.applyOperation(environment, operation)
+		if err != nil {
+			return results, fmt.Errorf("operation %d (%s): %w", index, operation.Op, err)
+		}
+		results = append(results, result)
+	}
+	return results, nil
+}
+
+func (s *Service) applyOperation(environment string, operation Operation) (OperationResult, error) {
+	switch operation.Op {
+	case "project.create":
+		if operation.Project == nil {
+			return OperationResult{}, fmt.Errorf("%w: project.create needs a project", ErrInvalidInput)
+		}
+		input := *operation.Project
+		if err := inheritEnvironment(&input.Environment, environment); err != nil {
+			return OperationResult{}, err
+		}
+		project, err := s.CreateProject(input)
+		if err != nil {
+			return OperationResult{}, err
+		}
+		return OperationResult{Op: operation.Op, ProjectID: project.ID, Revision: project.Revision, Created: true}, nil
+
+	case "project.update":
+		if operation.ProjectPatch == nil {
+			return OperationResult{}, fmt.Errorf("%w: project.update needs a project_patch", ErrInvalidInput)
+		}
+		project, err := s.UpdateProject(operation.ID, *operation.ProjectPatch, operation.ExpectedRevision)
+		if err != nil {
+			return OperationResult{}, err
+		}
+		return OperationResult{Op: operation.Op, ProjectID: project.ID, Revision: project.Revision}, nil
+
+	case "project.archive":
+		project, err := s.ArchiveProject(operation.ID, operation.ExpectedRevision)
+		if err != nil {
+			return OperationResult{}, err
+		}
+		return OperationResult{Op: operation.Op, ProjectID: project.ID, Revision: project.Revision}, nil
+
+	case "challenge.create":
+		if operation.Challenge == nil {
+			return OperationResult{}, fmt.Errorf("%w: challenge.create needs a challenge", ErrInvalidInput)
+		}
+		input := *operation.Challenge
+		if err := inheritEnvironment(&input.Environment, environment); err != nil {
+			return OperationResult{}, err
+		}
+		challenge, err := s.CreateChallenge(input)
+		if err != nil {
+			return OperationResult{}, err
+		}
+		return OperationResult{
+			Op: operation.Op, ChallengeID: challenge.ID, ProjectID: challenge.ProjectID,
+			Revision: challenge.Revision, Created: true,
+		}, nil
+
+	case "challenge.update":
+		if operation.ChallengePatch == nil {
+			return OperationResult{}, fmt.Errorf("%w: challenge.update needs a challenge_patch", ErrInvalidInput)
+		}
+		challenge, err := s.UpdateChallenge(operation.ID, *operation.ChallengePatch, operation.ExpectedRevision)
+		if err != nil {
+			return OperationResult{}, err
+		}
+		return OperationResult{
+			Op: operation.Op, ChallengeID: challenge.ID, ProjectID: challenge.ProjectID, Revision: challenge.Revision,
+		}, nil
+
+	case "challenge.archive":
+		challenge, err := s.ArchiveChallenge(operation.ID, operation.ExpectedRevision)
+		if err != nil {
+			return OperationResult{}, err
+		}
+		return OperationResult{
+			Op: operation.Op, ChallengeID: challenge.ID, ProjectID: challenge.ProjectID, Revision: challenge.Revision,
+		}, nil
+
+	case "bundle.import":
+		if operation.Bundle == nil {
+			return OperationResult{}, fmt.Errorf("%w: bundle.import needs a bundle", ErrInvalidInput)
+		}
+		bundle := *operation.Bundle
+		if err := inheritEnvironment(&bundle.Project.Environment, environment); err != nil {
+			return OperationResult{}, err
+		}
+		if err := inheritEnvironment(&bundle.Challenge.Environment, environment); err != nil {
+			return OperationResult{}, err
+		}
+		report, err := s.ImportBundle(bundle)
+		if err != nil {
+			return OperationResult{}, err
+		}
+		return OperationResult{Op: operation.Op, Created: report.Created > 0}, nil
+	}
+	return OperationResult{}, fmt.Errorf("%w: unknown operation %q", ErrInvalidInput, operation.Op)
+}
+
+func inheritEnvironment(target *string, environment string) error {
+	value := strings.TrimSpace(*target)
+	switch {
+	case value == "":
+		*target = environment
+		return nil
+	case value != environment:
+		return fmt.Errorf("%w: operation environment %s does not match %s", ErrInvalidInput, value, environment)
+	}
+	return nil
+}
+
+func checkRevision(current, expected int64) error {
+	if expected <= 0 || current == expected {
+		return nil
+	}
+	return fmt.Errorf("%w: expected revision %d but the record is at %d", ErrRevisionConflict, expected, current)
 }
 
 func (s *Service) emit(eventType, scopeKind, scopeID, projectID, environment string, payload map[string]any) (blackboard.DomainEvent, error) {
