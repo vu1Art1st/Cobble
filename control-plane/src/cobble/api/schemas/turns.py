@@ -58,6 +58,9 @@ class TurnRecordView(Protocol):
     @property
     def finished_at(self) -> str | None: ...
 
+    @property
+    def cancel_requested_at(self) -> str | None: ...
+
 
 class TurnMessageRecordView(Protocol):
     """Fields required to project one stored message excerpt."""
@@ -105,6 +108,7 @@ class TurnResponse(BaseModel):
     created_at: str
     updated_at: str
     finished_at: str | None
+    cancel_requested_at: str | None
 
     @classmethod
     def from_record(cls, record: TurnRecordView) -> TurnResponse:
@@ -127,6 +131,7 @@ class TurnResponse(BaseModel):
             created_at=record.created_at,
             updated_at=record.updated_at,
             finished_at=record.finished_at,
+            cancel_requested_at=record.cancel_requested_at,
         )
 
 

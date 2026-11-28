@@ -21,6 +21,7 @@ _EVENT_TYPES = frozenset(
         "challenge.imported",
         "case.created",
         "session.renamed",
+        "turn.cancel_requested",
         "config.validation_started",
         "config.validation_succeeded",
         "config.validation_failed",

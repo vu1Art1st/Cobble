@@ -215,14 +215,6 @@ def create_app(
     workbench_turn_repository = WorkbenchTurnRepository(database)
     task_intent_repository = TaskIntentRepository(database)
     usage_ledger_repository = UsageLedgerRepository(database)
-    workbench_session_service = WorkbenchSessionService(
-        sessions=agent_session_repository,
-        cases=case_repository,
-        turns=workbench_turn_repository,
-        usage=usage_ledger_repository,
-        events=workbench_event_log,
-        audit=audit_log,
-    )
     approval_repository = ApprovalRepository(database)
     lease_repository = LeaseRepository(database)
     frida_templates = FridaTemplateRegistry.load(device_settings)
@@ -275,6 +267,15 @@ def create_app(
         audit=audit_log,
     )
     harness_control = harness_control_override or HarnessControl.from_settings(store.get_harness())
+    workbench_session_service = WorkbenchSessionService(
+        sessions=agent_session_repository,
+        cases=case_repository,
+        turns=workbench_turn_repository,
+        usage=usage_ledger_repository,
+        events=workbench_event_log,
+        audit=audit_log,
+        harness=harness_control,
+    )
     tool_readiness = tool_readiness_override or OfflineToolReadiness(
         Path(__file__).resolve().parents[3] / "tools" / "manifest.json"
     )

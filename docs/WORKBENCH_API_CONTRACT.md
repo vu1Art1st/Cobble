@@ -1023,6 +1023,7 @@ The workbench executes Agent turns in the control plane, so it now records one
 | `GET /api/v1/sessions/{session_id}/turns` | one Session's turns in `turn_no` order |
 | `GET /api/v1/turns/{turn_id}` | one turn |
 | `GET /api/v1/turns/{turn_id}/messages` | the turn's bounded message excerpts in order |
+| `POST /api/v1/turns/{turn_id}/cancel` | request cancellation of a running turn |
 
 A turn carries `turn_no` (monotonic inside its session), `role`, `input_summary`,
 `status`, `finish_reason`, `usage`, `llm_call_id`, `tool_run_ids`, `error`,
@@ -1042,6 +1043,36 @@ A turn is settled exactly once: a terminal turn is never rewritten, so a late or
 duplicated settle keeps the first terminal status, reason and error. This is what
 makes the cancel path safe to build on top — a cancel that races the running
 thread cannot be silently overwritten by it.
+
+
+#### Cancellation is a request, not a verdict
+
+`POST /turns/{turn_id}/cancel` marks the turn, and the coordinator that owns the
+turn writes its terminal state. Two writers never disagree about one outcome.
+
+DSH exposes no mid-turn wire cancel: the adapter cancels by closing the runtime,
+which stops an in-flight turn by tearing the client down. So the request is
+recorded immediately — the response returns the turn with `cancel_requested_at`
+set and its status still `running` — and whichever way the run comes back, the
+coordinator sees the request:
+
+| The run came back as | The turn settles as | The task settles as |
+| --- | --- | --- |
+| a teardown error | `cancelled`, `finish_reason: cancelled` | `interrupted` |
+| a completed answer | `cancelled` (the late answer is not the operator's outcome) | `interrupted` |
+
+The task becomes `interrupted`, never `failed`: an operator decision must not be
+reported as a defect, and `interrupted` is resumable, so the work is recoverable
+rather than lost. The unfinished LLM call is likewise recorded as `interrupted`
+with `error_category: cancelled` instead of `failed`, so the usage ledger does not
+blame the provider. One `task.cancelled` timeline event is written, and the caller
+that was waiting on the cancelled turn receives `409 turn.cancelled`.
+
+A turn that already has an outcome is returned unchanged: there is nothing left to
+stop, so the endpoint is an idempotent no-op rather than an error. Cancelling only
+ever targets the caller's own turn — if a *different* Session is running, the
+request fails with `409 turn.cancel_target_mismatch` instead of interrupting
+somebody else's work.
 
 ### 13.6 Session detail and title (Phase 3C)
 

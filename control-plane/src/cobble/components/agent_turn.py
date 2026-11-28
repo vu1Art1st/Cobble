@@ -5,11 +5,17 @@ from time import perf_counter
 from typing import NoReturn
 from uuid import uuid4
 
-from cobble.agent.state import TaskState
+from cobble.agent.state import TaskState, can_transition
 from cobble.components.harness_control import HarnessControl
 from cobble.components.task_execution import TaskExecutionJournal
 from cobble.context.planner import ContextPlanner, ContextPlanResult
-from cobble.errors import CairnError, InvalidRequestError, ModelTurnError, ResourceLimitError
+from cobble.errors import (
+    CairnError,
+    InvalidRequestError,
+    ModelTurnError,
+    ResourceLimitError,
+    TurnCancelledError,
+)
 from cobble.harness.prompt_state import PromptStateRecord, PromptStateWriter
 from cobble.harness.session_mirror import SessionMirror
 from cobble.prompts.registry import PromptRole
@@ -293,6 +299,21 @@ class AgentTurnCoordinator:
                 usage=usage_values,
                 elapsed_ms=elapsed_ms,
             )
+            if self._cancel_requested(turn.id):
+                # The run came back before the teardown reached it. The call did
+                # complete at the provider, but the operator cancelled the turn,
+                # so the ledger must not report a clean completed call either.
+                self._usage.finish_call(
+                    call_id=llm_call.id,
+                    status="interrupted",
+                    usage=usage_values,
+                    elapsed_ms=elapsed_ms,
+                    error_category="cancelled",
+                    error_code="turn.cancelled",
+                )
+                self._settle_cancelled(
+                    task=task, session=session, turn=turn, llm_call_id=llm_call.id
+                )
             mirrored = self._mirror.mirror_if_present(session.id)
             task = self._journal.transition(
                 task,
@@ -356,7 +377,35 @@ class AgentTurnCoordinator:
                 llm_call_id=llm_call.id,
                 usage=usage_values,
             )
+        except TurnCancelledError:
+            # A cancellation is an operator decision, not a failure: settle it
+            # once here and never route it through the failure path.
+            raise
         except CairnError as error:
+            cancelled = turn is not None and self._cancel_requested(turn.id)
+            if llm_call is not None and not usage_finalized and cancelled:
+                # Account for the unfinished attempt and call against the
+                # cancellation so the ledger does not blame the provider for an
+                # operator decision, and does not leave the attempt open.
+                cancelled_ms = max(0, round((perf_counter() - run_started) * 1000))
+                if attempt is not None:
+                    self._usage.finish_attempt(
+                        attempt_id=attempt.id,
+                        status="interrupted",
+                        usage=_empty_usage(),
+                        latency_ms=cancelled_ms,
+                        error_category="cancelled",
+                        error_code="turn.cancelled",
+                    )
+                self._usage.finish_call(
+                    call_id=llm_call.id,
+                    status="interrupted",
+                    usage=_empty_usage(),
+                    elapsed_ms=cancelled_ms,
+                    error_category="cancelled",
+                    error_code="turn.cancelled",
+                )
+                usage_finalized = True
             if llm_call is not None and not usage_finalized:
                 elapsed_ms = max(0, round((perf_counter() - run_started) * 1000))
                 empty_usage = _empty_usage()
@@ -377,6 +426,13 @@ class AgentTurnCoordinator:
                     error_category=error.category.value,
                     error_code=error.code,
                 )
+            if cancelled and turn is not None:
+                self._settle_cancelled(
+                    task=task,
+                    session=session,
+                    turn=turn,
+                    llm_call_id=None if llm_call is None else llm_call.id,
+                )
             if turn is not None:
                 self._turns.finish(
                     turn_id=turn.id,
@@ -391,6 +447,47 @@ class AgentTurnCoordinator:
                 state=state,
                 error=error,
             )
+
+    def _cancel_requested(self, turn_id: str) -> bool:
+        """Report whether an operator asked to cancel this turn."""
+
+        return self._turns.get(turn_id).cancel_requested_at is not None
+
+    def _settle_cancelled(
+        self,
+        *,
+        task: TaskRecord,
+        session: AgentSessionRecord | None,
+        turn: TurnRecord,
+        llm_call_id: str | None,
+    ) -> NoReturn:
+        """Settle a cancelled turn and stop the task where it stands.
+
+        The turn is the record of what the operator asked for; the task becomes
+        `interrupted`, which is resumable, rather than `failed`, which would
+        misreport an operator decision as a defect.
+        """
+
+        self._turns.finish(
+            turn_id=turn.id,
+            status="cancelled",
+            finish_reason="cancelled",
+            llm_call_id=llm_call_id,
+        )
+        if session is not None:
+            self._sessions.finish(session_id=session.id, status="interrupted")
+        if can_transition(task.status, TaskState.interrupted):
+            interrupted = self._journal.transition(
+                task,
+                TaskState.interrupted,
+                reason="turn_cancelled",
+            )
+            self._journal.record_event(
+                task=interrupted,
+                kind="task.cancelled",
+                payload={"turn_id": turn.id, "session_id": None if session is None else session.id},
+            )
+        raise TurnCancelledError()
 
     def _begin_session(
         self,

@@ -228,3 +228,10 @@ class ModelTurnError(CairnError):
             hint=hint,
             retryable=retryable,
         )
+
+
+class TurnCancelledError(ConflictError):
+    """An operator cancellation stopped the turn before it produced an outcome."""
+
+    def __init__(self, message: str = "The turn was cancelled") -> None:
+        super().__init__(code="turn.cancelled", message=message)

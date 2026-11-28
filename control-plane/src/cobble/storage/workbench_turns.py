@@ -41,6 +41,7 @@ class TurnRecord:
     created_at: str
     updated_at: str
     finished_at: str | None
+    cancel_requested_at: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,6 +120,36 @@ class WorkbenchTurnRepository:
         except sqlite3.Error as exc:
             raise StorageError("Turn could not be opened") from exc
         return self.get(turn_id)
+
+    def request_cancel(self, turn_id: str) -> tuple[TurnRecord, bool]:
+        """Mark an open turn as cancellation-requested.
+
+        Returns the turn and whether this call was the one that requested it. An
+        already terminal turn is returned unchanged: there is nothing left to
+        cancel, and the caller must not signal a runtime that has moved on.
+        """
+
+        now = utc_now_text()
+        with self._database.transaction() as connection:
+            row = connection.execute(
+                "SELECT status, cancel_requested_at FROM workbench_turns WHERE id = ?",
+                (turn_id,),
+            ).fetchone()
+            if row is None:
+                raise ResourceNotFoundError(
+                    code="turn.not_found",
+                    message="Turn was not found",
+                )
+            if str(row["status"]) in _TERMINAL_TURN_STATES:
+                return self.get(turn_id), False
+            already = row["cancel_requested_at"] is not None
+            if not already:
+                connection.execute(
+                    "UPDATE workbench_turns SET cancel_requested_at = ?, updated_at = ?"
+                    " WHERE id = ? AND cancel_requested_at IS NULL",
+                    (now, now, turn_id),
+                )
+        return self.get(turn_id), not already
 
     def finish(
         self,
@@ -354,14 +385,18 @@ class WorkbenchTurnRepository:
 _TURN_COLUMNS = """
     id, schema_version, case_id, task_id, session_id, turn_no, role, input_summary,
     status, finish_reason, usage_json, llm_call_id, tool_run_ids_json, error_json,
-    created_at, updated_at, finished_at
+    created_at, updated_at, finished_at, cancel_requested_at
 """
+
+# A turn in one of these states has an outcome; nothing may reopen it.
+_TERMINAL_TURN_STATES = frozenset({"completed", "failed", "cancelled", "interrupted"})
 
 
 def _row_to_turn(row: sqlite3.Row) -> TurnRecord:
     tool_run_ids = [str(item) for item in decode_json_array(str(row["tool_run_ids_json"]))]
     finish_reason = row["finish_reason"]
     finished_at = row["finished_at"]
+    cancel_requested_at = row["cancel_requested_at"]
     return TurnRecord(
         id=str(row["id"]),
         schema_version=str(row["schema_version"]),
@@ -380,6 +415,7 @@ def _row_to_turn(row: sqlite3.Row) -> TurnRecord:
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
         finished_at=None if finished_at is None else str(finished_at),
+        cancel_requested_at=(None if cancel_requested_at is None else str(cancel_requested_at)),
     )
 
 

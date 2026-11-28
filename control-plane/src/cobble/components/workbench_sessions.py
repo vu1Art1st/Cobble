@@ -3,12 +3,18 @@
 from dataclasses import dataclass
 
 from cobble.components.audit_log import AuditLog
+from cobble.components.harness_control import HarnessControl
 from cobble.components.workbench_events import WorkbenchEventLog
+from cobble.errors import ConflictError
 from cobble.storage.agent_sessions import AgentSessionRecord, AgentSessionRepository
 from cobble.storage.cases import CaseRepository
 from cobble.storage.json_values import JsonObject
 from cobble.storage.usage import SessionUsageSummary, UsageLedgerRepository
-from cobble.storage.workbench_turns import TurnAggregate, WorkbenchTurnRepository
+from cobble.storage.workbench_turns import (
+    TurnAggregate,
+    TurnRecord,
+    WorkbenchTurnRepository,
+)
 
 # The runtime owns Session status; only the title is an operator-editable field.
 OPERATOR_EDITABLE_SESSION_FIELDS = ("title",)
@@ -42,6 +48,7 @@ class WorkbenchSessionService:
         usage: UsageLedgerRepository,
         events: WorkbenchEventLog,
         audit: AuditLog,
+        harness: HarnessControl,
     ) -> None:
         self._sessions = sessions
         self._cases = cases
@@ -49,6 +56,7 @@ class WorkbenchSessionService:
         self._usage = usage
         self._events = events
         self._audit = audit
+        self._harness = harness
 
     def detail(self, session_id: str) -> SessionDetail:
         """Read one Session with its turn and usage aggregates."""
@@ -94,3 +102,51 @@ class WorkbenchSessionService:
             payload=payload,
         )
         return self.detail(renamed.id)
+
+    def request_turn_cancel(self, *, turn_id: str, actor: str = "local_operator") -> TurnRecord:
+        """Ask a running turn to stop.
+
+        This only *requests* cancellation: the coordinator that owns the turn
+        writes its terminal `cancelled` state, so two writers can never disagree
+        about the outcome. An already settled turn is returned untouched.
+        """
+
+        turn = self._turns.get(turn_id)
+        record, changed = self._turns.request_cancel(turn_id)
+        if not changed:
+            return record
+        status = self._harness.status()
+        if status.running:
+            if status.last_session_id != turn.session_id:
+                # Serialized turns mean the running Session should be this one; if
+                # it is not, cancelling would stop somebody else's work. Refuse and
+                # leave the request recorded rather than interrupt the wrong run.
+                raise ConflictError(
+                    code="turn.cancel_target_mismatch",
+                    message="The running Session is not this turn's Session",
+                )
+            self._harness.cancel()
+        payload: JsonObject = {
+            "turn_id": turn.id,
+            "session_id": turn.session_id,
+            "task_id": turn.task_id,
+            "actor": actor,
+        }
+        self._events.publish(
+            event_type="turn.cancel_requested",
+            scope_kind="case",
+            subject_type="turn",
+            subject_id=turn.id,
+            correlation_id=turn.task_id,
+            data=payload,
+            case_id=turn.case_id,
+            task_id=turn.task_id,
+            session_id=turn.session_id,
+        )
+        self._audit.append(
+            case_id=turn.case_id,
+            kind="turn.cancel_requested",
+            actor=actor,
+            payload=payload,
+        )
+        return record

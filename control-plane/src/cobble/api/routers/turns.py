@@ -4,7 +4,11 @@ from typing import Annotated
 
 from fastapi import APIRouter, Depends, Query
 
-from cobble.api.dependencies import get_task_catalog, get_workbench_turn_repository
+from cobble.api.dependencies import (
+    get_task_catalog,
+    get_workbench_session_service,
+    get_workbench_turn_repository,
+)
 from cobble.api.schemas.turns import (
     TurnListResponse,
     TurnMessageListResponse,
@@ -12,6 +16,7 @@ from cobble.api.schemas.turns import (
     TurnResponse,
 )
 from cobble.components.task_catalog import TaskCatalog
+from cobble.components.workbench_sessions import WorkbenchSessionService
 from cobble.storage.workbench_turns import WorkbenchTurnRepository
 
 router = APIRouter(prefix="/api/v1", tags=["turns"])
@@ -76,3 +81,18 @@ def list_turn_messages(
             for record in turns.list_messages(turn_id=turn_id, limit=limit)
         ],
     )
+
+
+@router.post("/turns/{turn_id}/cancel", response_model=TurnResponse)
+def cancel_turn(
+    turn_id: str,
+    service: Annotated[WorkbenchSessionService, Depends(get_workbench_session_service)],
+) -> TurnResponse:
+    """Ask a running turn to stop.
+
+    Cancellation is a request, not a verdict: the coordinator that owns the turn
+    writes its terminal state. A turn that already has an outcome is returned
+    unchanged, because there is nothing left to stop.
+    """
+
+    return TurnResponse.from_record(service.request_turn_cancel(turn_id=turn_id))
