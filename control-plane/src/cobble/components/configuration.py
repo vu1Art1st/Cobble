@@ -917,6 +917,82 @@ class ConfigurationService:
             for row in rows
         ]
 
+    def delete(self, resource_id: str, *, expected_revision: int) -> None:
+        """Delete a configuration and release its secret references.
+
+        Refused while a project uses the resource as its default, so a project
+        cannot be left pointing at something that no longer exists.
+        """
+
+        record = self.get(resource_id)
+        if record.revision != expected_revision:
+            raise _revision_conflict()
+        dependents = self._project_dependents(record)
+        if dependents:
+            names = ", ".join(f"{name} ({project_id})" for project_id, name in dependents)
+            raise ConflictError(
+                code="configuration.in_use",
+                message=f"This configuration is the default for project {names}",
+                hint="Change the project default before deleting the configuration",
+            )
+        try:
+            with self._database.transaction() as connection:
+                cursor = connection.execute(
+                    "DELETE FROM configuration_resources WHERE id = ? AND revision = ?",
+                    (resource_id, expected_revision),
+                )
+                if cursor.rowcount != 1:
+                    raise _revision_conflict()
+        except sqlite3.Error as exc:
+            raise StorageError("Configuration could not be deleted") from exc
+        # Ordered after the delete: a stale reference only prevents the secret
+        # from being deleted, while a stale resource row would still serve.
+        self._release_secret_references(record)
+        if self._events is not None:
+            self._events.publish(
+                event_type="config.deleted",
+                subject_type=record.kind,
+                subject_id=record.id,
+                scope_kind="project" if record.project_id else "global",
+                project_id=record.project_id,
+                data={
+                    "resource_id": record.id,
+                    "kind": record.kind,
+                    "name": record.name,
+                    "revision": record.revision,
+                    "environment": record.environment,
+                },
+            )
+
+    def _project_dependents(self, record: ConfigurationRecord) -> list[tuple[str, str]]:
+        """List projects that use this configuration as their default."""
+
+        query = {
+            "model_profile": "SELECT id, name FROM projects WHERE default_model_id = ?",
+            "agent_profile": "SELECT id, name FROM projects WHERE default_agent_id = ?",
+        }.get(record.kind)
+        if query is None:
+            return []
+        with self._database.connect() as connection:
+            rows = connection.execute(query, (record.id,)).fetchall()
+        return [(str(row["id"]), str(row["name"])) for row in rows]
+
+    def _release_secret_references(self, record: ConfigurationRecord) -> None:
+        """Tell core this configuration no longer owns its secrets."""
+
+        if self._core_secrets is None:
+            return
+        for reference in refs_from_json(record.secret_refs).values():
+            try:
+                self._core_secrets.remove_reference(
+                    reference.name,
+                    owner_kind="configuration",
+                    owner_id=record.id,
+                )
+            except ResourceNotFoundError:
+                # The secret is already gone; the reference went with it.
+                continue
+
     def secret_key_names(self, record: ConfigurationRecord, field: str) -> list[str]:
         """List stored key names for a nested secret field, never its values."""
 

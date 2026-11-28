@@ -41,8 +41,10 @@ Reports, Evidence, Tools, Models, MCP, Agents and Settings. Screens use
 - Conversation turn history and message submission.
 - Task retry, cancel and pause controls.
 - CandidateFlag submission and authoritative attempt outcomes.
-- Workbench approval decisions and ToolDefinition catalog reads.
-- Settings, configuration delete/default/rollback and runtime safety controls.
+- Workbench approval decisions need `arguments_sha256` (available).
+- Settings and runtime safety controls. (Configuration delete now exists; a project
+  default is set through `PATCH /projects/{id}` with `default_model_id` /
+  `default_agent_id`, and rollback exists for all three configuration kinds.)
 - Native Project/Challenge bundle file picker. The backend import route exists, but this branch does not expose the file workflow.
 
 ## Verification

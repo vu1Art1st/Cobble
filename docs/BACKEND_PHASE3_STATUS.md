@@ -86,7 +86,7 @@ BFF-authored because they describe BFF-owned case and artifact work.
   rebuild `before == after`, `created=2` → renamed payload exits 1 with
   `{"error":{"code":"source_hash_conflict",…}}` and the stored row is unchanged.
 - `control-plane`: `mypy --strict src` → Success (132 files);
-  `pytest -q` → 231 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
+  `pytest -q` → 235 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
   this phase touches.
 - Core write protocol smoke (temp DB): `project.create` minted
   `prj_2f4beda6…` (revision 1) → `challenge.create` + `project.update` in one batch
@@ -216,6 +216,15 @@ out of core. The route reads `request.api_key.get_secret_value()` instead.
   id alone is impossible. Missing digest → `422`; wrong digest →
   `409 approval.arguments_mismatch` with the approval left pending. The audit row
   records the digest the reviewer was bound to.
+- **Configuration delete.** `DELETE` on each of the three configuration kinds
+  returns `204`, requires `If-Match` and `Idempotency-Key`, releases the core
+  secret references it registered, and emits `config.deleted` (kind, name,
+  revision, environment — no credential). It is refused with
+  `409 configuration.in_use` while a project uses the resource as its default, so
+  a project can never point at something that is gone. Deleting a resource
+  cascades its version and per-resource audit rows (migration 0014); the deletion
+  stays visible in the event stream. Setting a *default* needed no new endpoint —
+  `PATCH /projects/{id}` already carries `default_model_id` / `default_agent_id`.
 - **ToolDefinition catalog read.** `GET /api/v1/tool-definitions` returns native
   actions from the checksum-locked catalog (`execution_allowed: true`, with risk,
   lane, writer, idempotency, argument model and timeout) and discovered MCP tools
@@ -238,9 +247,9 @@ another that a wrong digest is `409 approval.arguments_mismatch`.
 2. Task pause/resume/cancel/retry with `can_pause` / `can_resume` / `can_cancel`.
 3. CandidateFlag create/ground/reject; Submission create/list/detail.
 4. Settings read/write/version/audit.
-5. Configuration DELETE and default.
-6. Idempotency and revision coverage over the new writes, with the 3D
-   compatibility pass.
+5. Idempotency and revision coverage over the new writes, with the 3D
+   compatibility pass. (The idempotency middleware already covers every mutation
+   under `/api/v1/workbench/`, DELETE included.)
 
 ### Not yet done in 3B
 

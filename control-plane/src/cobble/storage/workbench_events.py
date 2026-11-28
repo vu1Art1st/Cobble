@@ -25,6 +25,7 @@ _EVENT_TYPES = frozenset(
         "config.validation_failed",
         "config.activated",
         "config.rolled_back",
+        "config.deleted",
         "report.started",
         "report.completed",
         "report.failed",

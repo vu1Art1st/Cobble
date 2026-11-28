@@ -2,7 +2,7 @@
 
 from typing import Annotated, cast
 
-from fastapi import APIRouter, Depends, Header, Query, status
+from fastapi import APIRouter, Depends, Header, Query, Response, status
 
 from cobble.api.dependencies import get_configuration_service
 from cobble.api.schemas.configuration import (
@@ -116,6 +116,21 @@ def list_model_profile_models(
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
 ) -> ModelListResponse:
     return ModelListResponse(items=list(service.list_models(profile_id)))
+
+
+@router.delete("/model-profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_model_profile(
+    profile_id: str,
+    service: Annotated[ConfigurationService, Depends(get_configuration_service)],
+    if_match: str | None = Header(default=None, alias="If-Match"),
+) -> Response:
+    """Delete a model profile, releasing its secret references.
+
+    Refused while a project uses it as its default.
+    """
+
+    service.delete(profile_id, expected_revision=_revision(if_match))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/model-profiles/{profile_id}/rollback", response_model=ModelProfileResponse)
@@ -253,6 +268,21 @@ def discover_mcp_server(
     return _validation_response(service.validate(server_id, check_kind="discover", discover=True))
 
 
+@router.delete("/mcp-servers/{server_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_mcp_server(
+    server_id: str,
+    service: Annotated[ConfigurationService, Depends(get_configuration_service)],
+    if_match: str | None = Header(default=None, alias="If-Match"),
+) -> Response:
+    """Delete a MCP server, releasing its secret references.
+
+    Refused while a project uses it as its default.
+    """
+
+    service.delete(server_id, expected_revision=_revision(if_match))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/mcp-servers/{server_id}/rollback", response_model=McpServerResponse)
 def rollback_mcp_server(
     server_id: str,
@@ -356,6 +386,21 @@ def validate_agent_profile(
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
 ) -> ConfigurationValidationResponse:
     return _validation_response(service.validate(profile_id))
+
+
+@router.delete("/agent-profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_agent_profile(
+    profile_id: str,
+    service: Annotated[ConfigurationService, Depends(get_configuration_service)],
+    if_match: str | None = Header(default=None, alias="If-Match"),
+) -> Response:
+    """Delete a agent profile, releasing its secret references.
+
+    Refused while a project uses it as its default.
+    """
+
+    service.delete(profile_id, expected_revision=_revision(if_match))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/agent-profiles/{profile_id}/rollback", response_model=AgentProfileResponse)

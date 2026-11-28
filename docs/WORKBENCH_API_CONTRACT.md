@@ -962,3 +962,21 @@ tell which catalog it is reading. Filters: `source=native|mcp`, `server_id`, and
 server, `server_id` or an `allowlist_status` other than `approved` narrows the
 result to discovered MCP tools. Listing is metadata only — no credential value
 from a server configuration appears in the response.
+
+**Configuration delete and default.**
+
+- `DELETE /model-profiles/{id}`, `DELETE /mcp-servers/{id}`,
+  `DELETE /agent-profiles/{id}` → `204`. `If-Match` and `Idempotency-Key` are both
+  required, like every other configuration write. The delete releases the
+  resource's core secret references (the owner is unregistered, so the secret
+  becomes deletable) and emits `config.deleted`.
+- Deleting is refused with `409 configuration.in_use` while a project uses the
+  resource as its default, and the message names the project. Clear the project's
+  `default_model_id` / `default_agent_id` first.
+- Version rows and per-resource audit rows cascade with the resource, as declared
+  by migration 0014. The deletion itself stays visible in the workbench event
+  stream (`config.deleted`, with kind, name, revision and environment but no
+  credential).
+- **Setting a default needs no new endpoint**: `PATCH /projects/{id}` already
+  accepts `default_model_id` and `default_agent_id`, and the project response
+  returns them.

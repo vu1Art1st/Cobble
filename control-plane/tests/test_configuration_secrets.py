@@ -298,3 +298,125 @@ def test_core_secret_is_named_per_resource_and_leaf(
         names = {entry.name for entry in listed}
         assert {str(first_ref["name"]), str(second_ref["name"])} <= names
         assert core.references(str(first_ref["name"])) == (f"configuration:{first['id']}",)
+
+
+def test_delete_releases_the_secret_reference_and_removes_the_row(
+    settings_store: SettingsStore,
+) -> None:
+    app = create_app(settings_store)
+    core = CoreSecretClient.from_environment()
+    with TestClient(app) as client:
+        created = _create_model(client, API_KEY)
+        resource_id = str(created["id"])
+        name = str(_api_key_reference(app, resource_id)["name"])
+        assert core.references(name) == (f"configuration:{resource_id}",)
+
+        deleted = client.delete(
+            f"/api/v1/workbench/model-profiles/{resource_id}",
+            headers={**_headers(), "If-Match": '"1"'},
+        )
+        assert deleted.status_code == 204, deleted.text
+        assert client.get(f"/api/v1/workbench/model-profiles/{resource_id}").status_code == 404
+
+        # The configuration stopped owning the secret, so core may now delete it.
+        assert core.references(name) == ()
+        core.delete_secret(name)
+        assert name not in {entry.name for entry in core.list_secrets()[1]}
+
+        database: SqliteDatabase = app.state.database
+        with database.connect() as connection:
+            versions = connection.execute(
+                "SELECT count(*) AS n FROM configuration_versions WHERE resource_id = ?",
+                (resource_id,),
+            ).fetchone()
+        assert int(versions["n"]) == 0, "version rows cascade with the resource"
+
+
+def test_delete_requires_a_matching_revision(settings_store: SettingsStore) -> None:
+    app = create_app(settings_store)
+    with TestClient(app) as client:
+        created = _create_model(client, API_KEY)
+        resource_id = str(created["id"])
+        client.patch(
+            f"/api/v1/workbench/model-profiles/{resource_id}",
+            headers={**_headers(), "If-Match": '"1"'},
+            json={"max_tokens": 2048},
+        )
+
+        # The idempotency key is present; only If-Match is missing.
+        without_header = client.delete(
+            f"/api/v1/workbench/model-profiles/{resource_id}", headers=_headers()
+        )
+        stale = client.delete(
+            f"/api/v1/workbench/model-profiles/{resource_id}",
+            headers={**_headers(), "If-Match": '"1"'},
+        )
+        current = client.delete(
+            f"/api/v1/workbench/model-profiles/{resource_id}",
+            headers={**_headers(), "If-Match": '"2"'},
+        )
+
+    assert without_header.status_code == 400
+    assert without_header.json()["error"]["code"] == "resource.if_match_required"
+    assert stale.status_code == 409
+    assert stale.json()["error"]["code"] == "resource.revision_conflict"
+    assert current.status_code == 204
+
+
+def test_delete_is_refused_while_a_project_defaults_to_it(
+    settings_store: SettingsStore,
+) -> None:
+    """A project must never be left pointing at a configuration that is gone."""
+
+    app = create_app(settings_store)
+    with TestClient(app) as client:
+        created = _create_model(client, API_KEY)
+        resource_id = str(created["id"])
+        project = client.post(
+            "/api/v1/workbench/projects",
+            headers=_headers(),
+            json={"name": "Delete guard", "default_model_id": resource_id},
+        )
+        assert project.status_code == 201, project.text
+
+        refused = client.delete(
+            f"/api/v1/workbench/model-profiles/{resource_id}",
+            headers={**_headers(), "If-Match": '"1"'},
+        )
+        assert refused.status_code == 409
+        assert refused.json()["error"]["code"] == "configuration.in_use"
+        assert "Delete guard" in refused.json()["error"]["message"]
+
+        # Detach the project, then the delete succeeds.
+        detached = client.patch(
+            f"/api/v1/workbench/projects/{project.json()['id']}",
+            headers={**_headers(), "If-Match": '"1"'},
+            json={"default_model_id": ""},
+        )
+        assert detached.status_code == 200, detached.text
+        assert (
+            client.delete(
+                f"/api/v1/workbench/model-profiles/{resource_id}",
+                headers={**_headers(), "If-Match": '"1"'},
+            ).status_code
+            == 204
+        )
+
+
+def test_delete_records_an_event_without_a_secret_value(
+    settings_store: SettingsStore,
+) -> None:
+    app = create_app(settings_store)
+    with TestClient(app) as client:
+        created = _create_model(client, API_KEY)
+        client.delete(
+            f"/api/v1/workbench/model-profiles/{created['id']}",
+            headers={**_headers(), "If-Match": '"1"'},
+        )
+        events = app.state.workbench_event_log.list_after(scope_kind="global", after_seq=0)
+
+    deleted = [event for event in events if event.event_type == "config.deleted"]
+    assert len(deleted) == 1
+    assert deleted[0].subject_id == created["id"]
+    assert deleted[0].payload["revision"] == 1
+    assert API_KEY not in json.dumps(deleted[0].payload)
