@@ -797,6 +797,23 @@ command environment; a mismatch is refused rather than silently retargeted.
 `source_hash` tracks the imported upstream content, so local edits bump
 `revision` without rewriting it, matching the Phase 2 BFF rules.
 
+**Who writes (Phase 3A, step 2).** Project and Challenge writes now originate in
+Cobble core. The control plane calls `wb-apply` and copies core's authoritative
+record verbatim into its own tables, which are therefore a *disposable read
+projection*: `ProjectChallengeService.rebuild_projection(environment)` deletes
+the environment's rows and replays them from `wb-export`, so a damaged or empty
+projection is recoverable without touching core. Challenge attachment rows are
+artifact links owned by the control plane and are carried across a rebuild.
+
+Wire compatibility is preserved: core's `revision_conflict` is translated back to
+the published `resource.revision_conflict`, and core's
+`identity_conflict`/`source_hash_conflict` to `project.source_conflict` /
+`challenge.source_conflict`. Operation results echo the full authoritative
+Project/Challenge so no extra round trip is needed. Bounds the projection's CHECK
+constraints enforce (name ≤160, description ≤8000, title ≤200, category ≤128,
+challenge description ≤64000, `flag_format` ≤1000) are now also enforced by core
+as `invalid_input`, so core can never accept a record the projection cannot hold.
+
 **Idempotent migration.** Re-running `wb-import` with a byte-identical payload
 creates nothing, re-emits no event, and reports `created=0, replayed=N`. A
 `source_hash` mismatch is refused rather than overwritten, which is the required

@@ -1,6 +1,7 @@
 import base64
 import json
 from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
 from uuid import uuid4
 
 from fastapi.testclient import TestClient
@@ -46,7 +47,9 @@ def _challenge(client: TestClient, project_id: str, title: str = "PCAP") -> dict
     return response.json()
 
 
-def test_project_challenge_case_scope_and_patch(settings_store: SettingsStore) -> None:
+def test_project_challenge_case_scope_and_patch(
+    settings_store: SettingsStore, core_binary: Path
+) -> None:
     app = create_app(settings_store)
     with TestClient(app) as client:
         project = _project(client)
@@ -94,7 +97,9 @@ def test_project_challenge_case_scope_and_patch(settings_store: SettingsStore) -
     assert mismatch.json()["error"]["code"] == "case.scope_mismatch"
 
 
-def test_import_bundle_attachment_path_and_idempotent_replay(settings_store: SettingsStore) -> None:
+def test_import_bundle_attachment_path_and_idempotent_replay(
+    settings_store: SettingsStore, core_binary: Path
+) -> None:
     app = create_app(settings_store)
     body = {
         "project_id": "",
@@ -158,7 +163,7 @@ def test_import_bundle_attachment_path_and_idempotent_replay(settings_store: Set
 
 
 def test_idempotency_required_conflict_concurrency_and_restart(
-    settings_store: SettingsStore,
+    settings_store: SettingsStore, core_binary: Path
 ) -> None:
     app = create_app(settings_store)
     body = {"name": "Stable project", "description": "", "environment": "production"}
@@ -206,7 +211,9 @@ def test_idempotency_required_conflict_concurrency_and_restart(
     assert restarted_replay.json()["id"] == first.json()["id"]
 
 
-def test_events_are_scoped_replayable_and_survive_restart(settings_store: SettingsStore) -> None:
+def test_events_are_scoped_replayable_and_survive_restart(
+    settings_store: SettingsStore, core_binary: Path
+) -> None:
     app = create_app(settings_store)
     with TestClient(app) as client:
         first_project = _project(client, "Project A")
@@ -251,7 +258,9 @@ def test_events_are_scoped_replayable_and_survive_restart(settings_store: Settin
     assert [event.id for event in persisted] == [event.id for event in first_events]
 
 
-def test_idempotency_scope_retention_and_expiry(settings_store: SettingsStore) -> None:
+def test_idempotency_scope_retention_and_expiry(
+    settings_store: SettingsStore, core_binary: Path
+) -> None:
     app = create_app(settings_store)
     key = _key()
     body = {"name": "Scoped project", "description": "", "environment": "production"}

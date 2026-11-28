@@ -14,6 +14,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"unicode/utf8"
 
 	"cobble/internal/blackboard"
 )
@@ -180,6 +181,12 @@ func (s *Service) ImportProject(in ProjectInput) (blackboard.Project, bool, erro
 	if name == "" {
 		return blackboard.Project{}, false, fmt.Errorf("%w: project name is required", ErrInvalidInput)
 	}
+	if err := checkLength("project name", name, 160); err != nil {
+		return blackboard.Project{}, false, err
+	}
+	if err := checkLength("project description", in.Description, 8000); err != nil {
+		return blackboard.Project{}, false, err
+	}
 	if err := validateEnvironment(in.Environment); err != nil {
 		return blackboard.Project{}, false, err
 	}
@@ -273,6 +280,20 @@ func (s *Service) ImportChallenge(in ChallengeInput) (blackboard.WorkbenchChalle
 	}
 	if strings.TrimSpace(in.Title) == "" {
 		return blackboard.WorkbenchChallenge{}, false, fmt.Errorf("%w: challenge title is required", ErrInvalidInput)
+	}
+	for _, bounded := range []struct {
+		field string
+		value string
+		limit int
+	}{
+		{"challenge title", in.Title, 200},
+		{"challenge category", in.Category, 128},
+		{"challenge description", in.Description, 64000},
+		{"challenge flag_format", in.FlagFormat, 1000},
+	} {
+		if err := checkLength(bounded.field, bounded.value, bounded.limit); err != nil {
+			return blackboard.WorkbenchChallenge{}, false, err
+		}
 	}
 	if err := validateEnvironment(in.Environment); err != nil {
 		return blackboard.WorkbenchChallenge{}, false, err
@@ -601,9 +622,15 @@ func (s *Service) UpdateProject(id string, patch ProjectPatch, expectedRevision 
 		if name == "" {
 			return blackboard.Project{}, fmt.Errorf("%w: project name must not be empty", ErrInvalidInput)
 		}
+		if err := checkLength("project name", name, 160); err != nil {
+			return blackboard.Project{}, err
+		}
 		project.Name = name
 	}
 	if patch.Description != nil {
+		if err := checkLength("project description", *patch.Description, 8000); err != nil {
+			return blackboard.Project{}, err
+		}
 		project.Description = *patch.Description
 	}
 	if patch.DefaultModelID != nil {
@@ -694,6 +721,9 @@ func (s *Service) UpdateChallenge(id string, patch ChallengePatch, expectedRevis
 		if title == "" {
 			return blackboard.WorkbenchChallenge{}, fmt.Errorf("%w: challenge title must not be empty", ErrInvalidInput)
 		}
+		if err := checkLength("challenge title", title, 200); err != nil {
+			return blackboard.WorkbenchChallenge{}, err
+		}
 		challenge.Title = title
 	}
 	if patch.Category != nil {
@@ -778,13 +808,16 @@ type Operation struct {
 	ChallengePatch   *ChallengePatch `json:"challenge_patch,omitempty"`
 }
 
-// OperationResult reports the outcome of one operation.
+// OperationResult reports the outcome of one operation. The authoritative record
+// is echoed so callers can refresh a read projection without a second round trip.
 type OperationResult struct {
-	Op          string `json:"op"`
-	ProjectID   string `json:"project_id,omitempty"`
-	ChallengeID string `json:"challenge_id,omitempty"`
-	Revision    int64  `json:"revision,omitempty"`
-	Created     bool   `json:"created,omitempty"`
+	Op          string                         `json:"op"`
+	ProjectID   string                         `json:"project_id,omitempty"`
+	ChallengeID string                         `json:"challenge_id,omitempty"`
+	Revision    int64                          `json:"revision,omitempty"`
+	Created     bool                           `json:"created,omitempty"`
+	Project     *blackboard.Project            `json:"project,omitempty"`
+	Challenge   *blackboard.WorkbenchChallenge `json:"challenge,omitempty"`
 }
 
 // ApplyOperations runs the ordered write protocol. Operations apply in order and
@@ -822,7 +855,10 @@ func (s *Service) applyOperation(environment string, operation Operation) (Opera
 		if err != nil {
 			return OperationResult{}, err
 		}
-		return OperationResult{Op: operation.Op, ProjectID: project.ID, Revision: project.Revision, Created: true}, nil
+		return OperationResult{
+			Op: operation.Op, ProjectID: project.ID, Revision: project.Revision,
+			Created: true, Project: &project,
+		}, nil
 
 	case "project.update":
 		if operation.ProjectPatch == nil {
@@ -832,14 +868,14 @@ func (s *Service) applyOperation(environment string, operation Operation) (Opera
 		if err != nil {
 			return OperationResult{}, err
 		}
-		return OperationResult{Op: operation.Op, ProjectID: project.ID, Revision: project.Revision}, nil
+		return OperationResult{Op: operation.Op, ProjectID: project.ID, Revision: project.Revision, Project: &project}, nil
 
 	case "project.archive":
 		project, err := s.ArchiveProject(operation.ID, operation.ExpectedRevision)
 		if err != nil {
 			return OperationResult{}, err
 		}
-		return OperationResult{Op: operation.Op, ProjectID: project.ID, Revision: project.Revision}, nil
+		return OperationResult{Op: operation.Op, ProjectID: project.ID, Revision: project.Revision, Project: &project}, nil
 
 	case "challenge.create":
 		if operation.Challenge == nil {
@@ -855,7 +891,7 @@ func (s *Service) applyOperation(environment string, operation Operation) (Opera
 		}
 		return OperationResult{
 			Op: operation.Op, ChallengeID: challenge.ID, ProjectID: challenge.ProjectID,
-			Revision: challenge.Revision, Created: true,
+			Revision: challenge.Revision, Created: true, Challenge: &challenge,
 		}, nil
 
 	case "challenge.update":
@@ -867,7 +903,8 @@ func (s *Service) applyOperation(environment string, operation Operation) (Opera
 			return OperationResult{}, err
 		}
 		return OperationResult{
-			Op: operation.Op, ChallengeID: challenge.ID, ProjectID: challenge.ProjectID, Revision: challenge.Revision,
+			Op: operation.Op, ChallengeID: challenge.ID, ProjectID: challenge.ProjectID,
+			Revision: challenge.Revision, Challenge: &challenge,
 		}, nil
 
 	case "challenge.archive":
@@ -876,7 +913,8 @@ func (s *Service) applyOperation(environment string, operation Operation) (Opera
 			return OperationResult{}, err
 		}
 		return OperationResult{
-			Op: operation.Op, ChallengeID: challenge.ID, ProjectID: challenge.ProjectID, Revision: challenge.Revision,
+			Op: operation.Op, ChallengeID: challenge.ID, ProjectID: challenge.ProjectID,
+			Revision: challenge.Revision, Challenge: &challenge,
 		}, nil
 
 	case "bundle.import":
@@ -1018,6 +1056,15 @@ func validateID(prefix, value string) error {
 func validateEnvironment(value string) error {
 	if value != "production" && value != "test" {
 		return fmt.Errorf("%w: environment %q must be production or test", ErrInvalidInput, value)
+	}
+	return nil
+}
+
+// checkLength keeps core inside the bounds the BFF projection declares, so a
+// core-accepted record can always be represented there.
+func checkLength(field, value string, limit int) error {
+	if utf8.RuneCountInString(value) > limit {
+		return fmt.Errorf("%w: %s must be at most %d characters", ErrInvalidInput, field, limit)
 	}
 	return nil
 }

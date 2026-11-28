@@ -184,7 +184,14 @@ type Blackboard struct {
 
 // Open opens (and migrates) the database at path.
 func Open(path string) (*Blackboard, error) {
-	db, err := sql.Open("sqlite", path)
+	// The control plane drives core through short-lived processes, so several
+	// writers can overlap. A busy timeout makes those writes wait for the lock
+	// instead of failing with SQLITE_BUSY.
+	dsn := path
+	if path != ":memory:" && !strings.Contains(path, "?") {
+		dsn = "file:" + path + "?_pragma=busy_timeout(5000)"
+	}
+	db, err := sql.Open("sqlite", dsn)
 	if err != nil {
 		return nil, err
 	}

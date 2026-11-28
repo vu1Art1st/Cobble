@@ -60,6 +60,7 @@ from cobble.components.workbench_events import WorkbenchEventLog
 from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
 from cobble.context.planner import ContextPlanner
+from cobble.core.client import CoreProjectChallengeClient
 from cobble.harness.prompt_state import PromptStateWriter
 from cobble.harness.session_mirror import SessionMirror
 from cobble.prompts import PromptRegistry
@@ -112,6 +113,7 @@ def create_app(
     session_mirror_override: SessionMirror | None = None,
     tool_readiness_override: OfflineToolReadiness | None = None,
     report_runner_override: ReporterRunner | None = None,
+    core_project_challenge: CoreProjectChallengeClient | None = None,
 ) -> FastAPI:
     """Build the local control plane with validated dependencies."""
 
@@ -292,6 +294,7 @@ def create_app(
         cases=case_catalog,
         artifacts=artifact_store,
         events=workbench_event_log,
+        core=core_project_challenge or CoreProjectChallengeClient.from_environment(),
         max_import_bytes=storage_settings.artifact_ingest_limit_bytes,
     )
     configuration_service = ConfigurationService(database, events=workbench_event_log)

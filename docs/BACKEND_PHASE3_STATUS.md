@@ -40,6 +40,21 @@ only marked done when its gate output is recorded here.
   stale binary, timeouts, malformed stdout, and non-JSON stderr safely.
 - Contract delta section 13.1.
 
+### 3A step 2: the BFF stopped authoring these facts
+
+`ProjectChallengeService` now drives core for every Project/Challenge create,
+update, archive, and for the challenge half of `import-bundle`; the repository
+gained `upsert_project` / `upsert_challenge` / `replace_projection`, which only
+copy core's records. `create_app` builds the client from the environment
+(`COBBLE_BINARY`, `COBBLE_DB`) and accepts an override for tests. Concurrent
+core writes from the control plane are safe because core's SQLite connections now
+carry a 5s `busy_timeout`.
+
+**Are Project/Challenge off the BFF primary-write path? Yes, for create/update/
+archive/import.** The remaining control-plane-owned pieces are the artifact store
+and its `challenge_attachments` links, plus Case records; those stay Phase 2
+resources.
+
 ### Evidence
 
 - `tools/bin/go vet ./...` → exit 0.
@@ -55,13 +70,20 @@ only marked done when its gate output is recorded here.
   rebuild `before == after`, `created=2` → renamed payload exits 1 with
   `{"error":{"code":"source_hash_conflict",…}}` and the stored row is unchanged.
 - `control-plane`: `mypy --strict src` → Success (132 files);
-  `pytest -q` → 197 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
+  `pytest -q` → 199 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
   this phase touches.
 - Core write protocol smoke (temp DB): `project.create` minted
   `prj_2f4beda6…` (revision 1) → `challenge.create` + `project.update` in one batch
   (revisions 1 and 2) → stale `expected_revision` exits 1 with
   `{"error":{"code":"revision_conflict","message":"operation 0 (project.update): …"}}`
   and the stored revision stays 2.
+- `control-plane/tests/test_projects_core_ownership.py` proves the ownership
+  claim end to end: after a BFF-created Project/Challenge, core's export holds
+  those exact ids and hashes; deleting the challenge rows and rewriting the
+  project's name/revision in the BFF database, then calling
+  `rebuild_projection("production")`, restores the authoritative name and
+  revision from core. A second test shows a stale `If-Match` is refused by core
+  and still surfaces as the published `resource.revision_conflict` / 409.
 - `control-plane/tests/test_core_client.py` (17 tests) covers count parsing,
   non-integer and missing counts, all four core error-code mappings, unknown
   codes, non-JSON stderr, malformed stdout, a missing binary, temp-file payload
@@ -104,9 +126,9 @@ idempotency middleware, and no `Deprecation`/`Sunset` schedule is published yet.
 
 ## Required answers (current)
 
-- **Are Project/Challenge off BFF primary-write?** **No, not yet.** Core now owns
-  the domain model, schema, policy, and event emission, and exposes a stable
-  import/export/rebuild surface, but the BFF still serves and writes its own
-  tables. The remaining 3A step is routing the BFF through core and deleting the
-  primary-write path.
+- **Are Project/Challenge off BFF primary-write?** **Yes.** Core owns the domain
+  model, schema, policy and events; every create/update/archive/import goes
+  through `wb-apply`, and the BFF's tables are a projection it rebuilds from a
+  core export. What is *not* moved: artifact content and the `challenge_attachments`
+  artifact links, plus Case records, all of which remain control-plane resources.
 - **Are secrets off plaintext SQLite?** **No.** Phase 3B has not started.

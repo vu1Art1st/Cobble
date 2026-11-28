@@ -1,3 +1,5 @@
+from pathlib import Path
+
 from fastapi.testclient import TestClient
 
 from cobble.app import create_app
@@ -25,7 +27,9 @@ def _create_case_task(
     return str(case["id"]), str(task["id"])
 
 
-def test_workbench_dashboard_tasks_and_challenges(settings_store: SettingsStore) -> None:
+def test_workbench_dashboard_tasks_and_challenges(
+    settings_store: SettingsStore, core_binary: Path
+) -> None:
     app = create_app(settings_store)
     with TestClient(app) as client:
         case_id, task_id = _create_case_task(client, name="PCAP one")
@@ -64,6 +68,7 @@ def test_workbench_dashboard_tasks_and_challenges(settings_store: SettingsStore)
 
 
 def test_workbench_pagination_and_environment_isolation(
+    core_binary: Path,
     settings_store: SettingsStore,
 ) -> None:
     app = create_app(settings_store)
