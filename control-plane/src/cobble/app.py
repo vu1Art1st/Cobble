@@ -37,6 +37,7 @@ from cobble.api.routers.tool_review import router as tool_review_router
 from cobble.api.routers.turns import router as turns_router
 from cobble.api.routers.usage import router as usage_router
 from cobble.api.routers.workbench import router as workbench_router
+from cobble.api.routers.workspace_settings import router as workspace_settings_router
 from cobble.audit.exporter import AuditExporter
 from cobble.components.agent_orchestrator import AgentOrchestrator
 from cobble.components.agent_turn import AgentTurnCoordinator
@@ -64,6 +65,7 @@ from cobble.components.workbench import WorkbenchService
 from cobble.components.workbench_core_events import CoreEventProjector
 from cobble.components.workbench_events import WorkbenchEventLog
 from cobble.components.workbench_sessions import WorkbenchSessionService
+from cobble.components.workspace_settings import WorkspaceSettingsService
 from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
 from cobble.context.planner import ContextPlanner
@@ -96,6 +98,7 @@ from cobble.storage.usage import UsageLedgerRepository
 from cobble.storage.workbench_core_events import CoreEventCursorRepository
 from cobble.storage.workbench_events import WorkbenchEventRepository
 from cobble.storage.workbench_turns import WorkbenchTurnRepository
+from cobble.storage.workspace_settings import WorkspaceSettingsRepository
 from cobble.tools.automation_handlers import automation_handlers
 from cobble.tools.broker import ToolBroker
 from cobble.tools.catalog import ToolCatalog
@@ -156,7 +159,6 @@ def create_app(
     case_catalog = CaseCatalog(case_repository, audit_log)
     workbench_event_repository = WorkbenchEventRepository(database)
     workbench_event_log = WorkbenchEventLog(workbench_event_repository)
-    idempotency_service = IdempotencyService(database)
     task_catalog = TaskCatalog(task_repository, event_repository, audit_log)
     evidence_catalog = EvidenceCatalog(evidence_store, artifact_store)
     tool_catalog = ToolCatalog.load(store.get_tools())
@@ -267,6 +269,17 @@ def create_app(
         audit=audit_log,
     )
     harness_control = harness_control_override or HarnessControl.from_settings(store.get_harness())
+    workspace_settings_service = WorkspaceSettingsService(
+        settings=WorkspaceSettingsRepository(database),
+        events=workbench_event_log,
+        log_level=store.get_server().log_level,
+    )
+    # The reservation window is a workspace setting the backend enforces, so the
+    # idempotency service resolves it per reservation rather than at startup.
+    idempotency_service = IdempotencyService(
+        database,
+        retention=lambda: workspace_settings_service.retention(),
+    )
     workbench_session_service = WorkbenchSessionService(
         sessions=agent_session_repository,
         cases=case_repository,
@@ -371,6 +384,7 @@ def create_app(
         application.state.task_event_log = task_event_log
         application.state.workbench_turn_repository = workbench_turn_repository
         application.state.workbench_session_service = workbench_session_service
+        application.state.workspace_settings_service = workspace_settings_service
         application.state.challenge_flag_service = challenge_flag_service
         application.state.task_execution_journal = task_execution_journal
         application.state.evidence_catalog = evidence_catalog
@@ -425,6 +439,7 @@ def create_app(
     application.state.task_event_log = task_event_log
     application.state.workbench_turn_repository = workbench_turn_repository
     application.state.workbench_session_service = workbench_session_service
+    application.state.workspace_settings_service = workspace_settings_service
     application.state.challenge_flag_service = challenge_flag_service
     application.state.task_execution_journal = task_execution_journal
     application.state.evidence_catalog = evidence_catalog
@@ -478,6 +493,7 @@ def create_app(
     application.include_router(projects_router)
     application.include_router(events_router)
     application.include_router(configuration_router)
+    application.include_router(workspace_settings_router)
     application.include_router(reports_router)
 
     frontend_dist = Path(__file__).resolve().parents[3] / "frontend" / "dist"

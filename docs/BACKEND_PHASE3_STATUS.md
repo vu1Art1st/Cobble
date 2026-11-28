@@ -86,7 +86,7 @@ BFF-authored because they describe BFF-owned case and artifact work.
   rebuild `before == after`, `created=2` → renamed payload exits 1 with
   `{"error":{"code":"source_hash_conflict",…}}` and the stored row is unchanged.
 - `control-plane`: `mypy --strict src` → Success (132 files);
-  `pytest -q` → 264 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
+  `pytest -q` → 275 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
   this phase touches.
 - Core write protocol smoke (temp DB): `project.create` minted
   `prj_2f4beda6…` (revision 1) → `challenge.create` + `project.update` in one batch
@@ -224,6 +224,14 @@ out of core. The route reads `request.api_key.get_secret_value()` instead.
   double-apply. Each applied action records its own timeline event and audit row.
   The state machine gained `cancelled` as a target from every non-terminal state
   and an explicit retry path from `failed` / `cancelled` back to `planning`.
+- **Workspace settings.** `GET`/`PUT /workbench/settings` plus a version history,
+  with `expected_revision` optimistic concurrency and a `settings.updated` global
+  event per write. `retentionDays` is the only writable field because it is the
+  only one the backend enforces: it sets the Idempotency-Key reservation window,
+  and a test proves a real reservation moves from the built-in 25 hours to the
+  stated number of days. The six fields with no consumer are reported as
+  read-only or unsupported with the interface that owns each, and writing one is
+  refused rather than silently stored.
 - **Turn cancellation.** `POST /turns/{id}/cancel` records a request and the
   coordinator that owns the turn settles it `cancelled` — whether the run comes
   back as a teardown error (the real adapter cancels by closing the runtime, since
@@ -316,10 +324,8 @@ before the Session/Turn endpoints are advertised to the frontend.
 2. CandidateFlag create/ground/reject and Submission create. Grounding needs
    core's replay provider and the orchestrator verification path, so a BFF write
    endpoint would duplicate that logic or fake a verdict; reads are done.
-3. Settings read/write/version/audit. The frontend's legacy `Settings` shape has
-   seven fields, and a survey of the backend found a real consumer for only one of
-   them, so a plain write endpoint would persist values nothing enforces - a fake
-   save, which the frontend brief itself forbids. The intended scope is:
+3. ~~Settings read/write/version/audit~~ - done, scoped to the one field the
+   backend enforces. The survey that produced the scope:
 
    | Field | Home | Verdict |
    | --- | --- | --- |

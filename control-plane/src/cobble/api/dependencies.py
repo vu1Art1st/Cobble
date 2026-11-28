@@ -21,6 +21,7 @@ from cobble.components.tool_review import ToolReview
 from cobble.components.workbench import WorkbenchService
 from cobble.components.workbench_events import WorkbenchEventLog
 from cobble.components.workbench_sessions import WorkbenchSessionService
+from cobble.components.workspace_settings import WorkspaceSettingsService
 from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
 from cobble.context.planner import ContextPlanner
@@ -82,6 +83,13 @@ def get_workbench_session_service(request: Request) -> WorkbenchSessionService:
     """Return the Session read model."""
 
     service: WorkbenchSessionService = request.app.state.workbench_session_service
+    return service
+
+
+def get_workspace_settings_service(request: Request) -> WorkspaceSettingsService:
+    """Return the workspace settings fact owner."""
+
+    service: WorkspaceSettingsService = request.app.state.workspace_settings_service
     return service
 
 

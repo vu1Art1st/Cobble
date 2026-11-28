@@ -1138,3 +1138,42 @@ workbench. Grounding requires core's replay provider and the orchestrator's
 verification path, so a BFF write endpoint would either duplicate that logic or
 fake a verdict. Those writes stay with the runtime until a core-side verb exists
 that performs verification and reports the real outcome.
+
+### 13.8 Workspace settings (Phase 3C)
+
+| Endpoint | Returns |
+| --- | --- |
+| `GET /api/v1/workbench/settings?environment=` | the enforced values, the read-only ones, and the unsupported ones |
+| `PUT /api/v1/workbench/settings?environment=` | one new revision, guarded by `expected_revision` |
+| `GET /api/v1/workbench/settings/versions?environment=` | the revision history, newest first |
+
+The Settings screen came from a local mock whose shape has seven fields, but only
+one of them has anything in the backend that consumes it. A settings row nothing
+reads is a save that changes nothing, so this surface does not pretend:
+
+| Field | Reported as | Why |
+| --- | --- | --- |
+| `retentionDays` | writable | it decides `expires_at` on every new Idempotency-Key reservation |
+| `logLevel` | read-only, with a reason | it is process configuration read at startup; a runtime write cannot change the running logger |
+| `environment` | unsupported, with owner | every Project and Challenge carries its own environment as a request field |
+| `concurrency` | unsupported, with owner | concurrency is per configuration resource |
+| `requireFlagConfirmation` | unsupported, with owner | flag confirmation is a per-Challenge submission policy |
+| `autoApproveReadonly` | unsupported, with owner | approvals are operator decisions; no autonomous approval path exists |
+| `redactSecrets` | unsupported, with owner | Session events are always redacted and must not become switchable off |
+
+Writing a field the backend does not enforce is refused with
+`400 settings.field_not_writable`, naming the field and why, and nothing is
+persisted - a refusal is honest, an accepted no-op is not. `values_empty` is
+refused for the same reason: a revision that changes nothing is noise.
+
+`expected_revision` makes the write optimistic: a stale writer gets
+`409 settings.revision_conflict` instead of silently overwriting a newer
+revision. Unset `retentionDays` keeps the built-in 25-hour grace, so the default
+behaviour is unchanged until an operator states a value.
+
+Each write appends a row to the version history and publishes one
+`settings.updated` event at `global` scope carrying the revision transition. The
+case audit chain could not be used here: `audit_events.case_id` is `NOT NULL`,
+and workspace settings are not case-scoped facts.
+
+Settings are per environment, stored as `wset_production` / `wset_test`.
