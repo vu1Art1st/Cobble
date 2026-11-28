@@ -267,6 +267,7 @@ def create_app(
         approvals=approval_repository,
         runs=tool_run_repository,
         audit=audit_log,
+        events=workbench_event_log,
     )
     harness_control = harness_control_override or HarnessControl.from_settings(store.get_harness())
     workspace_settings_service = WorkspaceSettingsService(
@@ -303,6 +304,7 @@ def create_app(
         sessions=agent_session_repository,
         events=task_event_log,
         audit=audit_log,
+        workbench_events=workbench_event_log,
     )
     agent_turn_coordinator = AgentTurnCoordinator(
         planner=context_planner,

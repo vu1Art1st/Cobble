@@ -1246,3 +1246,35 @@ The remaining deprecated routes (`tasks/{id}/turns`, `checkpoints`,
 `context/plan`, `context/compact`, `orchestrate`, `intents/{id}/resume`,
 `flag-evidence`, `tool-calls`, `PATCH /sessions/{id}`) keep their paths under the
 workbench contract; they are deprecated as a surface, not moved.
+
+### 14.3 Event coverage
+
+The Phase 3 delta added these event types to the workbench stream. Each one is
+published after its domain write commits, so a client that receives it can read
+the new state and find it true.
+
+| Family | Event types |
+| --- | --- |
+| Project / Challenge | `project.created`, `project.updated`, `project.archived`, `challenge.created`, `challenge.updated`, `challenge.archived`, `challenge.imported` |
+| Case | `case.created` (emitted by Challenge import, which is what creates a case here) |
+| Session | `session.renamed` |
+| Turn | `turn.cancel_requested` |
+| Task | `task.paused`, `task.resumed`, `task.cancelled`, `task.retry_requested` |
+| Approval | `approval.decided` |
+| Settings | `settings.updated` |
+| Configuration | `config.validation_started`, `config.validation_succeeded`, `config.validation_failed`, `config.activated`, `config.rolled_back`, `config.deleted` |
+| Secret Reference | `config.secret_ref_set`, `config.secret_ref_removed` |
+| Report | `report.started`, `report.completed`, `report.failed` |
+
+Two payload rules hold across the delta. An idempotent-control event carries the
+transition (`from_state`, `to_state`, `reason`, `actor`) rather than a verdict, so
+a stream reader cannot mistake a request for an outcome. And a secret reference
+event carries the field `paths` and the binding hash, never a value: a stream that
+carried a secret would make every future log, screenshot and export a leak.
+
+**CandidateFlag and Submission have no event type, deliberately.** The BFF has no
+write path for either - grounding a candidate needs core's replay provider and a
+submission needs the orchestrator's verification path - so an event type here
+would advertise a stream that can never fire. Those state changes stay with the
+runtime until a core-side verb exists that performs the verification and reports
+its real outcome.

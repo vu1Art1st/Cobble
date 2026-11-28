@@ -14,6 +14,7 @@ from cobble.agent.state import (
 )
 from cobble.components.audit_log import AuditLog
 from cobble.components.task_events import TaskEventLog
+from cobble.components.workbench_events import WorkbenchEventLog
 from cobble.errors import InvalidRequestError
 from cobble.storage.agent_sessions import AgentSessionRepository
 from cobble.storage.context_records import ContextPlanRepository
@@ -38,6 +39,7 @@ class TaskExecutionJournal:
         sessions: AgentSessionRepository,
         events: TaskEventLog,
         audit: AuditLog,
+        workbench_events: WorkbenchEventLog | None = None,
     ) -> None:
         self._tasks = tasks
         self._checkpoints = checkpoints
@@ -45,6 +47,7 @@ class TaskExecutionJournal:
         self._sessions = sessions
         self._events = events
         self._audit = audit
+        self._workbench_events = workbench_events
         self._lock = RLock()
 
     @contextmanager
@@ -249,6 +252,19 @@ class TaskExecutionJournal:
             actor=actor,
             payload=payload,
         )
+        if self._workbench_events is not None:
+            # A workbench client watching the live stream learns about the control
+            # without polling the task's own event list.
+            self._workbench_events.publish(
+                event_type=event_kind,
+                subject_type="task",
+                subject_id=task.id,
+                scope_kind="case",
+                case_id=task.case_id,
+                task_id=task.id,
+                correlation_id=task.id,
+                data={**payload, "actor": actor},
+            )
         return updated
 
     def checkpoint(

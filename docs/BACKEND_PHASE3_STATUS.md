@@ -86,7 +86,7 @@ BFF-authored because they describe BFF-owned case and artifact work.
   rebuild `before == after`, `created=2` → renamed payload exits 1 with
   `{"error":{"code":"source_hash_conflict",…}}` and the stored row is unchanged.
 - `control-plane`: `mypy --strict src` → Success (132 files);
-  `pytest -q` → 313 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
+  `pytest -q` → 321 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
   this phase touches.
 - Core write protocol smoke (temp DB): `project.create` minted
   `prj_2f4beda6…` (revision 1) → `challenge.create` + `project.update` in one batch
@@ -344,11 +344,18 @@ frontend phase should sync into `docs/WORKBENCH_FRONTEND.md`.
   what the delta added and the removal plan with field-by-field successors.
   No Phase 1/2 section semantics were rewritten.
 
-Still open in 3D: DTO/error-code gaps found during real frontend integration
-(needs the frontend running against this BFF), and the event coverage sweep for
-Session/Turn/Task/Approval/CandidateFlag/Submission/Settings/Secret Reference
-(settings and turn cancellation events are in; the rest is an audit of what is
-already emitted versus what the brief asks for).
+- **Event coverage.** The stream now reports Task controls (`task.paused`,
+  `task.resumed`, `task.cancelled`, `task.retry_requested`), `approval.decided`,
+  `config.secret_ref_set` / `config.secret_ref_removed`, and `settings.updated`.
+  Secret reference events name the paths and never the values. Session
+  (`session.renamed`) and Turn (`turn.cancel_requested`) were already reported and
+  now have stream assertions where those flows are tested.
+  **CandidateFlag and Submission register no event type on purpose**: the BFF has
+  no write path for either, so a type here would advertise a stream that can never
+  fire. A test asserts that absence, so adding one later is a deliberate act.
+
+Still open in 3D: DTO/error-code gaps found during real frontend integration,
+which needs the frontend running against this BFF.
 
 ### Not yet done in 3C
 

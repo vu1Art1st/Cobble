@@ -1056,11 +1056,20 @@ def test_turn_cancel_stops_the_turn_without_calling_it_a_failure(
         session = client.get(f"/api/v1/sessions/{turn['session_id']}").json()
         timeline = client.get(f"/api/v1/tasks/{task_id}/timeline").json()["events"]
         verification = client.get(f"/api/v1/audit/cases/{case_id}/verify").json()
+        with database.connect() as connection:
+            streamed = connection.execute(
+                "SELECT subject_id, payload_json FROM workbench_events"
+                " WHERE event_type = 'turn.cancel_requested'",
+            ).fetchall()
         retried = client.post(f"/api/v1/tasks/{task_id}/retry")
 
     # The request is acknowledged while the run is still in flight.
     assert requested.status_code == 200, requested.text
     assert requested.json()["cancel_requested_at"] is not None
+    # A client watching the live stream learns about the request immediately,
+    # without polling the turn.
+    assert [str(row["subject_id"]) for row in streamed] == [turn_id]
+    assert '"actor"' in str(streamed[0]["payload_json"])
     assert requested.json()["status"] == "running"
     # The turn that owns the run settles it, exactly once.
     assert turn["status"] == "cancelled"

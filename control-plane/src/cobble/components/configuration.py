@@ -185,6 +185,7 @@ class ConfigurationService:
             raise StorageError("Configuration resource could not be created") from exc
         record = self.get(resource_id)
         self._publish_activation(record, event_type="config.activated")
+        self._publish_secret_refs(record, "config.secret_ref_set", sorted(flatten_secrets(secrets)))
         return record
 
     def get(self, resource_id: str) -> ConfigurationRecord:
@@ -229,6 +230,7 @@ class ConfigurationService:
                     raise _revision_conflict()
                 merged = dict(current.config)
                 merged.update(config_patch)
+                secret_paths = sorted(flatten_secrets(secrets_patch))
                 merged_refs = self._store_secrets(
                     resource_id, secrets_patch, current=current.secret_refs
                 )
@@ -283,6 +285,8 @@ class ConfigurationService:
             raise StorageError("Configuration resource could not be updated") from exc
         record = self.get(resource_id)
         self._publish_activation(record, event_type="config.activated")
+        if secret_paths:
+            self._publish_secret_refs(record, "config.secret_ref_set", secret_paths)
         return record
 
     def versions(self, resource_id: str) -> tuple[ConfigurationVersionRecord, ...]:
@@ -948,6 +952,11 @@ class ConfigurationService:
         # Ordered after the delete: a stale reference only prevents the secret
         # from being deleted, while a stale resource row would still serve.
         self._release_secret_references(record)
+        self._publish_secret_refs(
+            record,
+            "config.secret_ref_removed",
+            sorted(refs_from_json(record.secret_refs)),
+        )
         if self._events is not None:
             self._events.publish(
                 event_type="config.deleted",
@@ -976,6 +985,30 @@ class ConfigurationService:
         with self._database.connect() as connection:
             rows = connection.execute(query, (record.id,)).fetchall()
         return [(str(row["id"]), str(row["name"])) for row in rows]
+
+    def _publish_secret_refs(
+        self,
+        record: ConfigurationRecord,
+        event_type: str,
+        paths: list[str],
+    ) -> None:
+        """Publish that references changed: the paths, never the values."""
+
+        if self._events is None or not paths:
+            return
+        self._events.publish(
+            event_type=event_type,
+            subject_type=record.kind,
+            subject_id=record.id,
+            scope_kind="project" if record.project_id else "global",
+            project_id=record.project_id,
+            data={
+                "resource_id": record.id,
+                "kind": record.kind,
+                "revision": record.revision,
+                "paths": cast("JsonValue", paths),
+            },
+        )
 
     def _release_secret_references(self, record: ConfigurationRecord) -> None:
         """Tell core this configuration no longer owns its secrets."""

@@ -1,6 +1,7 @@
 """Tool run review and local approval decisions."""
 
 from cobble.components.audit_log import AuditLog
+from cobble.components.workbench_events import WorkbenchEventLog
 from cobble.storage.approvals import ApprovalRecord, ApprovalRepository
 from cobble.storage.tool_runs import ToolRunRecord, ToolRunRepository
 
@@ -14,10 +15,12 @@ class ToolReview:
         approvals: ApprovalRepository,
         runs: ToolRunRepository,
         audit: AuditLog | None = None,
+        events: WorkbenchEventLog | None = None,
     ) -> None:
         self._approvals = approvals
         self._runs = runs
         self._audit = audit
+        self._events = events
 
     def list_approvals(
         self,
@@ -59,6 +62,26 @@ class ToolReview:
                     "action": record.action,
                     "status": record.status,
                     "reason": record.reason,
+                    "arguments_sha256": record.arguments_sha256,
+                },
+            )
+        if self._events is not None:
+            # The operator who approved and the operator watching the stream may
+            # be different people, so the decision is published, not just stored.
+            self._events.publish(
+                event_type="approval.decided",
+                subject_type="approval",
+                subject_id=record.id,
+                scope_kind="case",
+                case_id=record.case_id,
+                correlation_id=record.id,
+                data={
+                    "approval_id": record.id,
+                    "run_id": record.run_id,
+                    "tool": record.tool,
+                    "action": record.action,
+                    "status": record.status,
+                    "actor": actor,
                     "arguments_sha256": record.arguments_sha256,
                 },
             )
