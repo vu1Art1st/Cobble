@@ -61,7 +61,7 @@ as remaining UI work in this phase rather than as a backend gap.
 Two things that look like gaps but are not: task "progress" has no backend
 percentage, so the page shows the real turn count and last turn status instead of
 inventing one; and candidate/submission outcomes have no projection, so the flag
-ledger is read-only and says so.`
+ledger is read-only and says so.
 
 ## Verification
 
