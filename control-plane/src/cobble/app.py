@@ -56,6 +56,7 @@ from cobble.components.task_execution import TaskExecutionJournal
 from cobble.components.task_recovery import TaskRecoveryCoordinator
 from cobble.components.tool_review import ToolReview
 from cobble.components.workbench import WorkbenchService
+from cobble.components.workbench_core_events import CoreEventProjector
 from cobble.components.workbench_events import WorkbenchEventLog
 from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
@@ -85,6 +86,7 @@ from cobble.storage.task_checkpoints import TaskCheckpointRepository
 from cobble.storage.tasks import TaskRepository
 from cobble.storage.tool_runs import ToolRunRepository
 from cobble.storage.usage import UsageLedgerRepository
+from cobble.storage.workbench_core_events import CoreEventCursorRepository
 from cobble.storage.workbench_events import WorkbenchEventRepository
 from cobble.tools.automation_handlers import automation_handlers
 from cobble.tools.broker import ToolBroker
@@ -144,7 +146,8 @@ def create_app(
     )
     tool_run_repository = ToolRunRepository(database)
     case_catalog = CaseCatalog(case_repository, audit_log)
-    workbench_event_log = WorkbenchEventLog(WorkbenchEventRepository(database))
+    workbench_event_repository = WorkbenchEventRepository(database)
+    workbench_event_log = WorkbenchEventLog(workbench_event_repository)
     idempotency_service = IdempotencyService(database)
     task_catalog = TaskCatalog(task_repository, event_repository, audit_log)
     evidence_catalog = EvidenceCatalog(evidence_store, artifact_store)
@@ -289,12 +292,19 @@ def create_app(
     )
 
     workbench_service = WorkbenchService(database)
+    core_client = core_project_challenge or CoreProjectChallengeClient.from_environment()
+    core_event_projector = CoreEventProjector(
+        core=core_client,
+        events=workbench_event_repository,
+        cursors=CoreEventCursorRepository(database),
+    )
     project_challenge_service = ProjectChallengeService(
         repository=ProjectChallengeRepository(database),
         cases=case_catalog,
         artifacts=artifact_store,
         events=workbench_event_log,
-        core=core_project_challenge or CoreProjectChallengeClient.from_environment(),
+        core=core_client,
+        core_events=core_event_projector,
         max_import_bytes=storage_settings.artifact_ingest_limit_bytes,
     )
     configuration_service = ConfigurationService(database, events=workbench_event_log)
@@ -349,6 +359,7 @@ def create_app(
         application.state.workbench_event_log = workbench_event_log
         application.state.idempotency_service = idempotency_service
         application.state.project_challenge_service = project_challenge_service
+        application.state.core_event_projector = core_event_projector
         application.state.configuration_service = configuration_service
         application.state.report_service = report_service
         report_service.start()

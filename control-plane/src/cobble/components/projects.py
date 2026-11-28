@@ -13,6 +13,7 @@ from typing import cast
 from pydantic import JsonValue
 
 from cobble.components.case_catalog import CaseCatalog
+from cobble.components.workbench_core_events import CoreEventProjector
 from cobble.components.workbench_events import WorkbenchEventLog
 from cobble.core.client import CoreProjectChallengeClient, Environment
 from cobble.errors import ConflictError, InvalidRequestError, ResourceLimitError, StorageError
@@ -59,6 +60,7 @@ class ProjectChallengeService:
         artifacts: ArtifactStore,
         events: WorkbenchEventLog,
         core: CoreProjectChallengeClient,
+        core_events: CoreEventProjector,
         max_import_bytes: int,
     ) -> None:
         self._repository = repository
@@ -66,6 +68,7 @@ class ProjectChallengeService:
         self._artifacts = artifacts
         self._events = events
         self._core = core
+        self._core_events = core_events
         self._max_import_bytes = max_import_bytes
 
     def create_project(
@@ -100,19 +103,7 @@ class ProjectChallengeService:
         record = self._repository.upsert_project(
             _project_from_core(_core_record(result, "project"))
         )
-        self._events.publish(
-            event_type="project.created",
-            subject_type="project",
-            subject_id=record.id,
-            scope_kind="project",
-            project_id=record.id,
-            data={
-                "project_id": record.id,
-                "environment": record.environment,
-                "status": record.status,
-                "revision": record.revision,
-            },
-        )
+        self._core_events.project(self._environment(record.environment))
         return record
 
     def get_project(self, project_id: str) -> ProjectRecord:
@@ -177,14 +168,7 @@ class ProjectChallengeService:
         record = self._repository.upsert_project(
             _project_from_core(_core_record(result, "project"))
         )
-        self._events.publish(
-            event_type="project.updated",
-            subject_type="project",
-            subject_id=record.id,
-            scope_kind="project",
-            project_id=record.id,
-            data={"project_id": record.id, "revision": record.revision},
-        )
+        self._core_events.project(self._environment(record.environment))
         return record
 
     def archive_project(self, *, project_id: str, expected_revision: int) -> ProjectRecord:
@@ -197,14 +181,7 @@ class ProjectChallengeService:
         record = self._repository.upsert_project(
             _project_from_core(_core_record(result, "project"))
         )
-        self._events.publish(
-            event_type="project.archived",
-            subject_type="project",
-            subject_id=record.id,
-            scope_kind="project",
-            project_id=record.id,
-            data={"project_id": record.id, "revision": record.revision},
-        )
+        self._core_events.project(self._environment(record.environment))
         return record
 
     def rebuild_projection(self, environment: str) -> dict[str, int]:
@@ -301,20 +278,7 @@ class ProjectChallengeService:
         record = self._repository.upsert_challenge(
             _challenge_from_core(_core_record(result, "challenge"))
         )
-        self._events.publish(
-            event_type="challenge.created",
-            subject_type="challenge",
-            subject_id=record.id,
-            scope_kind="project",
-            project_id=record.project_id,
-            challenge_id=record.id,
-            data={
-                "challenge_id": record.id,
-                "project_id": record.project_id,
-                "revision": record.revision,
-                "status": record.status,
-            },
-        )
+        self._core_events.project(self._environment(record.environment))
         return record
 
     def get_challenge(self, challenge_id: str) -> ChallengeRecord:
@@ -385,20 +349,7 @@ class ProjectChallengeService:
         record = self._repository.upsert_challenge(
             _challenge_from_core(_core_record(result, "challenge"))
         )
-        self._events.publish(
-            event_type="challenge.updated",
-            subject_type="challenge",
-            subject_id=record.id,
-            scope_kind="project",
-            project_id=record.project_id,
-            challenge_id=record.id,
-            data={
-                "challenge_id": record.id,
-                "project_id": record.project_id,
-                "revision": record.revision,
-                "status": record.status,
-            },
-        )
+        self._core_events.project(self._environment(record.environment))
         return record
 
     def archive_challenge(
@@ -420,15 +371,7 @@ class ProjectChallengeService:
         record = self._repository.upsert_challenge(
             _challenge_from_core(_core_record(result, "challenge"))
         )
-        self._events.publish(
-            event_type="challenge.archived",
-            subject_type="challenge",
-            subject_id=record.id,
-            scope_kind="project",
-            project_id=record.project_id,
-            challenge_id=record.id,
-            data={"challenge_id": record.id, "revision": record.revision},
-        )
+        self._core_events.project(self._environment(record.environment))
         return record
 
     def import_bundle(

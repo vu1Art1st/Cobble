@@ -51,9 +51,24 @@ core writes from the control plane are safe because core's SQLite connections no
 carry a 5s `busy_timeout`.
 
 **Are Project/Challenge off the BFF primary-write path? Yes, for create/update/
-archive/import.** The remaining control-plane-owned pieces are the artifact store
-and its `challenge_attachments` links, plus Case records; those stay Phase 2
-resources.
+archive/import, and the event stream for those facts is core's.** The remaining
+control-plane-owned pieces are the artifact store and its `challenge_attachments`
+links, plus Case records; those stay Phase 2 resources, which is also why
+case/session/task events are still BFF-authored.
+
+### 3A step 3: the SSE stream carries core events
+
+`cobble wb-events --since <seq>` reads core's append-only domain event stream
+(the returned cursor is the highest sequence read, so an environment-filtered
+reader still advances past other environments' events). The BFF's new
+`CoreEventProjector` copies new core events into the durable `workbench_events`
+log, keeping core's `event_id`, payload and timestamp and adding only the BFF
+stream sequence and scope columns. Appends are idempotent by `event_id`, and
+migration `0021` adds a per-environment cursor
+(`workbench_core_event_cursors`) that only ever moves forward, so an interrupted
+projection resumes rather than re-emitting. The service no longer hand-authors
+project/challenge events; `challenge.imported` and `case.created` stay
+BFF-authored because they describe BFF-owned case and artifact work.
 
 ### Evidence
 
@@ -70,13 +85,17 @@ resources.
   rebuild `before == after`, `created=2` → renamed payload exits 1 with
   `{"error":{"code":"source_hash_conflict",…}}` and the stored row is unchanged.
 - `control-plane`: `mypy --strict src` → Success (132 files);
-  `pytest -q` → 199 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
+  `pytest -q` → 203 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
   this phase touches.
 - Core write protocol smoke (temp DB): `project.create` minted
   `prj_2f4beda6…` (revision 1) → `challenge.create` + `project.update` in one batch
   (revisions 1 and 2) → stale `expected_revision` exits 1 with
   `{"error":{"code":"revision_conflict","message":"operation 0 (project.update): …"}}`
   and the stored revision stays 2.
+- `tests/test_projects_core_ownership.py::test_stream_events_are_core_events`
+  compares the BFF event log against `wb-events`: identical `event_id`, `type`,
+  `created_at` and payload; re-projecting appends nothing; a second write appends
+  exactly one more core event.
 - `control-plane/tests/test_projects_core_ownership.py` proves the ownership
   claim end to end: after a BFF-created Project/Challenge, core's export holds
   those exact ids and hashes; deleting the challenge rows and rewriting the
@@ -84,7 +103,7 @@ resources.
   `rebuild_projection("production")`, restores the authoritative name and
   revision from core. A second test shows a stale `If-Match` is refused by core
   and still surfaces as the published `resource.revision_conflict` / 409.
-- `control-plane/tests/test_core_client.py` (17 tests) covers count parsing,
+- `control-plane/tests/test_core_client.py` (20 tests) covers count parsing, event cursor parsing, flag passing,
   non-integer and missing counts, all four core error-code mappings, unknown
   codes, non-JSON stderr, malformed stdout, a missing binary, temp-file payload
   passing, and a real `bin/cobble` roundtrip (import → idempotent re-import →

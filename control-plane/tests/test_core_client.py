@@ -248,3 +248,60 @@ def test_real_core_write_protocol_and_revision_conflict(tmp_path: Path) -> None:
     projects = export["projects"]
     assert isinstance(projects, list)
     assert projects[0]["status"] == "archived"  # type: ignore[index]
+
+
+def test_events_parses_the_cursor_and_rejects_malformed_payloads(tmp_path: Path) -> None:
+    body = (
+        'echo \'{"environment":"production","events":['
+        '{"seq":3,"event_id":"evt_a","type":"project.created",'
+        '"payload":{"revision":1}}],"next":3}\'\n'
+    )
+    client = client_for(tmp_path, body)
+    events, next_cursor = client.events("production")
+    assert next_cursor == 3
+    assert events[0]["event_id"] == "evt_a"
+
+    malformed_events = client_for(
+        tmp_path,
+        """echo '{"events":[{"seq":1},"nope"],"next":1}'\n""",
+    )
+    with pytest.raises(StorageError, match="malformed event list"):
+        malformed_events.events("production")
+
+    malformed_cursor = client_for(tmp_path, """echo '{"events":[],"next":"3"}'\n""")
+    with pytest.raises(StorageError, match="malformed event cursor"):
+        malformed_cursor.events("production")
+
+
+def test_events_passes_the_since_and_limit_flags(tmp_path: Path) -> None:
+    snapshot = tmp_path / "argv.txt"
+    body = 'printf "%s\\n" "$@" > ' + str(snapshot) + '\necho \'{"events":[],"next":7}\'\n'
+    client = client_for(tmp_path, body)
+    assert client.events("test", after_seq=7, limit=25) == ([], 7)
+    argv = snapshot.read_text(encoding="utf-8").split()
+    assert argv[-1] == "25"
+    assert "--limit" in argv and "--since" in argv
+    assert argv[argv.index("--since") + 1] == "7"
+
+
+@pytest.mark.skipif(
+    not (CORE_BINARY.exists() and os.access(CORE_BINARY, os.X_OK)),
+    reason="bin/cobble is not built; run ./start.sh build",
+)
+def test_real_core_events_are_nested_objects(tmp_path: Path) -> None:
+    client = CoreProjectChallengeClient(binary=CORE_BINARY, db_path=tmp_path / "core.db")
+    client.apply(
+        "production",
+        [{"op": "project.create", "project": {"name": "Events", "environment": "production"}}],
+    )
+    events, next_cursor = client.events("production")
+    assert [event["type"] for event in events] == ["project.created"]
+    payload = events[0]["payload"]
+    assert isinstance(payload, dict)
+    assert payload["status"] == "active"
+    assert payload["revision"] == 1
+    assert next_cursor == events[0]["seq"]
+
+    again, same_cursor = client.events("production", after_seq=next_cursor)
+    assert again == []
+    assert same_cursor == next_cursor

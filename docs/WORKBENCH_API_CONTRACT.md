@@ -762,6 +762,7 @@ non-zero exit code.
 | `cobble wb-export --environment <env>` | full replayable export (`projects`, `challenges`, `attachments`, `case_scopes`) |
 | `cobble wb-import --environment <env> --file <json>` | `RebuildReport`; accepts a full export or a single `{project, challenge}` bundle |
 | `cobble wb-rebuild --environment <env> --file <json>` | `RebuildReport` with `before`/`after` counts; accepts a full export only |
+| `cobble wb-events --environment <env> --since <seq> [--limit N]` | core domain events after a cursor plus the next cursor |
 | `cobble wb-apply --environment <env> --file <json>` | `{"environment":…,"results":[…]}` for the ordered write protocol below |
 
 **Error codes.** Core refuses to overwrite on identity/hash conflicts:
@@ -813,6 +814,20 @@ Project/Challenge so no extra round trip is needed. Bounds the projection's CHEC
 constraints enforce (name ≤160, description ≤8000, title ≤200, category ≤128,
 challenge description ≤64000, `flag_format` ≤1000) are now also enforced by core
 as `invalid_input`, so core can never accept a record the projection cannot hold.
+
+**Event origin (Phase 3A, step 3).** The events served by
+`/api/v1/workbench/events` for Project/Challenge facts are Cobble core's: the BFF
+projects core's domain event stream into its append-only event log and keeps
+core's `event_id`, payload and timestamp, assigning only its own stream sequence
+and scope columns. Projection is idempotent (keyed by core's `event_id`, so a
+replay neither duplicates an event nor consumes a sequence) and cursor-driven per
+environment, so an interrupted projection resumes where it stopped. Event
+families and the SSE envelope are unchanged; `data` carries core's fields, which
+include `environment`, `status` and `revision`. Core also records audit events
+that the BFF does not surface yet (projection rebuilds, attachment replacement,
+case-scope linking); those are skipped by the projector, not deleted from core.
+Case-, session-, task-, config- and report-scoped events remain BFF-authored
+because the BFF still owns those resources.
 
 **Idempotent migration.** Re-running `wb-import` with a byte-identical payload
 creates nothing, re-emits no event, and reports `created=0, replayed=N`. A

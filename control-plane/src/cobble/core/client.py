@@ -117,6 +117,24 @@ class CoreProjectChallengeClient:
 
         return self._run_with_payload("wb-rebuild", environment, payload)
 
+    def events(
+        self, environment: Environment, *, after_seq: int = 0, limit: int = 500
+    ) -> tuple[list[dict[str, object]], int]:
+        """Read new core domain events after a cursor, with the next cursor."""
+
+        payload = self._run(
+            "wb-events",
+            environment,
+            extra=("--since", str(after_seq), "--limit", str(limit)),
+        )
+        events = payload.get("events")
+        if not isinstance(events, list) or not all(isinstance(item, dict) for item in events):
+            raise StorageError("Cobble core returned a malformed event list")
+        next_cursor = payload.get("next")
+        if isinstance(next_cursor, bool) or not isinstance(next_cursor, int):
+            raise StorageError("Cobble core returned a malformed event cursor")
+        return [dict(item) for item in events], next_cursor
+
     def apply(
         self, environment: Environment, operations: list[dict[str, object]]
     ) -> dict[str, object]:
@@ -144,7 +162,12 @@ class CoreProjectChallengeClient:
             path.unlink(missing_ok=True)
 
     def _run(
-        self, verb: str, environment: Environment, *, source: Path | None = None
+        self,
+        verb: str,
+        environment: Environment,
+        *,
+        source: Path | None = None,
+        extra: tuple[str, ...] = (),
     ) -> dict[str, object]:
         if not self.binary.exists():
             raise StorageError(
@@ -154,6 +177,7 @@ class CoreProjectChallengeClient:
         command = [str(self.binary), "-db", str(self.db_path), verb, "--environment", environment]
         if source is not None:
             command += ["--file", str(source)]
+        command += list(extra)
         try:
             completed = subprocess.run(
                 command,

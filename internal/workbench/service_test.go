@@ -1,6 +1,7 @@
 package workbench
 
 import (
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"strings"
@@ -480,5 +481,64 @@ func TestApplyOperationsRunsOrderedProtocol(t *testing.T) {
 	wrongEnv := ProjectInput{Name: "Elsewhere", Environment: "test"}
 	if _, err := svc.ApplyOperations("production", []Operation{{Op: "project.create", Project: &wrongEnv}}); !errors.Is(err, ErrInvalidInput) {
 		t.Fatalf("environment mismatch must be rejected, got %v", err)
+	}
+}
+
+func TestEventsExposeCoreFactsWithACursor(t *testing.T) {
+	svc, _ := newService(t)
+	project, err := svc.CreateProject(ProjectInput{Name: "Events", Environment: "production"})
+	if err != nil {
+		t.Fatalf("project: %v", err)
+	}
+	challenge, err := svc.CreateChallenge(ChallengeInput{
+		ProjectID: project.ID, Title: "Eventful", Environment: "production",
+	})
+	if err != nil {
+		t.Fatalf("challenge: %v", err)
+	}
+	if _, err := svc.ArchiveChallenge(challenge.ID, challenge.Revision); err != nil {
+		t.Fatalf("archive: %v", err)
+	}
+
+	views, next, err := svc.Events(0, "production", 100)
+	if err != nil {
+		t.Fatalf("events: %v", err)
+	}
+	if len(views) != 3 {
+		t.Fatalf("expected 3 events, got %d", len(views))
+	}
+	wantTypes := []string{EventProjectCreated, EventChallengeCreated, EventChallengeArchived}
+	for index, view := range views {
+		if view.Type != wantTypes[index] {
+			t.Fatalf("event %d type = %q, want %q", index, view.Type, wantTypes[index])
+		}
+		if view.EventID == "" || view.CreatedAt == "" || !json.Valid(view.Payload) {
+			t.Fatalf("event %d is incomplete: %+v", index, view)
+		}
+		if view.Environment != "production" {
+			t.Fatalf("event %d environment = %q", index, view.Environment)
+		}
+	}
+	if next != views[len(views)-1].Seq {
+		t.Fatalf("cursor %d did not land on the last event %d", next, views[len(views)-1].Seq)
+	}
+	var archivePayload map[string]any
+	if err := json.Unmarshal(views[2].Payload, &archivePayload); err != nil {
+		t.Fatalf("payload: %v", err)
+	}
+	if archivePayload["status"] != "archived" || archivePayload["challenge_id"] != challenge.ID {
+		t.Fatalf("archived payload lost its facts: %v", archivePayload)
+	}
+
+	// Reading past the cursor is empty and does not move it.
+	empty, sameNext, err := svc.Events(next, "production", 100)
+	if err != nil || len(empty) != 0 || sameNext != next {
+		t.Fatalf("replay past the cursor: events=%d next=%d err=%v", len(empty), sameNext, err)
+	}
+
+	// A reader filtered to another environment sees nothing but still advances.
+	other, otherNext, err := svc.Events(0, "test", 100)
+	if err != nil || len(other) != 0 || otherNext != next {
+		t.Fatalf("environment filter: events=%d next=%d err=%v", len(other), otherNext, err)
 	}
 }

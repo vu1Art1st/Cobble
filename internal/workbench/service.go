@@ -31,17 +31,18 @@ var (
 
 // Event type vocabulary emitted by Cobble core.
 const (
-	EventProjectCreated   = "project.created"
-	EventProjectUpdated   = "project.updated"
-	EventProjectArchived  = "project.archived"
-	EventProjectDeleted   = "project.deleted"
-	EventChallengeCreated = "challenge.created"
-	EventChallengeUpdated = "challenge.updated"
-	EventChallengeDeleted = "challenge.deleted"
-	EventAttachmentsSet   = "challenge.attachments.replaced"
-	EventCaseScopeLinked  = "case.scope.linked"
-	EventProjectionDelete = "projection.deleted"
-	EventProjectionBuild  = "projection.rebuilt"
+	EventProjectCreated    = "project.created"
+	EventProjectUpdated    = "project.updated"
+	EventProjectArchived   = "project.archived"
+	EventProjectDeleted    = "project.deleted"
+	EventChallengeCreated  = "challenge.created"
+	EventChallengeUpdated  = "challenge.updated"
+	EventChallengeArchived = "challenge.archived"
+	EventChallengeDeleted  = "challenge.deleted"
+	EventAttachmentsSet    = "challenge.attachments.replaced"
+	EventCaseScopeLinked   = "case.scope.linked"
+	EventProjectionDelete  = "projection.deleted"
+	EventProjectionBuild   = "projection.rebuilt"
 )
 
 // Store is the persistence surface this package needs. It is satisfied by
@@ -68,6 +69,7 @@ type Store interface {
 	ListWorkbenchCaseScopes(challengeID string) ([]blackboard.WorkbenchCaseScope, error)
 
 	AppendDomainEvent(blackboard.DomainEvent) (blackboard.DomainEvent, error)
+	ListDomainEvents(afterSeq int64, limit int) ([]blackboard.DomainEvent, error)
 	ProjectionCounts(environment string) (map[string]int64, error)
 	DeleteWorkbenchProjection(environment string) error
 }
@@ -253,7 +255,9 @@ func (s *Service) ImportProject(in ProjectInput) (blackboard.Project, bool, erro
 		return blackboard.Project{}, false, err
 	}
 	if _, err := s.emit(EventProjectCreated, "project", record.ID, record.ID, record.Environment, map[string]any{
-		"project_id": record.ID, "name": record.Name, "source": record.Source, "source_hash": record.SourceHash,
+		"project_id": record.ID, "name": record.Name, "source": record.Source,
+		"source_hash": record.SourceHash, "environment": record.Environment,
+		"status": record.Status, "revision": record.Revision,
 	}); err != nil {
 		return blackboard.Project{}, false, err
 	}
@@ -385,6 +389,7 @@ func (s *Service) ImportChallenge(in ChallengeInput) (blackboard.WorkbenchChalle
 		if _, err := s.emit(EventChallengeCreated, "challenge", record.ID, record.ProjectID, record.Environment, map[string]any{
 			"challenge_id": record.ID, "project_id": record.ProjectID, "source": record.Source,
 			"source_hash": record.SourceHash, "case_ids": in.CaseIDs,
+			"status": record.Status, "revision": record.Revision, "environment": record.Environment,
 		}); err != nil {
 			return blackboard.WorkbenchChallenge{}, false, err
 		}
@@ -491,6 +496,60 @@ func (s *Service) Export(environment string) (Export, error) {
 		out.CaseScopes[challenge.ID] = scopes
 	}
 	return out, nil
+}
+
+// EventView is one core domain event as published to the BFF event stream.
+type EventView struct {
+	Seq         int64           `json:"seq"`
+	EventID     string          `json:"event_id"`
+	StreamEpoch string          `json:"stream_epoch"`
+	Type        string          `json:"type"`
+	ScopeKind   string          `json:"scope_kind"`
+	ScopeID     string          `json:"scope_id"`
+	ProjectID   string          `json:"project_id"`
+	Environment string          `json:"environment"`
+	Payload     json.RawMessage `json:"payload"`
+	CreatedAt   string          `json:"created_at"`
+}
+
+// Events reads the append-only core domain event stream after a cursor. The
+// returned cursor is the highest sequence read, so a reader filtered to one
+// environment still advances past events belonging to other environments.
+func (s *Service) Events(afterSeq int64, environment string, limit int) ([]EventView, int64, error) {
+	if environment != "" {
+		if err := validateEnvironment(environment); err != nil {
+			return nil, afterSeq, err
+		}
+	}
+	records, err := s.store.ListDomainEvents(afterSeq, limit)
+	if err != nil {
+		return nil, afterSeq, err
+	}
+	next := afterSeq
+	views := make([]EventView, 0, len(records))
+	for _, record := range records {
+		if record.Seq > next {
+			next = record.Seq
+		}
+		if environment != "" && record.Environment != environment {
+			continue
+		}
+		payload := json.RawMessage(record.Payload)
+		if !json.Valid(payload) {
+			encoded, err := json.Marshal(record.Payload)
+			if err != nil {
+				return nil, next, err
+			}
+			payload = encoded
+		}
+		views = append(views, EventView{
+			Seq: record.Seq, EventID: record.EventID, StreamEpoch: record.StreamEpoch,
+			Type: record.Type, ScopeKind: record.ScopeKind, ScopeID: record.ScopeID,
+			ProjectID: record.ProjectID, Environment: record.Environment,
+			Payload: payload, CreatedAt: record.CreatedAt,
+		})
+	}
+	return views, next, nil
 }
 
 // Status reports per-table projection counts for one environment.
@@ -649,6 +708,7 @@ func (s *Service) UpdateProject(id string, patch ProjectPatch, expectedRevision 
 	}
 	if _, err := s.emit(EventProjectUpdated, "project", project.ID, project.ID, project.Environment, map[string]any{
 		"project_id": project.ID, "revision": project.Revision,
+		"status": project.Status, "environment": project.Environment,
 	}); err != nil {
 		return blackboard.Project{}, err
 	}
@@ -678,6 +738,7 @@ func (s *Service) ArchiveProject(id string, expectedRevision int64) (blackboard.
 	}
 	if _, err := s.emit(EventProjectArchived, "project", project.ID, project.ID, project.Environment, map[string]any{
 		"project_id": project.ID, "revision": project.Revision,
+		"status": project.Status, "environment": project.Environment,
 	}); err != nil {
 		return blackboard.Project{}, err
 	}
@@ -760,7 +821,9 @@ func (s *Service) UpdateChallenge(id string, patch ChallengePatch, expectedRevis
 		return blackboard.WorkbenchChallenge{}, err
 	}
 	if _, err := s.emit(EventChallengeUpdated, "challenge", challenge.ID, challenge.ProjectID, challenge.Environment, map[string]any{
-		"challenge_id": challenge.ID, "revision": challenge.Revision,
+		"challenge_id": challenge.ID, "project_id": challenge.ProjectID,
+		"status": challenge.Status, "revision": challenge.Revision,
+		"environment": challenge.Environment,
 	}); err != nil {
 		return blackboard.WorkbenchChallenge{}, err
 	}
@@ -788,8 +851,10 @@ func (s *Service) ArchiveChallenge(id string, expectedRevision int64) (blackboar
 	if err := s.store.UpdateWorkbenchChallenge(challenge); err != nil {
 		return blackboard.WorkbenchChallenge{}, err
 	}
-	if _, err := s.emit(EventChallengeDeleted, "challenge", challenge.ID, challenge.ProjectID, challenge.Environment, map[string]any{
-		"challenge_id": challenge.ID, "revision": challenge.Revision,
+	if _, err := s.emit(EventChallengeArchived, "challenge", challenge.ID, challenge.ProjectID, challenge.Environment, map[string]any{
+		"challenge_id": challenge.ID, "project_id": challenge.ProjectID,
+		"status": challenge.Status, "revision": challenge.Revision,
+		"environment": challenge.Environment,
 	}); err != nil {
 		return blackboard.WorkbenchChallenge{}, err
 	}
