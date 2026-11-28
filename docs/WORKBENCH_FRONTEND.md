@@ -65,6 +65,63 @@ ledger is read-only and says so.`
 
 ## Verification
 
+Phase 3 is verified against a **real control-plane serving the built bundle**, so
+the page and the API share an origin exactly as they do in production.
+
+```bash
+cd frontend
+./node_modules/.bin/tsc -p tsconfig.json --noEmit
+./node_modules/.bin/vitest run
+./node_modules/.bin/vite build
+# from the repository root: ./start.sh workbench --no-build   (or a control-plane
+# on any free port), then:
+node playwright-phase3-integration.mjs           # C3_API / C3_WEB override the target
+```
+
+`pnpm` itself cannot run in every sandbox because its store index lives outside
+the workspace, so the direct binaries are the portable form of the same commands.
+When a workbench is already listening on the default port, pass `C3_API` and
+`C3_WEB` to point the script at a different one.
+
+Phase 3 verified outcomes (`var/evidence/frontend/playwright-phase3/`):
+
+- All eleven routes at desktop 1440x1000, laptop 1024x768 and mobile 390x844,
+  with no horizontal overflow and no page error.
+- Task control gated by the backend's own `can_*` flags: `Pause` is disabled on a
+  task the backend does not report as pausable, `Cancel` and `Retry` are offered
+  where it does, and cancel -> retry -> pause -> resume each reach the state the
+  backend reports.
+- Settings read and written with `expected_revision`; the six fields the backend
+  refuses are rendered as statements rather than inputs, and the three declared
+  blocked capabilities are listed with their endpoints.
+- The flag ledger of the seeded Challenge is read from core.
+- A bundle is imported through the file picker, its files read in the browser and
+  posted as base64, and the imported Challenge appears in the list.
+- The persisted turn renders in the transcript and survives a reload.
+- No failing `/api/` response was observed during the run.
+
+### Model runtime boundary
+
+Running a turn in this environment returns
+`503 model.runtime_disabled` with `retryable: false`: the DSH model runtime is
+disabled, so the model call cannot happen. The backend still persists the attempt
+- the turn exists with `status: failed` and the session it was bound to - and the
+UI renders that persisted turn, its status and its failure. The gap is therefore
+environment configuration (enable the harness runtime and point a ModelProfile at
+a reachable provider), not frontend work, and the page reports the backend's own
+code instead of implying the message was lost.
+
+### Defects the end-to-end run found
+
+- Without a Session, the Conversations page threw and unmounted the whole
+  application; every later route rendered blank. The guard compared a missing
+  field to null instead of guarding the value.
+- Capability detection issued synthetic requests with fabricated ids. That put
+  404s in the console and could not distinguish "no such resource" from "no such
+  route". Capabilities are now derived from the reads the load already performed.
+
+### Phase 2 record
+
 Run from the repository checkout, not Windows:
 
 ```bash
