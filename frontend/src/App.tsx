@@ -3,7 +3,7 @@ import {useQuery} from "@tanstack/react-query";
 import {WorkbenchShell} from "@/app/WorkbenchShell";
 import {ErrorState,Loading,Notice} from "@/components/workbench/Primitives";
 import {errorText,workbenchApi} from "@/lib/workbench-api";
-import {UnavailableView} from "@/components/workbench/UnavailableView";import type {Route} from "@/lib/workbench-types";
+import type {Route} from "@/lib/workbench-types";
 import {ChallengesView} from "@/views/workbench/ChallengesView";
 import {ConversationsView} from "@/views/workbench/ConversationsView";
 import {DashboardView} from "@/views/workbench/DashboardView";
@@ -11,10 +11,12 @@ import {EvidenceBrowser} from "@/views/workbench/EvidenceBrowser";
 import {ReportsView} from "@/views/workbench/ReportsView";
 import {TasksView} from "@/views/workbench/TasksView";
 import {AgentsView,McpView,ModelsView,ToolsView} from "@/views/workbench/ConfigurationViews";
+import {SettingsView} from "@/views/workbench/SettingsView";
+import type {TaskControlAction} from "@/views/workbench/TasksView";
 const routes:Route[]=["overview","conversations","tasks","challenges","reports","evidence","tools","models","mcp","agents","settings"];
 function currentRoute():Route{const value=window.location.hash.slice(1).split("/")[0] as Route;return routes.includes(value)?value:"conversations"}
 export function App():JSX.Element{
- const[route,setRoute]=useState<Route>(currentRoute);const[sessionId,setSessionId]=useState("");const[evidenceId,setEvidenceId]=useState("");const[reportId,setReportId]=useState("");const[actionError,setActionError]=useState("");const[streamState,setStreamState]=useState("connecting");
+ const[route,setRoute]=useState<Route>(currentRoute);const[sessionId,setSessionId]=useState("");const[evidenceId,setEvidenceId]=useState("");const[reportId,setReportId]=useState("");const[actionError,setActionError]=useState("");const[controlError,setControlError]=useState("");const[controlPending,setControlPending]=useState("");const[streamState,setStreamState]=useState("connecting");
  const{data,isLoading,error,refetch}=useQuery({queryKey:["workbench"],queryFn:({signal})=>workbenchApi.load(signal),retry:1});
  const pendingCaseKey=[...new Set(data?.reports.filter(report=>report.status==="queued"||report.status==="running").map(report=>report.caseId)??[])].sort().join("|");
  useEffect(()=>{const listener=()=>setRoute(currentRoute());window.addEventListener("hashchange",listener);return()=>window.removeEventListener("hashchange",listener)},[]);
@@ -23,11 +25,11 @@ export function App():JSX.Element{
  const selectEvidence=(id:string)=>{setEvidenceId(id);navigate("evidence")};const selectReport=(id:string)=>{setReportId(id);navigate("reports")};
  const update=async(operation:()=>Promise<unknown>)=>{setActionError("");try{await operation();await refetch()}catch(cause){setActionError(errorText(cause));throw cause}};
  if(isLoading||!data)return error?<ErrorState error={error} retry={()=>void refetch()}/>:<Loading/>;
- const newSession=()=>setActionError("Session creation is not implemented by the backend. No session was created.");
+ const newSession=()=>{const blocked=data.capabilities.find(item=>item.key==="session.create");setActionError(blocked?`${blocked.reason} (${blocked.endpoint}). No session was created.`:"Session creation is not served by this backend. No session was created.")};
  let page:JSX.Element;
  switch(route){
   case"overview":page=<DashboardView data={data} navigate={navigate} selectSession={selectSession}/>;break;
-  case"tasks":page=<TasksView data={data} selectSession={selectSession} taskControl={async()=>update(()=>workbenchApi.setTaskStatus())}/>;break;
+  case"tasks":page=<TasksView data={data} selectSession={selectSession} pending={controlPending} error={controlError} taskControl={async(id:string,action:TaskControlAction)=>{setControlError("");setControlPending(`${id}:${action}`);try{await update(()=>workbenchApi.taskControl(id,action,crypto.randomUUID()))}catch(cause){setControlError(errorText(cause))}finally{setControlPending("")}}}/>;break;
   case"challenges":page=<ChallengesView data={data} selectSession={selectSession} newSession={newSession} submitFlag={async()=>update(()=>workbenchApi.submitFlag())}/>;break;
   case"reports":page=<ReportsView data={data} selectedId={reportId} selectReport={setReportId} selectEvidence={selectEvidence} selectSession={selectSession} retryReport={async(id,idempotencyKey)=>update(()=>workbenchApi.retryReport(id,idempotencyKey))} createReport={async(taskId,agentId,title,evidenceIds,idempotencyKey)=>{const task=data.tasks.find(item=>item.id===taskId);if(!task)throw new Error("Task not found in the current backend projection.");const report=await workbenchApi.createReport(task.caseId,taskId,agentId,title,evidenceIds,idempotencyKey);await refetch();return report.id}}/>;break;
   case"evidence":page=<EvidenceBrowser data={data} selectedId={evidenceId} selectEvidence={setEvidenceId} selectSession={selectSession}/>;break;
@@ -35,7 +37,7 @@ export function App():JSX.Element{
   case"models":page=<ModelsView data={data} saveModel={async(model,key,requestKey)=>{const saved=await workbenchApi.saveModel(model,key,requestKey);await refetch();return saved}} testModel={workbenchApi.testModel}/>;break;
   case"mcp":page=<McpView data={data} saveMcp={async(server,requestKey)=>{const saved=await workbenchApi.saveMcp(server,requestKey);await refetch();return saved}} discoverMcp={workbenchApi.discoverMcp}/>;break;
   case"agents":page=<AgentsView data={data} saveAgent={async(agent,requestKey)=>{const saved=await workbenchApi.saveAgent(agent,requestKey);await refetch();return saved}}/>;break;
-  case"settings":page=<UnavailableView title="Settings" detail="Runtime, retention and safety settings endpoints are not implemented. No local settings are shown or persisted."/>;break;
+  case"settings":page=<SettingsView data={data} settingsError={data.settingsError??""} save={async(values,expectedRevision,idempotencyKey)=>{await update(()=>workbenchApi.saveSettings(values,expectedRevision,idempotencyKey))}} reload={async()=>{await refetch()}}/>;break;
   default:page=<ConversationsView data={data} sessionId={sessionId} selectSession={setSessionId} newSession={newSession} navigate={navigate}/>;
  }
  return <WorkbenchShell route={route} data={data} navigate={navigate} newSession={newSession}>{streamState==="polling"&&<Notice>Live event stream unavailable. Refreshing from the backend every 15 seconds.</Notice>}{actionError&&<Notice tone="error">{actionError}<button className="ml-4 underline" onClick={()=>setActionError("")}>Dismiss</button></Notice>}{page}</WorkbenchShell>

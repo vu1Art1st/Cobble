@@ -12,6 +12,15 @@ export interface ModelProfileDto{id:string;name:string;provider:string;base_url:
 export interface McpServerDto{id:string;name:string;transport:string;command_configured:boolean;url:string|null;enabled:boolean;revision:number;timeout_seconds:number;max_concurrency:number;failure_threshold:number;cooldown_seconds:number}
 export interface AgentProfileDto{id:string;name:string;role:string;system_prompt:string;model_profile_id:string;tool_allowlist:string[];budget_tokens:number;timeout_seconds:number;max_concurrency:number;max_children:number;permission_mode:string;enabled:boolean;revision:number}
 export interface ValidationDto{valid:boolean;healthy:boolean;tools:Record<string,unknown>[];errors:string[]}
+export interface TaskDetailDto{id:string;case_id:string;schema_version:string;goal:string;status:string;created_at:string;updated_at:string;can_pause:boolean;can_resume:boolean;can_cancel:boolean;can_retry:boolean}
+export interface SessionUsageDto{call_count:number;input_tokens:number;output_tokens:number;total_tokens:number;provider:string|null;model:string|null;model_profile_id:string|null}
+export interface SessionDetailDto{id:string;case_id:string;task_id:string;project_id:string;challenge_id:string;title:string|null;role:string;status:string;turn_count:number;last_turn_id:string|null;last_turn_status:string|null;last_finish_reason:string|null;error:Record<string,unknown>;usage:SessionUsageDto}
+export interface TurnDto{id:string;case_id:string;task_id:string;session_id:string;turn_no:number;role:string;input_summary:string;status:string;finish_reason:string|null;usage:Record<string,unknown>;llm_call_id:string|null;tool_run_ids:string[];cancel_requested_at?:string|null;created_at?:string;finished_at?:string|null}
+export interface TurnMessageDto{id:string;turn_id:string;seq:number;role:string;content:string;truncated:boolean;created_at:string}
+export interface SettingsFieldDto{field:string;writable:boolean;value:string|null;reason:string;owner:string}
+export interface WorkspaceSettingsDto{environment:string;revision:number;values:Record<string,number>;fields:SettingsFieldDto[];updated_at:string}
+export interface WorkspaceSettingsVersionDto{id:string;settings_id:string;revision:number;values:Record<string,number>;actor:string;created_at:string}
+export interface ToolDefinitionDto{name:string;action:string;namespace:string;risk:string;description:string;requires_approval:boolean;allowlisted:boolean}
 export const dateLabel=(value:string):string=>new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"}).format(new Date(value));
 export const statusLabel=(value:string):string=>value.replaceAll("_"," ");
 export function failureText(failure:Record<string,unknown>|null):string{

@@ -1,10 +1,14 @@
 export type Route="overview"|"conversations"|"tasks"|"challenges"|"reports"|"evidence"|"tools"|"models"|"mcp"|"agents"|"settings";
 export interface Project{id:string;name:string;description:string;status:string;environment:"production"|"test";revision:number;createdAt:string;updatedAt:string}
-export interface Session{id:string;title:string;projectId:string;challengeId:string;caseId:string;taskId:string;updatedAt:string;status:string;model:string;agent:string;tokens:number|null}
+export interface Session{id:string;title:string;projectId:string;challengeId:string;caseId:string;taskId:string;updatedAt:string;status:string;model:string;agent:string;tokens:number|null;turnCount:number;lastTurnStatus:string|null;lastFinishReason:string|null;titleIsOperatorSet:boolean}
+export interface Turn{id:string;taskId:string;sessionId:string;turnNo:number;role:string;inputSummary:string;status:string;finishReason:string|null;cancelRequested:boolean;llmCallId:string|null;toolRunIds:string[];createdAt:string|null}
+export interface TurnMessage{id:string;turnId:string;seq:number;role:string;content:string;truncated:boolean;createdAt:string}
+/** What the backend actually offers, probed rather than assumed. */
+export interface Capability{key:string;label:string;available:boolean;endpoint:string;reason:string;requestId?:string}
 export interface Message{id:string;sessionId:string;role:"user"|"assistant";content:string;time:string;evidenceIds?:string[];reportId?:string;toolRun?:ToolRun;approval?:Approval}
 export interface ToolRun{id:string;name:string;action:string;duration:string;summary:string}
 export interface Approval{id:string;caseId:string;tool:string;action:string;reason:string;argumentsSha256:string;status:"pending"|"approved"|"rejected"}
-export interface Task{id:string;projectId:string;challengeId:string;sessionId:string;caseId:string;goal:string;status:string;model:string;progress:number|null;tokens:number|null;duration:string;updatedAt:string}
+export interface Task{id:string;projectId:string;challengeId:string;sessionId:string;caseId:string;goal:string;status:string;model:string;turns:number|null;tokens:number|null;duration:string;updatedAt:string;canPause:boolean;canResume:boolean;canCancel:boolean;canRetry:boolean;canPauseKnown:boolean;lastTurnStatus:string|null;error?:string}
 export interface Challenge{id:string;projectId:string;title:string;source:string;project:string;category:string;description:string;points:number|null;status:string;attachments:number|null;flagFormat:string;attempts:number|null;sessionId:string|null;submission:string;environment:"production"|"test";caseIds:string[];revision:number}
 export interface Report{id:string;caseId:string;taskId:string;title:string;challengeId:string|null;sessionId:string;version:number|null;updatedAt:string;status:string;generationMode:string|null;attemptCount:number;error?:string;failure?:Record<string,unknown>;evidenceIds:string[];toolRunIds:string[];candidateFlag:string|null;content:string;contentError?:string}
 export interface Evidence{id:string;challengeId:string;caseId:string;artifactId:string;type:"artifact"|"observation"|"candidate";title:string;locator:string;summary:string;source:string;toolRunId:string;sessionId:string;confidence:"observed"|"inferred"|"assumed";createdAt:string;content:string;contentError?:string}
@@ -12,8 +16,14 @@ export interface ModelProfile{id:string;name:string;provider:string;baseUrl:stri
 export interface McpServer{id:string;name:string;transport:"http"|"sse"|"stdio";endpoint:string;enabled:boolean;status:"unknown";tools:string[];calls:number|null;failureRate:number|null;revision:number;commandConfigured:boolean;lastError?:string}
 export interface AgentProfile{id:string;name:string;role:string;description:string;modelId:string;prompt:string;tools:string[];tokenBudget:number;timeout:number;concurrency:number;subagents:number;readonly:boolean;version:number;revision:number;enabled:boolean}
 export interface Tool{id:string;name:string;category:string;description:string;status:string;source:"native"|"mcp";calls:number|null;successRate:number|null;allowlisted:boolean}
-export interface Settings{environment:"production"|"test";concurrency:number;logLevel:"debug"|"info"|"warn"|"error";retentionDays:number;autoApproveReadonly:boolean;requireFlagConfirmation:boolean;redactSecrets:boolean}
-export interface WorkbenchData{projects:Project[];sessions:Session[];messages:Message[];tasks:Task[];challenges:Challenge[];reports:Report[];evidence:Evidence[];models:ModelProfile[];mcp:McpServer[];agents:AgentProfile[];tools:Tool[];settings:Settings|null;dashboard:Dashboard|null;approvals:Approval[]}
+export interface SettingsField{field:string;writable:boolean;value:string|null;reason:string;owner:string}
+/**
+ * The workspace settings the backend enforces. `values` holds only the writable
+ * fields; `fields` reports every field the screen asked about, including the ones
+ * the backend refuses to write and the interface that owns each.
+ */
+export interface Settings{environment:"production"|"test";revision:number;values:Record<string,number>;fields:SettingsField[];updatedAt:string}
+export interface WorkbenchData{projects:Project[];sessions:Session[];messages:Message[];tasks:Task[];challenges:Challenge[];reports:Report[];evidence:Evidence[];models:ModelProfile[];mcp:McpServer[];agents:AgentProfile[];tools:Tool[];settings:Settings|null;settingsError?:string;dashboard:Dashboard|null;approvals:Approval[];capabilities:Capability[]}
 export interface Dashboard{environment:string;project_count:number;challenge_count:number;solved_challenge_count:number;case_count:number;task_count:number;active_task_count:number;completed_task_count:number;failed_task_count:number;evidence_count:number;tool_run_count:number;pending_approval_count:number;input_tokens:number;output_tokens:number;total_tokens:number;cache_read_tokens:number}
 export const unsupported=(resource:string):never=>{throw new Error(`${resource} is not available in the current backend. No local state was changed.`)};
 export interface ValidationResult{valid:boolean;healthy:boolean;tools:Record<string,unknown>[];errors:string[]}
