@@ -27,3 +27,8 @@ export interface WorkbenchData{projects:Project[];sessions:Session[];messages:Me
 export interface Dashboard{environment:string;project_count:number;challenge_count:number;solved_challenge_count:number;case_count:number;task_count:number;active_task_count:number;completed_task_count:number;failed_task_count:number;evidence_count:number;tool_run_count:number;pending_approval_count:number;input_tokens:number;output_tokens:number;total_tokens:number;cache_read_tokens:number}
 export const unsupported=(resource:string):never=>{throw new Error(`${resource} is not available in the current backend. No local state was changed.`)};
 export interface ValidationResult{valid:boolean;healthy:boolean;tools:Record<string,unknown>[];errors:string[]}
+
+export interface FlagDerivation{sourceFactId:number;relation:string;confidence:number;detail:string}
+export interface CandidateFlag{id:number;flag:string;body:string;status:string;directVerified:boolean;sourceFactId:number;derivations:FlagDerivation[]}
+export interface FlagSubmission{id:number;flag:string;status:string;score:number}
+export interface FlagLedger{challengeId:string;candidates:CandidateFlag[];submissions:FlagSubmission[]}

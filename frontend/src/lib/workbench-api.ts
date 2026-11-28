@@ -1,6 +1,6 @@
 import type { AgentProfile, Challenge, Evidence, McpServer, ModelProfile, Project, Report, Task, WorkbenchData } from "./workbench-types";
 import { listAgents, saveAgent, validateAgent } from "./workbench/agents";
-import { listChallenges, listProjects } from "./workbench/challenges";
+import { getFlagLedger, importBundle, listChallenges, listProjects } from "./workbench/challenges";
 import { confidence, dateLabel, failureText, jsonText, permission, reasoning, transport, type AgentProfileDto, type ChallengeDto, type EvidenceDto, type McpServerDto, type ModelProfileDto, type ProjectDto, type ReportDto, type SessionDto, type TaskDto } from "./workbench/contracts";
 import { getDashboard, listCases } from "./workbench/dashboard";
 import { subscribeWorkbench, type StreamState } from "./workbench/events";
@@ -14,7 +14,7 @@ import { cancelTurn, createSessionUnsupported, getSession, listSessionTurns, lis
 import { controlTask, getTask, listTasks, type TaskControl } from "./workbench/tasks";
 import { DECLARED_BLOCKED, detectCapabilities, type Probe } from "./workbench/capabilities";
 import { listToolDefinitions } from "./workbench/tools";
-import type { Turn, TurnMessage } from "./workbench-types";
+import type { FlagLedger, Turn, TurnMessage } from "./workbench-types";
 import type { ApprovalDto as ApprovalWireDto, SessionDetailDto, TaskDetailDto, TurnDto, TurnMessageDto } from "./workbench/contracts";
 
 export const apiSource = { mode: (import.meta.env.VITE_WORKBENCH_DATA_MODE === "mock" ? "mock" : "remote") as "mock" | "remote", label: import.meta.env.VITE_WORKBENCH_DATA_MODE === "mock" ? "Demo data ? explicit test Mock Adapter" : "Remote Workbench API" };
@@ -29,7 +29,6 @@ const CAPABILITY_PROBES: readonly Probe[] = [
   { key: "turn.cancel", label: "Cancel a running turn", endpoint: "POST /api/v1/turns/{turn_id}/cancel", reason: "a running turn cannot be stopped", probe: signal => cancelTurn("__probe__", { idempotencyKey: crypto.randomUUID() }).catch(cause => { if (cause instanceof WorkbenchApiError && cause.status === 404) return; throw cause; }) },
   { key: "settings.read", label: "Workspace settings", endpoint: "GET /api/v1/workbench/settings", reason: "retention cannot be read or changed", probe: signal => getSettings(WORKBENCH_ENVIRONMENT, signal) },
   { key: "tool.catalog", label: "ToolDefinition catalog", endpoint: "GET /api/v1/tool-definitions", reason: "the tools page can only show observed runs", probe: signal => listToolDefinitions(signal) },
-  { key: "flag.ledger", label: "Challenge flag ledger", endpoint: "GET /api/v1/challenges/{challenge_id}/candidates", reason: "candidates and submissions cannot be read", probe: signal => listChallenges(signal) },
 ];
 export const errorText = (error: unknown): string => error instanceof Error ? `${error.message}${"detail" in error && typeof error.detail === "string" ? ` | ${error.detail}` : ""}` : "Unknown request failure";
 const mapProject = (value: ProjectDto): Project => ({ id: value.id, name: value.name, description: value.description, status: value.status, environment: value.environment === "test" ? "test" : "production", revision: value.revision, createdAt: dateLabel(value.created_at), updatedAt: dateLabel(value.updated_at) });
@@ -170,6 +169,10 @@ export const workbenchApi = {
   listTurnMessages: (turnId: string, signal?: AbortSignal): Promise<TurnMessage[]> => listTurnMessages(turnId, signal).then(messages => messages.map(mapTurnMessage)),
   renameSession: (sessionId: string, title: string, idempotencyKey?: string) => renameSession(sessionId, title, idempotencyKey ? { idempotencyKey } : undefined),
   saveSettings: (values: Record<string, number>, expectedRevision: number, idempotencyKey?: string) => saveSettings(values, expectedRevision, WORKBENCH_ENVIRONMENT, idempotencyKey ? { idempotencyKey } : undefined),
+  /** Core's ledger for one challenge: candidates with grounding, plus submissions. */
+  getFlagLedger: (challengeId: string, signal?: AbortSignal): Promise<FlagLedger> => getFlagLedger(challengeId, signal).then(ledger => ({ challengeId: ledger.challenge_id, candidates: ledger.candidates.map(candidate => ({ id: candidate.id, flag: candidate.flag, body: candidate.body, status: candidate.status, directVerified: candidate.direct_verified, sourceFactId: candidate.source_fact_id, derivations: candidate.derivations.map(d => ({ sourceFactId: d.source_fact_id, relation: d.relation, confidence: d.confidence, detail: d.detail })) })), submissions: ledger.submissions.map(row => ({ id: row.id, flag: row.flag, status: row.status, score: row.score })) })),
+  /** Import a Challenge bundle: the route takes base64 file contents, not multipart. */
+  importBundle: (request: Parameters<typeof importBundle>[0], idempotencyKey?: string) => importBundle(request, idempotencyKey ? { idempotencyKey } : undefined),
   /** No backend route writes a candidate or a submission; declaring it is honest. */
   submitFlag: (): Promise<never> => Promise.reject(new WorkbenchApiError("Candidate grounding and submission are not served by this backend. Nothing was submitted.", 501, "capability.unavailable", "", "POST /api/v1/challenges/{challenge_id}/submissions")),
   saveModel, testModel, saveMcp, discoverMcp, saveAgent, validateAgent, retryReport, createReport,

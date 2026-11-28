@@ -1,5 +1,6 @@
 import {afterEach,describe,expect,it,vi} from "vitest";
 import {detectCapabilities} from "./capabilities";
+import {getFlagLedger,importBundle} from "./challenges";
 import {mutateJson,request} from "./http";
 import {saveSettings} from "./settings";
 import {controlTask} from "./tasks";
@@ -63,5 +64,23 @@ describe("capability detection",()=>{
   // The operator sees why, and the request_id to quote to the backend.
   expect(capability.reason).toBe("http.not_found: history is not served");
   expect(capability.requestId).toBe("req_blocked");
+ });
+});
+describe("challenge bundle import and flag ledger",()=>{
+ it("posts base64 bundle files to the real import route under one key",async()=>{
+  const fetchMock=vi.fn().mockResolvedValue(new Response(JSON.stringify({challenge:{id:"chal_1"},case_id:"case_1",attachment_ids:["att_1"],import_status:"completed"}),{status:202,headers:{"Content-Type":"application/json"}}));
+  vi.stubGlobal("fetch",fetchMock);
+  await importBundle({project_id:"prj_1",case_name:"web-01",title:"Warmup",category:"web",score:100,flag_format:"flag{...}",files:[{filename:"a.txt",mime_type:"text/plain",content_base64:"aGk="}]},{idempotencyKey:"import-key"});
+  const [url,init]=fetchMock.mock.calls[0];
+  expect(url).toBe("/api/v1/workbench/challenges/import-bundle");
+  expect(init.headers["Idempotency-Key"]).toBe("import-key");
+  expect(JSON.parse(init.body)).toMatchObject({project_id:"prj_1",case_name:"web-01",title:"Warmup",files:[{filename:"a.txt",content_base64:"aGk="}]});
+ });
+ it("reads the flag ledger from the compatibility route",async()=>{
+  const fetchMock=vi.fn().mockResolvedValue(new Response(JSON.stringify({challenge_id:"chal_1",candidates:[{id:1,challenge_id:"chal_1",source_fact_id:9,flag:"flag{a}",body:"",status:"proposed",direct_verified:true,derivations:[]}],submissions:[]}),{status:200,headers:{"Content-Type":"application/json"}}));
+  vi.stubGlobal("fetch",fetchMock);
+  const ledger=await getFlagLedger("chal_1");
+  expect(fetchMock.mock.calls[0][0]).toBe("/api/v1/challenges/chal_1/candidates");
+  expect(ledger.candidates[0]).toMatchObject({flag:"flag{a}",direct_verified:true});
  });
 });

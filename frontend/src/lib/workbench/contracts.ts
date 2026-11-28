@@ -32,3 +32,11 @@ export const confidence=(value:string):"observed"|"inferred"|"assumed"=>value===
 export const transport=(value:string):"http"|"sse"|"stdio"=>value==="stdio"||value==="sse"?value:"http";
 export const permission=(value:string):"read_only"|"executable"=>value==="executable"?"executable":"read_only";
 export const jsonText=(value:Record<string,unknown>|null):string=>value?JSON.stringify(value,null,2):"No result was recorded.";
+
+export interface FlagDerivationDto{source_fact_id:number;relation:string;confidence:number;detail:string}
+export interface CandidateFlagDto{id:number;challenge_id:string;source_fact_id:number;flag:string;body:string;status:string;direct_verified:boolean;derivations:FlagDerivationDto[]}
+export interface FlagSubmissionDto{id:number;challenge_id:string;flag:string;status:string;score:number}
+export interface FlagLedgerDto{challenge_id:string;candidates:CandidateFlagDto[];submissions:FlagSubmissionDto[]}
+export interface BundleFileRequest{filename:string;mime_type:string;content_base64:string}
+export interface ChallengeImportRequest{project_id:string;case_name:string;source_id?:string;title:string;category?:string;description?:string;score?:number;flag_format?:string;files?:BundleFileRequest[]}
+export interface ChallengeImportResponseDto{challenge:ChallengeDto;case_id:string;attachment_ids:string[];import_status:string}
