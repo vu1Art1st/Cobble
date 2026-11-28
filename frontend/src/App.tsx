@@ -11,6 +11,9 @@ import {EvidenceBrowser} from "@/views/workbench/EvidenceBrowser";
 import {ReportsView} from "@/views/workbench/ReportsView";
 import {TasksView} from "@/views/workbench/TasksView";
 import {AgentsView,McpView,ModelsView,ToolsView} from "@/views/workbench/ConfigurationViews";
+import {deleteProfile as deleteAgentProfile, listVersions as listAgentVersions, rollbackProfile as rollbackAgentProfile} from "@/lib/workbench/agents";
+import {deleteProfile as deleteMcpServer, listVersions as listMcpVersions, rollbackProfile as rollbackMcpServer} from "@/lib/workbench/mcp";
+import {deleteProfile as deleteModelProfile, listVersions as listModelVersions, rollbackProfile as rollbackModelProfile} from "@/lib/workbench/models";
 import {SettingsView} from "@/views/workbench/SettingsView";
 import type {TaskControlAction} from "@/views/workbench/TasksView";
 const routes:Route[]=["overview","conversations","tasks","challenges","reports","evidence","tools","models","mcp","agents","settings"];
@@ -24,6 +27,9 @@ export function App():JSX.Element{
  const navigate=(next:Route)=>{window.location.hash=next;setRoute(next)};const selectSession=(id:string)=>{if(data?.sessions.some(item=>item.id===id)){setSessionId(id);navigate("conversations")}else setActionError("Session history is not available for this backend projection.")};
  const selectEvidence=(id:string)=>{setEvidenceId(id);navigate("evidence")};const selectReport=(id:string)=>{setReportId(id);navigate("reports")};
  const update=async(operation:()=>Promise<unknown>)=>{setActionError("");try{await operation();await refetch()}catch(cause){setActionError(errorText(cause));throw cause}};
+ const modelLifecycle={listVersions:listModelVersions,deleteProfile:deleteModelProfile,rollbackProfile:rollbackModelProfile,reload:async()=>{await refetch()}};
+ const mcpLifecycle={listVersions:listMcpVersions,deleteProfile:deleteMcpServer,rollbackProfile:rollbackMcpServer,reload:async()=>{await refetch()}};
+ const agentLifecycle={listVersions:listAgentVersions,deleteProfile:deleteAgentProfile,rollbackProfile:rollbackAgentProfile,reload:async()=>{await refetch()}};
  const renameSession=async(id:string,title:string,key:string)=>{await workbenchApi.renameSession(id,title,key);await refetch()};
  const decideApproval=async(approval:Approval,decision:"approved"|"rejected")=>{try{await workbenchApi.decideApproval(approval,decision);await refetch()}catch(cause){setActionError(errorText(cause))}};
  if(isLoading||!data)return error?<ErrorState error={error} retry={()=>void refetch()}/>:<Loading/>;
@@ -39,10 +45,10 @@ export function App():JSX.Element{
   case"challenges":page=<ChallengesView data={scoped} selectSession={selectSession} newSession={setSessionId} importBundle={workbenchApi.importBundle} getFlagLedger={workbenchApi.getFlagLedger} reload={async()=>{await refetch()}}/>;break;
   case"reports":page=<ReportsView data={scoped} selectedId={reportId} selectReport={setReportId} selectEvidence={selectEvidence} selectSession={selectSession} retryReport={async(id,idempotencyKey)=>update(()=>workbenchApi.retryReport(id,idempotencyKey))} createReport={async(taskId,agentId,title,evidenceIds,idempotencyKey)=>{const task=data.tasks.find(item=>item.id===taskId);if(!task)throw new Error("Task not found in the current backend projection.");const report=await workbenchApi.createReport(task.caseId,taskId,agentId,title,evidenceIds,idempotencyKey);await refetch();return report.id}}/>;break;
   case"evidence":page=<EvidenceBrowser data={scoped} selectedId={evidenceId} selectEvidence={setEvidenceId} selectSession={selectSession}/>;break;
-  case"tools":page=<ToolsView data={scoped}/>;break;
-  case"models":page=<ModelsView data={scoped} saveModel={async(model,key,requestKey)=>{const saved=await workbenchApi.saveModel(model,key,requestKey);await refetch();return saved}} testModel={workbenchApi.testModel}/>;break;
-  case"mcp":page=<McpView data={scoped} saveMcp={async(server,requestKey)=>{const saved=await workbenchApi.saveMcp(server,requestKey);await refetch();return saved}} discoverMcp={workbenchApi.discoverMcp}/>;break;
-  case"agents":page=<AgentsView data={scoped} saveAgent={async(agent,requestKey)=>{const saved=await workbenchApi.saveAgent(agent,requestKey);await refetch();return saved}}/>;break;
+  case"tools":page=<ToolsView data={scoped} listToolDefinitions={workbenchApi.listToolDefinitions}/>;break;
+  case"models":page=<ModelsView data={scoped} saveModel={async(model,key,requestKey)=>{const saved=await workbenchApi.saveModel(model,key,requestKey);await refetch();return saved}} testModel={workbenchApi.testModel} lifecycle={modelLifecycle}/>;break;
+  case"mcp":page=<McpView data={scoped} saveMcp={async(server,requestKey)=>{const saved=await workbenchApi.saveMcp(server,requestKey);await refetch();return saved}} discoverMcp={workbenchApi.discoverMcp} lifecycle={mcpLifecycle}/>;break;
+  case"agents":page=<AgentsView data={scoped} saveAgent={async(agent,requestKey)=>{const saved=await workbenchApi.saveAgent(agent,requestKey);await refetch();return saved}} lifecycle={agentLifecycle}/>;break;
   case"settings":page=<SettingsView data={scoped} settingsError={data.settingsError??""} save={async(values,expectedRevision,idempotencyKey)=>{await update(()=>workbenchApi.saveSettings(values,expectedRevision,idempotencyKey))}} reload={async()=>{await refetch()}}/>;break;
   default:page=<ConversationsView data={scoped} sessionId={sessionId} selectSession={setSessionId} newSession={newSession} navigate={navigate} listTurns={workbenchApi.listSessionTurns} listMessages={workbenchApi.listTurnMessages} sendMessage={workbenchApi.sendMessage} cancelTurn={workbenchApi.cancelTurn} renameSession={renameSession} decideApproval={decideApproval}/>; }
  return <WorkbenchShell route={route} data={scoped} navigate={navigate} newSession={newSession} projects={data.projects} activeProject={activeProject} onSelectProject={setProjectId}>{streamState==="polling"&&<Notice>Live event stream unavailable. Refreshing from the backend every 15 seconds.</Notice>}{actionError&&<Notice tone="error">{actionError}<button className="ml-4 underline" onClick={()=>setActionError("")}>Dismiss</button></Notice>}{page}</WorkbenchShell>

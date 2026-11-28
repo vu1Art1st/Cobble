@@ -2,9 +2,10 @@ import type { ToolDefinitionDto } from "./contracts";
 import { allPages, COMPATIBILITY_PATH } from "./http";
 
 /**
- * The tool catalog the backend publishes. This is metadata about governed tools
- * (risk, approval requirement, allowlist), not an observed run, so the Tools page
- * can show what may be called instead of only what has been called.
+ * The governed tool catalog: native actions from the checksum-locked Cobble
+ * catalog and MCP tools discovered for review. `execution_allowed` is core's
+ * answer about authority, so a discovered MCP tool shows as reviewable but not
+ * executable rather than looking like a callable native tool.
  */
 export const listToolDefinitions = (signal?: AbortSignal): Promise<ToolDefinitionDto[]> =>
   allPages(`${COMPATIBILITY_PATH}/tool-definitions`, { limit: 200 }, signal);

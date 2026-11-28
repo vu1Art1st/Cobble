@@ -15,3 +15,26 @@
 @media(max-width:1199px){.context-panel{display:none}.conversations-layout{grid-template-columns:225px minmax(0,1fr)}.context-panel.mobile-open{display:block;position:absolute;z-index:25;right:0;top:55px;bottom:0;width:280px}.metric-grid{grid-template-columns:repeat(3,1fr)}.metric:nth-child(n+4){border-top:1px solid var(--border)}.metric:nth-child(5){grid-column:2/4}.dashboard-grid{grid-template-columns:minmax(0,1.5fr) minmax(240px,1fr);gap:15px}}
 @media(max-width:1023px){.sidebar{display:none}.page{padding:24px}.topbar{padding:0 17px}.configuration-layout{grid-template-columns:230px minmax(0,1fr)}}
 @media(max-width:767px){.page{padding:19px 16px 28px}.page-header{margin-bottom:18px;gap:10px}.page-header h1{font-size:20px}.page-header p{font-size:10px;line-height:1.5}.topbar{height:51px;padding:0 11px;gap:5px}.topbar-meta{gap:9px}.topbar-time,.topbar-meta>.badge{display:none}.global-search{width:auto;flex:1}.global-search kbd{display:none}.metric-grid{grid-template-columns:repeat(2,minmax(0,1fr))}.metric{padding:14px 12px;gap:9px}.metric:nth-child(n+3){border-top:1px solid var(--border)}.metric:nth-child(5){grid-column:1/-1}.metric strong{font-size:22px}.metric>div>span{font-size:9px}.metric small{font-size:8px}.dashboard-grid{grid-template-columns:1fr}.activity-panel{grid-column:auto}.activity-list{grid-template-columns:1fr}.activity-list button{border-right:0}.compact-task{padding:13px 14px}.conversations-layout{display:flex}.sessions-panel{display:none}.conversation-panel{flex:1}.conversation-header{min-height:59px;padding:9px 12px}.conversation-title h1{font-size:11px;max-width:190px}.message-column{padding:16px 14px}.conversation-start{font-size:8px;text-align:center}.message{gap:8px}.message-content>p{font-size:11px}.tool-call-header{flex-wrap:wrap}.composer-wrap{padding:8px 11px}.composer-toolbar select{max-width:100px;font-size:8px}.composer-note{font-size:7px}.table-toolbar{flex-wrap:wrap}.filter-search{flex:1;min-width:170px;width:auto}.toolbar-count{display:none}.data-table-wrap{margin-right:-16px}.pagination{gap:8px}.challenge-row{flex-wrap:wrap;gap:15px;padding:16px}.challenge-main{flex-basis:100%}.challenge-submission{width:auto;flex:1}.report-layout,.evidence-layout{display:flex;flex-direction:column;min-height:0}.report-list,.evidence-list{border-right:0;border-bottom:1px solid var(--border);max-height:240px;overflow-y:auto}.report-document,.evidence-detail{padding:19px 16px}.evidence-detail>footer{flex-wrap:wrap}.config-summary{grid-template-columns:repeat(2,1fr)}.config-summary>div{padding:14px}.tool-row{flex-wrap:wrap;gap:10px;padding:14px}.tool-description{flex-basis:calc(100% - 46px)}.tool-description>div{flex-wrap:wrap}.tool-stat{margin-left:44px;width:55px}.tool-stat+.tool-stat{margin-left:0}.tool-policy{margin-left:auto;width:auto}.configuration-layout{display:flex;flex-direction:column}.config-list{width:100%;min-height:0;border-right:0;max-height:200px;overflow-y:auto}.config-editor{width:100%;padding:18px 15px}.form-grid{grid-template-columns:1fr}.full-field{grid-column:auto}.editor-footer{flex-wrap:wrap}.connection-stats{gap:20px;flex-wrap:wrap}.settings-section{grid-template-columns:1fr;gap:18px;padding:19px 16px}}
+
+/* Phase 3 additions: project scope, the turn transcript and resource lifecycle. */
+.project-select{width:100%;margin:0 0 12px;height:30px;border-radius:5px;border:1px solid #34473f;background:#20332e;color:#e8f0ed;font-size:11px;padding:0 8px}
+.title-edit{display:flex;gap:6px;align-items:center}.title-edit input{height:30px;border-radius:5px;border:1px solid #cfdcd5;padding:0 8px;font-size:14px}
+.turn{border-top:1px solid #e6ece9;padding:12px 0;display:flex;flex-direction:column;gap:7px}
+.turn-user p{margin:3px 0 0;font-size:13px;line-height:1.5}
+.turn-message{padding:8px 10px;border-radius:6px;background:#f4f7f5;border:1px solid #e2ebe6}
+.turn-message.assistant{background:#f1f6ee;border-color:#dbe8d4}
+.turn-message pre{margin:4px 0 0;white-space:pre-wrap;word-break:break-word;font-size:12px;line-height:1.55;font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.turn-meta{font-size:10px;text-transform:uppercase;letter-spacing:.03em;color:#7c8f88}
+.turn-footer{display:flex;align-items:center;gap:9px;flex-wrap:wrap}
+.approval-actions{display:flex;align-items:center;gap:8px;margin-top:8px;flex-wrap:wrap}
+.approval-binding{font-size:10px;color:#6f827b}
+.lifecycle-panel{margin-top:14px;border-top:1px solid #e6ece9;padding-top:12px;display:flex;flex-direction:column;gap:9px}
+.panel-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.panel{border:1px solid #e2ebe6;border-radius:7px;padding:14px;margin:12px 0;background:#fff;display:flex;flex-direction:column;gap:9px}
+.panel h3{margin:0;font-size:14px}.panel h4{margin:6px 0 0;font-size:12px;text-transform:uppercase;letter-spacing:.04em;color:#5f7268}
+.setting-row{display:flex;align-items:center;justify-content:space-between;gap:14px;border-top:1px solid #eef3f0;padding:10px 0}
+.setting-row label strong,.setting-row label small{display:block}.setting-row label small{color:#7c8f88;font-size:11px;margin-top:3px}
+.setting-control{display:flex;gap:8px;align-items:center}
+.setting-control input{width:110px;height:32px;border-radius:5px;border:1px solid #cfdcd5;padding:0 9px}
+.muted-copy{color:#7c8f88;font-size:11px}
+.row-actions{display:flex;gap:3px}

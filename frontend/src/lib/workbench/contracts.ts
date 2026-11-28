@@ -20,7 +20,8 @@ export interface TurnMessageDto{id:string;turn_id:string;seq:number;role:string;
 export interface SettingsFieldDto{field:string;writable:boolean;value:string|null;reason:string;owner:string}
 export interface WorkspaceSettingsDto{environment:string;revision:number;values:Record<string,number>;fields:SettingsFieldDto[];updated_at:string}
 export interface WorkspaceSettingsVersionDto{id:string;settings_id:string;revision:number;values:Record<string,number>;actor:string;created_at:string}
-export interface ToolDefinitionDto{name:string;action:string;namespace:string;risk:string;description:string;requires_approval:boolean;allowlisted:boolean}
+export interface ToolDefinitionDto{id:string;source:string;name:string;namespace:string;category:string;risk:string;lane:string|null;writer:boolean|null;idempotent:boolean|null;arguments_model:string|null;timeout_ms:number|null;description:string;schema_sha256:string|null;allowlist_status:string;execution_allowed:boolean;server_id:string|null;revision:number|null;updated_at:string|null}
+export interface ConfigurationVersionDto{resource_id:string;kind:string;revision:number;validation:Record<string,unknown>;created_at:string}
 export const dateLabel=(value:string):string=>new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"}).format(new Date(value));
 export const statusLabel=(value:string):string=>value.replaceAll("_"," ");
 export function failureText(failure:Record<string,unknown>|null):string{

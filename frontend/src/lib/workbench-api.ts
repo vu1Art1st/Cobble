@@ -179,6 +179,8 @@ export const workbenchApi = {
   // The decision is bound to the reviewed arguments, so it takes the hash the
   // approval was listed with rather than an id alone.
   decideApproval: (approval: { id: string; argumentsSha256: string }, decision: "approved" | "rejected") => decideApproval(approval.id, decision, approval.argumentsSha256).then(() => undefined),
+  /** The governed catalog, which is declaration rather than observed run. */
+  listToolDefinitions,
 };
 export type { StreamState };
 export { jsonText };
