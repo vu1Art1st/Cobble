@@ -4,7 +4,8 @@ export interface Session{id:string;title:string;projectId:string;challengeId:str
 export interface Turn{id:string;taskId:string;sessionId:string;turnNo:number;role:string;inputSummary:string;status:string;finishReason:string|null;cancelRequested:boolean;llmCallId:string|null;toolRunIds:string[];createdAt:string|null}
 export interface TurnMessage{id:string;turnId:string;seq:number;role:string;content:string;truncated:boolean;createdAt:string}
 /** What the backend actually offers, probed rather than assumed. */
-export interface Capability{key:string;label:string;available:boolean;endpoint:string;reason:string;requestId?:string}
+/** `available` is null when the surface has not been exercised yet: neither blocked nor proven. */
+export interface Capability{key:string;label:string;available:boolean|null;endpoint:string;reason:string;requestId?:string}
 export interface Message{id:string;sessionId:string;role:"user"|"assistant";content:string;time:string;evidenceIds?:string[];reportId?:string;toolRun?:ToolRun;approval?:Approval}
 export interface ToolRun{id:string;name:string;action:string;duration:string;summary:string}
 export interface Approval{id:string;caseId:string;tool:string;action:string;reason:string;argumentsSha256:string;status:"pending"|"approved"|"rejected"}

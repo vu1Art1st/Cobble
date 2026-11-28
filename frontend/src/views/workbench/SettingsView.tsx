@@ -47,6 +47,6 @@ export function SettingsView({data,settingsError,save,reload}:{data:WorkbenchDat
  </tbody></table></section>
  <section className="panel"><h3>Backend capabilities</h3>
  <table className="data-table"><thead><tr><th>Capability</th><th>State</th><th>Endpoint</th><th>Detail</th></tr></thead><tbody>
- {data.capabilities.map(item=><tr key={item.key}><td><strong>{item.label}</strong></td><td>{item.available?"Available":"Blocked"}</td><td><code>{item.endpoint}</code></td><td>{item.available?"":`${item.reason}${item.requestId?` | request_id: ${item.requestId}`:""}`}</td></tr>)}
+ {data.capabilities.map(item=><tr key={item.key}><td><strong>{item.label}</strong></td><td>{item.available===null?"Not exercised":item.available?"Available":"Blocked"}</td><td><code>{item.endpoint}</code></td><td>{item.available===true?"":`${item.reason}${item.requestId?` | request_id: ${item.requestId}`:""}`}</td></tr>)}
  </tbody></table></section></div>
 }

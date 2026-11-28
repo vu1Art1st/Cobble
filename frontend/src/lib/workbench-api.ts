@@ -12,24 +12,68 @@ import { createReport, listReports, reportContent, retryReport } from "./workben
 import { getSettings, saveSettings } from "./workbench/settings";
 import { cancelTurn, createSessionUnsupported, getSession, listSessionTurns, listSessions, listTurnMessages, renameSession, sendMessage } from "./workbench/sessions";
 import { controlTask, getTask, listTasks, type TaskControl } from "./workbench/tasks";
-import { DECLARED_BLOCKED, detectCapabilities, type Probe } from "./workbench/capabilities";
+import { DECLARED_BLOCKED, deriveCapabilities, type Observation } from "./workbench/capabilities";
 import { listToolDefinitions } from "./workbench/tools";
 import type { FlagLedger, Turn, TurnMessage } from "./workbench-types";
 import type { ApprovalDto as ApprovalWireDto, SessionDetailDto, TaskDetailDto, TurnDto, TurnMessageDto } from "./workbench/contracts";
 
 export const apiSource = { mode: (import.meta.env.VITE_WORKBENCH_DATA_MODE === "mock" ? "mock" : "remote") as "mock" | "remote", label: import.meta.env.VITE_WORKBENCH_DATA_MODE === "mock" ? "Demo data ? explicit test Mock Adapter" : "Remote Workbench API" };
 /**
- * Each probe is a real read against the surface it reports on. A capability that
- * answers is offered; one that fails records the backend's own code and
- * request_id, which the UI quotes instead of a guess.
+ * Capability observations, derived from the reads this load already performed.
+ *
+ * No extra request is made: the answer to "is this surface served" is the result
+ * of the projection the page needed anyway. `served: null` means the surface has
+ * nothing to read yet, which is reported as not exercised rather than as blocked.
  */
-const CAPABILITY_PROBES: readonly Probe[] = [
-  { key: "task.control", label: "Task pause, resume, cancel and retry", endpoint: "POST /api/v1/tasks/{task_id}/{pause,resume,cancel,retry}", reason: "task controls are not served, so a task cannot be steered", probe: signal => listTasks(signal) },
-  { key: "turn.history", label: "Turn history and messages", endpoint: "GET /api/v1/sessions/{session_id}/turns", reason: "conversation history is not served, so a refresh cannot restore a transcript", probe: signal => listSessionTurns("__probe__", signal) },
-  { key: "turn.cancel", label: "Cancel a running turn", endpoint: "POST /api/v1/turns/{turn_id}/cancel", reason: "a running turn cannot be stopped", probe: signal => cancelTurn("__probe__", { idempotencyKey: crypto.randomUUID() }).catch(cause => { if (cause instanceof WorkbenchApiError && cause.status === 404) return; throw cause; }) },
-  { key: "settings.read", label: "Workspace settings", endpoint: "GET /api/v1/workbench/settings", reason: "retention cannot be read or changed", probe: signal => getSettings(WORKBENCH_ENVIRONMENT, signal) },
-  { key: "tool.catalog", label: "ToolDefinition catalog", endpoint: "GET /api/v1/tool-definitions", reason: "the tools page can only show observed runs", probe: signal => listToolDefinitions(signal) },
-];
+function observeCapabilities(input: {
+  taskFlagsObserved: boolean;
+  taskFlagFailure?: unknown;
+  settingsLoaded: boolean;
+  settingsFailure?: unknown;
+  catalogLoaded: boolean;
+  catalogFailure?: unknown;
+  turnsLoaded: boolean;
+  turnsFailure?: unknown;
+}): Observation[] {
+  const failureOf = (cause: unknown): { code: string; requestId?: string } | undefined => {
+    if (!(cause instanceof WorkbenchApiError)) return undefined;
+    return { code: cause.code, ...(cause.requestId ? { requestId: cause.requestId } : {}) };
+  };
+  return [
+    {
+      key: "task.control",
+      label: "Task pause, resume, cancel and retry",
+      endpoint: "POST /api/v1/tasks/{task_id}/{pause,resume,cancel,retry}",
+      reason: "task controls are not served, so a task cannot be steered",
+      served: input.taskFlagsObserved ? true : input.taskFlagFailure ? false : null,
+      ...(input.taskFlagFailure ? { failure: failureOf(input.taskFlagFailure) } : {}),
+    },
+    {
+      key: "turn.history",
+      label: "Turn history and messages",
+      endpoint: "GET /api/v1/sessions/{session_id}/turns",
+      reason: "conversation history is not served, so a refresh cannot restore a transcript",
+      served: input.turnsLoaded ? true : input.turnsFailure ? false : null,
+      ...(input.turnsFailure ? { failure: failureOf(input.turnsFailure) } : {}),
+    },
+    {
+      key: "settings.read",
+      label: "Workspace settings",
+      endpoint: "GET /api/v1/workbench/settings",
+      reason: "retention cannot be read or changed",
+      served: input.settingsLoaded ? true : input.settingsFailure ? false : null,
+      ...(input.settingsFailure ? { failure: failureOf(input.settingsFailure) } : {}),
+    },
+    {
+      key: "tool.catalog",
+      label: "ToolDefinition catalog",
+      endpoint: "GET /api/v1/tool-definitions",
+      reason: "the tools page can only show observed runs",
+      served: input.catalogLoaded ? true : input.catalogFailure ? false : null,
+      ...(input.catalogFailure ? { failure: failureOf(input.catalogFailure) } : {}),
+    },
+  ];
+}
 export const errorText = (error: unknown): string => error instanceof Error ? `${error.message}${"detail" in error && typeof error.detail === "string" ? ` | ${error.detail}` : ""}` : "Unknown request failure";
 const mapProject = (value: ProjectDto): Project => ({ id: value.id, name: value.name, description: value.description, status: value.status, environment: value.environment === "test" ? "test" : "production", revision: value.revision, createdAt: dateLabel(value.created_at), updatedAt: dateLabel(value.updated_at) });
 const mapChallenge = (value: ChallengeDto, projects: Project[], sessions: WorkbenchData["sessions"]): Challenge => ({ id: value.challenge_id, projectId: value.project_id, title: value.title, source: value.source, project: projects.find(item => item.id === value.project_id)?.name ?? value.project_id, category: value.category, description: value.description, points: value.score, status: value.status, attachments: value.attachment_ids.length, flagFormat: value.flag_format, attempts: null, sessionId: sessions.find(item => value.case_ids.includes(item.caseId) || item.challengeId === value.challenge_id)?.id ?? null, submission: "Submission outcomes are not projected", environment: value.environment === "test" ? "test" : "production", caseIds: value.case_ids, revision: value.revision });
@@ -130,7 +174,24 @@ async function loadRemote(signal?: AbortSignal): Promise<WorkbenchData> {
   const agents: AgentProfile[] = agentDtos.map((value: AgentProfileDto) => ({ id: value.id, name: value.name, role: value.role, description: "Backend AgentProfile", modelId: value.model_profile_id, prompt: value.system_prompt, tools: value.tool_allowlist, tokenBudget: value.budget_tokens, timeout: value.timeout_seconds, concurrency: value.max_concurrency, subagents: value.max_children, readonly: permission(value.permission_mode) === "read_only", version: value.revision, revision: value.revision, enabled: value.enabled }));
   const tools: WorkbenchData["tools"] = [...new Map(runDtos.map(run => [run.tool, run])).values()].map(run => ({ id: run.id, name: run.tool, category: run.action, description: "Observed governed ToolRun; ToolDefinition metadata is not available.", status: run.status, source: "native", calls: null, successRate: null, allowlisted: false }));
   const settingsResult = await getSettings(WORKBENCH_ENVIRONMENT, signal).then(value => ({ value, error: undefined as string | undefined })).catch((cause: unknown) => ({ value: null, error: errorText(cause) }));
-  const capabilities = await detectCapabilities(CAPABILITY_PROBES, signal);
+  // The catalog is read here as well, because the Tools page is not always the
+  // page being viewed and its availability is a fact about this backend.
+  const catalogResult = await listToolDefinitions(signal).then(value => ({ value, error: undefined as unknown })).catch((cause: unknown) => ({ value: null, error: cause }));
+  const taskDetailFailures = taskDetails.find(value => value === null);
+  const firstSession = sessionDtos[0];
+  const turnsResult = firstSession
+    ? await listSessionTurns(firstSession.id, signal).then(value => ({ value, error: undefined as unknown })).catch((cause: unknown) => ({ value: null, error: cause }))
+    : { value: null, error: undefined };
+  const capabilities = deriveCapabilities(observeCapabilities({
+    taskFlagsObserved: taskDetails.some(value => value !== null),
+    ...(taskDetailFailures === null && taskDtos.length > 0 && !taskDetails.some(value => value !== null) ? { taskFlagFailure: new WorkbenchApiError("task detail was not returned", 0, "client.unavailable", "") } : {}),
+    settingsLoaded: settingsResult.value !== null,
+    ...(settingsResult.error ? { settingsFailure: new WorkbenchApiError(settingsResult.error, 0, "client.unavailable", "") } : {}),
+    catalogLoaded: catalogResult.value !== null,
+    ...(catalogResult.error ? { catalogFailure: catalogResult.error } : {}),
+    turnsLoaded: turnsResult.value !== null,
+    ...(firstSession && turnsResult.error ? { turnsFailure: turnsResult.error } : {}),
+  }));
   return { projects, sessions, messages: [], tasks, challenges: challengeDtos.map(value => mapChallenge(value, projects, sessions)), reports, evidence, models, mcp, agents, tools, settings: settingsResult.value === null ? null : { environment: settingsResult.value.environment === "test" ? "test" as const : "production" as const, revision: settingsResult.value.revision, values: settingsResult.value.values, fields: settingsResult.value.fields.map(field => ({ field: field.field, writable: field.writable, value: field.value, reason: field.reason, owner: field.owner })), updatedAt: dateLabel(settingsResult.value.updated_at) }, settingsError: settingsResult.error, dashboard, approvals: approvals.map(mapApproval), capabilities: [...DECLARED_BLOCKED.map(item => ({ ...item, available: false })), ...capabilities] };
 }
 const mapApproval = (value: ApprovalWireDto): WorkbenchData["approvals"][number] => ({ id: value.id, caseId: value.case_id, tool: value.tool, action: value.action, reason: `${value.arguments_summary} | ${value.reason}`, argumentsSha256: value.arguments_sha256, status: value.status === "approved" || value.status === "rejected" ? value.status : "pending" as const });

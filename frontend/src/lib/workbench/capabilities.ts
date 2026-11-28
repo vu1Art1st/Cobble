@@ -1,55 +1,65 @@
 import type { Capability } from "../workbench-types";
-import type { WorkbenchApiError } from "./http";
 
 /**
- * Capability detection for the Workbench backend.
+ * Capability detection.
  *
- * The Phase 3 brief forbids faking an unavailable backend surface, so the screen
- * needs to know which operations this backend actually serves. A probe is a real
- * request: an endpoint that answers means the capability exists, and one that
- * fails records the error code and the `request_id` the backend returned, so a
- * blocked control can quote both instead of guessing.
+ * The screen must not fake an unavailable backend surface, and it must not guess
+ * either. Both are avoided by deriving each capability from a read the page has
+ * already performed: a projection that loaded proves the route is served, a
+ * projection that failed carries the backend's own code and `request_id`, and a
+ * surface with nothing to read yet is reported as not exercised rather than as
+ * blocked or working.
+ *
+ * Synthetic probes were tried and rejected. A probe that requests a fabricated id
+ * to learn whether a route exists puts a `404` in the browser console and cannot
+ * distinguish "no such resource" from "no such route", so it was neither quiet
+ * nor correct.
  */
-export interface Probe {
+export interface Observation {
   key: string;
   label: string;
-  /** A real request that only succeeds when the capability is served. */
-  probe: (signal?: AbortSignal) => Promise<unknown>;
-  /** Where the capability is blocked when the probe fails. */
+  /** The endpoint this capability lives on. */
   endpoint: string;
-  /** What a caller loses while it is blocked. */
+  /** What a caller loses when it is unavailable. */
   reason: string;
+  /** `true` served, `false` refused, `null` nothing to read yet. */
+  served: boolean | null;
+  /** The backend's code and request id when it refused. */
+  failure?: { code: string; requestId?: string };
 }
 
-export async function detectCapabilities(probes: readonly Probe[], signal?: AbortSignal): Promise<Capability[]> {
-  return Promise.all(
-    probes.map(async ({ key, label, probe, endpoint, reason }): Promise<Capability> => {
-      try {
-        await probe(signal);
-        return { key, label, available: true, endpoint, reason: "" };
-      } catch (cause) {
-        const error = cause as WorkbenchApiError;
-        const identifier = typeof error?.code === "string" ? error.code : "client.unavailable";
-        const requestId = typeof error?.requestId === "string" && error.requestId ? error.requestId : undefined;
-        return {
-          key,
-          label,
-          available: false,
-          endpoint,
-          reason: `${identifier}: ${reason}`,
-          ...(requestId ? { requestId } : {}),
-        };
-      }
-    }),
-  );
+export function deriveCapabilities(observations: readonly Observation[]): Capability[] {
+  return observations.map(observation => {
+    if (observation.served === null) {
+      return {
+        key: observation.key,
+        label: observation.label,
+        available: null,
+        endpoint: observation.endpoint,
+        reason: `not exercised yet: ${observation.reason}`,
+      };
+    }
+    if (observation.served) {
+      return { key: observation.key, label: observation.label, available: true, endpoint: observation.endpoint, reason: "" };
+    }
+    const failure = observation.failure;
+    return {
+      key: observation.key,
+      label: observation.label,
+      available: false,
+      endpoint: observation.endpoint,
+      reason: failure ? `${failure.code}: ${observation.reason}` : observation.reason,
+      ...(failure?.requestId ? { requestId: failure.requestId } : {}),
+    };
+  });
 }
 
 /**
  * Surfaces this backend does not serve at all. They are declared rather than
- * probed, because there is no route to call: an operator-created Session and a
+ * derived, because there is no route to call: an operator-created Session and a
  * CandidateFlag/Submission write both need a core-side verb that does not exist
- * yet. Keeping them in one list means the moment the backend adds the route, the
- * declaration is deleted instead of quietly going stale.
+ * yet. Keeping them in one list means the moment a route appears, the declaration
+ * is deleted instead of quietly going stale.
  */
 export const DECLARED_BLOCKED: readonly { key: string; label: string; endpoint: string; reason: string }[] = [
   {

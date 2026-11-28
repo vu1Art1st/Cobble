@@ -1,5 +1,5 @@
 import {afterEach,describe,expect,it,vi} from "vitest";
-import {detectCapabilities} from "./capabilities";
+import {deriveCapabilities} from "./capabilities";
 import {getFlagLedger,importBundle} from "./challenges";
 import {mutateJson,request} from "./http";
 import {saveSettings} from "./settings";
@@ -51,19 +51,21 @@ describe("phase 3 write discipline",()=>{
  });
 });
 describe("capability detection",()=>{
- it("reports an available capability when its endpoint answers",async()=>{
-  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response(JSON.stringify({items:[],next_cursor:null,has_more:false}),{status:200,headers:{"Content-Type":"application/json"}})));
-  const [capability]=await detectCapabilities([{key:"task.control",label:"Task control",endpoint:"POST /x",reason:"unavailable",probe:signal=>request("/x",{}, {signal})}]);
-  expect(capability).toMatchObject({key:"task.control",available:true,reason:""});
+ it("reports a capability the load proved is served",()=>{
+  const [capability]=deriveCapabilities([{key:"settings.read",label:"Workspace settings",endpoint:"GET /api/v1/workbench/settings",reason:"retention cannot be read",served:true}]);
+  expect(capability).toMatchObject({key:"settings.read",available:true,reason:""});
  });
- it("quotes the backend's own code and request_id when a capability is blocked",async()=>{
-  vi.stubGlobal("fetch",vi.fn().mockResolvedValue(new Response(JSON.stringify({error:{code:"http.not_found",message:"Resource was not found",request_id:"req_blocked"}}),{status:404})));
-  const [capability]=await detectCapabilities([{key:"turn.history",label:"Turn history",endpoint:"GET /turns",reason:"history is not served",probe:signal=>request("/turns",{}, {signal})}]);
+ it("quotes the backend's own code and request_id when a surface refused",()=>{
+  const [capability]=deriveCapabilities([{key:"turn.history",label:"Turn history",endpoint:"GET /api/v1/sessions/{session_id}/turns",reason:"history is not served",served:false,failure:{code:"http.not_found",requestId:"req_blocked"}}]);
   expect(capability.available).toBe(false);
-  expect(capability.endpoint).toBe("GET /turns");
-  // The operator sees why, and the request_id to quote to the backend.
   expect(capability.reason).toBe("http.not_found: history is not served");
   expect(capability.requestId).toBe("req_blocked");
+ });
+ it("does not claim a surface is blocked when it simply has nothing to read yet",()=>{
+  const [capability]=deriveCapabilities([{key:"turn.history",label:"Turn history",endpoint:"GET /api/v1/sessions/{session_id}/turns",reason:"conversation history is not served",served:null}]);
+  // Not exercised is a third state: neither proven nor blocked.
+  expect(capability.available).toBeNull();
+  expect(capability.reason).toContain("not exercised yet");
  });
 });
 describe("challenge bundle import and flag ledger",()=>{
