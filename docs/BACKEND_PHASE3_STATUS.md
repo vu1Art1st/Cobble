@@ -249,13 +249,39 @@ response. The approval binding is covered by the updated broker, control-plane,
 agent-turn and tool-call tests: one asserts a body without the digest is `422`,
 another that a wrong digest is `409 approval.arguments_mismatch`.
 
+### Turn history: the design decision, before building it
+
+Contract §4.4/§4.6 describe a product Session and Turn that do not exist in this
+build. Two candidate sources were checked, and neither can serve as-is:
+
+- `GET /workbench/sessions` projects `agent_sessions`, which is the *per-role
+  prompt binding* (planner / device_worker / …), not a product Session with a
+  title, turn count and last turn. Overloading it would conflate two different
+  things.
+- `dsh_session_events` is the DSH mirror: hashes, `meta_json` and a hash chain,
+  with message content deliberately redacted. It is a verification mirror, not a
+  conversation log, so it cannot answer "what did the turn say".
+
+The BFF already executes these turns itself (`AgentTurnCoordinator.run`
+orchestrates planner -> harness -> checkpoint and returns the final response,
+finish reason, usage, llm call id and tool runs), and already stores the
+per-invocation pieces in its own tables (`agent_sessions`, `context_plans`,
+`task_checkpoints`, `llm_calls`, `tool_runs`). So the missing piece is a
+first-class **Turn record** for that existing execution, not a new authority:
+persist one row per invocation (running -> terminal, with usage and tool run ids)
+plus bounded message rows, and read them back through `GET /tasks/{id}/turns`,
+`GET /turns/{id}` and `GET /turns/{id}/messages`.
+
+Turn **cancel** is the part that needs care: a turn runs synchronously inside the
+serialization lock, so cancelling means interrupting the harness run and letting
+the coordinator settle the turn as `cancelled`, not writing a status the running
+thread will overwrite. It lands together with the harness-side interruption, and
+before the Session/Turn endpoints are advertised to the frontend.
+
 ### Not yet done in 3C
 
-1. Session create/update/detail; turn history, messages and cancel. The product
-   Session and Turn of contract §4.4/§4.6 do not exist yet: `GET
-   /workbench/sessions` currently projects the prompt-bound `agent_sessions`
-   bindings, and there is no turn table at all. This is a build, not a wiring
-   pass, and it has to be bound to the DSH runtime that actually produces turns.
+1. Session create/update/detail, the Turn record and its read endpoints, then
+   turn cancel (see the design decision above).
 2. CandidateFlag create/ground/reject; Submission create/list/detail.
 3. Settings read/write/version/audit.
 5. Idempotency and revision coverage over the new writes, with the 3D
