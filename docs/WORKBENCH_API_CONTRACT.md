@@ -1042,3 +1042,34 @@ A turn is settled exactly once: a terminal turn is never rewritten, so a late or
 duplicated settle keeps the first terminal status, reason and error. This is what
 makes the cancel path safe to build on top — a cancel that races the running
 thread cannot be silently overwritten by it.
+
+### 13.6 Session detail and title (Phase 3C)
+
+| Endpoint | Purpose |
+| --- | --- |
+| `GET /api/v1/sessions/{session_id}` | one Session with its turn and usage aggregates |
+| `PATCH /api/v1/sessions/{session_id}` | set `title` (the only operator-editable field) |
+
+The detail response composes facts the runtime already owns rather than adding
+new ones: identity and status from the Session binding, `project_id` /
+`challenge_id` from its Case, `turn_count` / `last_turn_id` /
+`last_turn_status` / `last_finish_reason` / `error` from its Turns, and
+`usage.{call_count,input_tokens,output_tokens,total_tokens,provider,model,model_profile_id}`
+from its LLM calls. A Session with no turns reports zeroes and nulls, never
+missing keys.
+
+`PATCH` accepts **only** `title` (`extra="forbid"`, 1..200 characters, trimmed),
+so a client cannot declare a Session `completed` — status belongs to the runtime,
+and the schema refuses the field rather than ignoring it. The title is bounded by
+a database trigger as well, so a writer that bypasses the API still cannot store
+an out-of-range title. A rename publishes `session.renamed` on the workbench
+event stream and appends a `session.renamed` row to the case audit chain, and it
+never changes status or turn state.
+
+Not projected, because this build has no source for it: `agent_profile_id`
+(there is no AgentProfile entity yet) and a stored `error` beyond the latest
+turn's failure.
+
+The Session **list** remains `GET /api/v1/workbench/sessions` (environment-scoped
+product view). Detail and rename sit on the contract path `/sessions/{id}`;
+unifying the list path is a 3D cleanup item.

@@ -76,4 +76,4 @@ Verified outcomes:
 
 Artifacts: `var/evidence/frontend/playwright-phase2/` (gitignored runtime output).
 
-- Turn history is available (`GET /tasks/{id}/turns`, `GET /sessions/{id}/turns`, `GET /turns/{id}`, `GET /turns/{id}/messages`), and the turn endpoint returns `turn_id`; turn **cancel** and Session title/status editing are not yet available.
+- Turn history is available (`GET /tasks/{id}/turns`, `GET /sessions/{id}/turns`, `GET /turns/{id}`, `GET /turns/{id}/messages`), and the turn endpoint returns `turn_id`; turn **cancel** is not yet available; Session detail (`GET /sessions/{id}`) and renaming (`PATCH /sessions/{id}`, title only) are available.

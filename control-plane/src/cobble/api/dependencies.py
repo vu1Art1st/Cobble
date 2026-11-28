@@ -19,6 +19,7 @@ from cobble.components.task_recovery import TaskRecoveryCoordinator
 from cobble.components.tool_review import ToolReview
 from cobble.components.workbench import WorkbenchService
 from cobble.components.workbench_events import WorkbenchEventLog
+from cobble.components.workbench_sessions import WorkbenchSessionService
 from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
 from cobble.context.planner import ContextPlanner
@@ -67,6 +68,13 @@ def get_task_execution_journal(request: Request) -> TaskExecutionJournal:
 
     journal: TaskExecutionJournal = request.app.state.task_execution_journal
     return journal
+
+
+def get_workbench_session_service(request: Request) -> WorkbenchSessionService:
+    """Return the Session read model."""
+
+    service: WorkbenchSessionService = request.app.state.workbench_session_service
+    return service
 
 
 def get_workbench_turn_repository(request: Request) -> WorkbenchTurnRepository:

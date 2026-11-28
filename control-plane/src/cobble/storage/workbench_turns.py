@@ -44,6 +44,17 @@ class TurnRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class TurnAggregate:
+    """Session-level turn counts and the latest turn's outcome."""
+
+    turn_count: int
+    last_turn_id: str | None
+    last_turn_status: str | None
+    last_finish_reason: str | None
+    last_error: JsonObject
+
+
+@dataclass(frozen=True, slots=True)
 class TurnMessageRecord:
     """One bounded message excerpt inside a turn."""
 
@@ -225,6 +236,46 @@ class WorkbenchTurnRepository:
                 (session_id, bounded),
             ).fetchall()
         return tuple(_row_to_turn(row) for row in rows)
+
+    def aggregate_for_session(self, *, session_id: str) -> TurnAggregate:
+        """Summarize a session's turns without loading them all."""
+
+        with self._database.connect() as connection:
+            row = connection.execute(
+                """
+                SELECT COUNT(*) AS turn_count
+                FROM workbench_turns
+                WHERE session_id = ?
+                """,
+                (session_id,),
+            ).fetchone()
+            turn_count = 0 if row is None else int(row["turn_count"])
+            latest = connection.execute(
+                """
+                SELECT id, status, finish_reason, error_json
+                FROM workbench_turns
+                WHERE session_id = ?
+                ORDER BY turn_no DESC
+                LIMIT 1
+                """,
+                (session_id,),
+            ).fetchone()
+        if latest is None:
+            return TurnAggregate(
+                turn_count=turn_count,
+                last_turn_id=None,
+                last_turn_status=None,
+                last_finish_reason=None,
+                last_error={},
+            )
+        finish_reason = latest["finish_reason"]
+        return TurnAggregate(
+            turn_count=turn_count,
+            last_turn_id=str(latest["id"]),
+            last_turn_status=str(latest["status"]),
+            last_finish_reason=None if finish_reason is None else str(finish_reason),
+            last_error=decode_json_object(str(latest["error_json"])),
+        )
 
     def append_message(self, *, turn_id: str, role: str, content: str) -> TurnMessageRecord:
         """Append one bounded message excerpt to a turn."""

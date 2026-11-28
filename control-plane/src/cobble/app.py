@@ -27,6 +27,7 @@ from cobble.api.routers.orchestration import router as orchestration_router
 from cobble.api.routers.projects import router as projects_router
 from cobble.api.routers.prompts import router as prompts_router
 from cobble.api.routers.reports import router as reports_router
+from cobble.api.routers.sessions import router as sessions_router
 from cobble.api.routers.tasks import router as tasks_router
 from cobble.api.routers.tool_calls import router as tool_calls_router
 from cobble.api.routers.tool_definitions import router as tool_definitions_router
@@ -60,6 +61,7 @@ from cobble.components.tool_review import ToolReview
 from cobble.components.workbench import WorkbenchService
 from cobble.components.workbench_core_events import CoreEventProjector
 from cobble.components.workbench_events import WorkbenchEventLog
+from cobble.components.workbench_sessions import WorkbenchSessionService
 from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
 from cobble.context.planner import ContextPlanner
@@ -211,6 +213,14 @@ def create_app(
     workbench_turn_repository = WorkbenchTurnRepository(database)
     task_intent_repository = TaskIntentRepository(database)
     usage_ledger_repository = UsageLedgerRepository(database)
+    workbench_session_service = WorkbenchSessionService(
+        sessions=agent_session_repository,
+        cases=case_repository,
+        turns=workbench_turn_repository,
+        usage=usage_ledger_repository,
+        events=workbench_event_log,
+        audit=audit_log,
+    )
     approval_repository = ApprovalRepository(database)
     lease_repository = LeaseRepository(database)
     frida_templates = FridaTemplateRegistry.load(device_settings)
@@ -352,6 +362,7 @@ def create_app(
         application.state.task_catalog = task_catalog
         application.state.task_event_log = task_event_log
         application.state.workbench_turn_repository = workbench_turn_repository
+        application.state.workbench_session_service = workbench_session_service
         application.state.task_execution_journal = task_execution_journal
         application.state.evidence_catalog = evidence_catalog
         application.state.tool_broker = tool_broker
@@ -404,6 +415,7 @@ def create_app(
     application.state.task_catalog = task_catalog
     application.state.task_event_log = task_event_log
     application.state.workbench_turn_repository = workbench_turn_repository
+    application.state.workbench_session_service = workbench_session_service
     application.state.task_execution_journal = task_execution_journal
     application.state.evidence_catalog = evidence_catalog
     application.state.tool_broker = tool_broker
@@ -436,6 +448,7 @@ def create_app(
     application.include_router(context_policy_router)
     application.include_router(context_router)
     application.include_router(tasks_router)
+    application.include_router(sessions_router)
     application.include_router(turns_router)
     application.include_router(agent_turns_router)
     application.include_router(orchestration_router)

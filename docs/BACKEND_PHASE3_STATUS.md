@@ -86,7 +86,7 @@ BFF-authored because they describe BFF-owned case and artifact work.
   rebuild `before == after`, `created=2` → renamed payload exits 1 with
   `{"error":{"code":"source_hash_conflict",…}}` and the stored row is unchanged.
 - `control-plane`: `mypy --strict src` → Success (132 files);
-  `pytest -q` → 245 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
+  `pytest -q` → 250 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
   this phase touches.
 - Core write protocol smoke (temp DB): `project.create` minted
   `prj_2f4beda6…` (revision 1) → `challenge.create` + `project.update` in one batch
@@ -224,6 +224,14 @@ out of core. The route reads `request.api_key.get_secret_value()` instead.
   double-apply. Each applied action records its own timeline event and audit row.
   The state machine gained `cancelled` as a target from every non-terminal state
   and an explicit retry path from `failed` / `cancelled` back to `planning`.
+- **Session detail and title.** `GET /sessions/{id}` composes identity, status,
+  case scope, turn aggregates (`turn_count`, `last_turn_id`, last status/reason,
+  last error) and LLM usage aggregates from the runtime's own records;
+  `PATCH /sessions/{id}` sets `title` and nothing else, so a client cannot
+  declare a Session completed. The title is bounded by the API *and* a database
+  trigger, and a rename publishes `session.renamed` plus a case audit row.
+  `agent_profile_id` is deliberately absent: this build has no AgentProfile
+  entity, and inventing the field would be a fact with no source.
 - **Turn history.** Every Agent turn now persists a first-class record
   (`workbench_turns` + `workbench_turn_messages`, migration 0023) with turn
   number, status, finish reason, usage, LLM call, tool run ids, error and bounded
@@ -288,7 +296,11 @@ before the Session/Turn endpoints are advertised to the frontend.
 
 ### Not yet done in 3C
 
-1. Session create/update/detail (title, status, aggregates) and turn cancel.
+1. Turn cancel and `POST /sessions` (explicit Session creation). The runtime
+   binds a Session only when it has a Context Plan and a Turn, so an
+   operator-created empty Session would be a fact with no execution behind it -
+   that needs a decision, not just an endpoint. Detail and rename (the
+   operator-editable field) are done.
    Turn cancel needs harness-side interruption: a turn runs synchronously inside
    the serialization lock, so cancelling means interrupting the run and letting
    the coordinator settle the turn as `cancelled` — the storage already refuses

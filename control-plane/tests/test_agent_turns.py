@@ -255,6 +255,22 @@ def test_agent_turn_binds_and_reuses_immutable_session(
         first_messages = client.get(f"/api/v1/turns/{first.json()['turn_id']}/messages").json()
         missing_turn = client.get("/api/v1/turns/turn_missing")
         unknown_task_turns = client.get("/api/v1/tasks/task_missing/turns")
+        detail = client.get(f"/api/v1/sessions/{first.json()['session_id']}").json()
+        renamed = client.patch(
+            f"/api/v1/sessions/{first.json()['session_id']}",
+            json={"title": "Verifier inspection"},
+        )
+        missing_session = client.get("/api/v1/sessions/session_missing")
+        after_rename = client.get(f"/api/v1/audit/cases/{case_id}/verify").json()
+        database: SqliteDatabase = app.state.database
+        with database.connect() as connection:
+            rename_audits = connection.execute(
+                "SELECT kind FROM audit_events WHERE kind = 'session.renamed'"
+            ).fetchall()
+            rename_events = connection.execute(
+                "SELECT event_type, payload_json FROM workbench_events"
+                " WHERE event_type = 'session.renamed'"
+            ).fetchall()
         verification = client.get(f"/api/v1/audit/cases/{case_id}/verify").json()
         usage = client.get("/api/v1/usage/summary", params={"case_id": case_id}).json()
         call = client.get(f"/api/v1/llm/calls/{first.json()['llm_call_id']}").json()
@@ -325,6 +341,35 @@ def test_agent_turn_binds_and_reuses_immutable_session(
     assert missing_turn.json()["error"]["code"] == "turn.not_found"
     assert unknown_task_turns.status_code == 404
     assert unknown_task_turns.json()["error"]["code"] == "task.not_found"
+    # Session detail composes the runtime's own facts, it does not add any.
+    assert detail["id"] == first.json()["session_id"]
+    assert detail["case_id"] == case_id
+    assert detail["task_id"] == task_id
+    assert detail["role"] == "planner"
+    assert detail["status"] == "completed"
+    assert detail["turn_count"] == 2
+    assert detail["last_turn_id"] == task_turns[0]["id"]
+    assert detail["last_turn_status"] == "completed"
+    assert detail["last_finish_reason"] == "stop"
+    assert detail["error"] == {}
+    assert detail["usage"]["call_count"] == 2
+    assert detail["usage"]["total_tokens"] == 30
+    assert detail["usage"]["model_profile_id"] is not None
+    assert detail["project_id"]
+    assert detail["challenge_id"]
+    assert detail["title"] is None
+    # An operator names a Session; the runtime still owns its status.
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["title"] == "Verifier inspection"
+    assert renamed.json()["status"] == detail["status"]
+    assert renamed.json()["turn_count"] == detail["turn_count"]
+    assert missing_session.status_code == 404
+    assert missing_session.json()["error"]["code"] == "agent.session_not_found"
+    # The rename is announced on the workbench stream and in the case audit chain.
+    assert after_rename["ok"] is True
+    assert len(rename_audits) == 1
+    assert len(rename_events) == 1
+    assert json.loads(rename_events[0]["payload_json"])["title"] == "Verifier inspection"
 
 
 def test_agent_turn_requires_agent_mode(

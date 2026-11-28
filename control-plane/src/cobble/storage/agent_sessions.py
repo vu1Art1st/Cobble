@@ -5,7 +5,7 @@ from dataclasses import dataclass
 
 from cobble.errors import ResourceNotFoundError, StorageError
 from cobble.storage.database import SqliteDatabase
-from cobble.storage.values import utc_now_text
+from cobble.storage.values import require_text, utc_now_text
 
 
 @dataclass(frozen=True, slots=True)
@@ -19,6 +19,7 @@ class AgentSessionRecord:
     role: str
     status: str
     last_context_plan_id: str | None
+    title: str | None
     created_at: str
     updated_at: str
     last_run_at: str | None
@@ -95,6 +96,25 @@ class AgentSessionRepository:
                 message="Agent Session was not found",
             )
         return _row_to_session(row)
+
+    def rename(self, *, session_id: str, title: str) -> AgentSessionRecord:
+        """Set the operator-visible title. Identity and status are untouched."""
+
+        normalized = require_text(title, field="session_title", max_length=200)
+        try:
+            with self._database.transaction() as connection:
+                cursor = connection.execute(
+                    "UPDATE agent_sessions SET title = ?, updated_at = ? WHERE id = ?",
+                    (normalized, utc_now_text(), session_id),
+                )
+                if cursor.rowcount != 1:
+                    raise ResourceNotFoundError(
+                        code="agent.session_not_found",
+                        message="Agent Session was not found",
+                    )
+        except sqlite3.Error as exc:
+            raise StorageError("Agent Session title could not be stored") from exc
+        return self.get(session_id)
 
     def begin(
         self,
@@ -247,6 +267,7 @@ SELECT
     role,
     status,
     last_context_plan_id,
+    title,
     created_at,
     updated_at,
     last_run_at
@@ -256,6 +277,7 @@ FROM agent_sessions
 
 def _row_to_session(row: sqlite3.Row) -> AgentSessionRecord:
     plan_id = row["last_context_plan_id"]
+    title = row["title"]
     last_run_at = row["last_run_at"]
     return AgentSessionRecord(
         id=str(row["id"]),
@@ -265,6 +287,7 @@ def _row_to_session(row: sqlite3.Row) -> AgentSessionRecord:
         role=str(row["role"]),
         status=str(row["status"]),
         last_context_plan_id=None if plan_id is None else str(plan_id),
+        title=None if title is None else str(title),
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
         last_run_at=None if last_run_at is None else str(last_run_at),
