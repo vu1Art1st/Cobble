@@ -66,6 +66,9 @@ server:
   port: 8765
   log_level: "info"
   access_log: false
+  # Local test runs are not production; the legacy-route key requirement is
+  # exercised explicitly in tests/test_legacy_idempotency.py.
+  require_idempotency_key: false
 storage:
   data_root: "../data"
   sqlite_path: "../data/cairnre.sqlite3"

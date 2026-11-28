@@ -86,7 +86,7 @@ BFF-authored because they describe BFF-owned case and artifact work.
   rebuild `before == after`, `created=2` → renamed payload exits 1 with
   `{"error":{"code":"source_hash_conflict",…}}` and the stored row is unchanged.
 - `control-plane`: `mypy --strict src` → Success (132 files);
-  `pytest -q` → 275 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
+  `pytest -q` → 313 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
   this phase touches.
 - Core write protocol smoke (temp DB): `project.create` minted
   `prj_2f4beda6…` (revision 1) → `challenge.create` + `project.update` in one batch
@@ -314,6 +314,41 @@ serialization lock, so cancelling means interrupting the harness run and letting
 the coordinator settle the turn as `cancelled`, not writing a status the running
 thread will overwrite. It lands together with the harness-side interruption, and
 before the Session/Turn endpoints are advertised to the frontend.
+
+## Documentation ownership
+
+Per the Phase 3 brief, `docs/WORKBENCH_FRONTEND.md` belongs to the frontend phase
+and the backend leaves it untouched - the backend's channel is this file. Earlier
+backend rounds had updated it; that was reverted, and everything they recorded
+lives here: the per-item available/still-unavailable list below is the input the
+frontend phase should sync into `docs/WORKBENCH_FRONTEND.md`.
+
+## 3D · Contract and compatibility closeout
+
+- **Legacy mutations are classified, not guessed.** `src/cobble/api/compat.py` is
+  the whole policy: 18 fact-creating legacy routes require an `Idempotency-Key`,
+  10 idempotent controls are exempt *with a recorded reason*, and every workbench
+  mutation stays required. A test asserts each classified route is one the
+  application actually serves, so the list cannot drift from the routing table.
+- **Deprecation is dated.** Every response from a deprecated route carries
+  `Deprecation: true` and `Sunset: Wed, 30 Jun 2027 00:00:00 GMT` (removal
+  release: post-Phase-4), including refusals. A concrete successor is advertised
+  as `Link: <...>; rel="successor-version"`; a templated successor is left to the
+  table rather than emitted with placeholders in it.
+- **The requirement is deployment policy.** `server.require_idempotency_key`
+  defaults to true (override `CAIRNRE_SERVER_REQUIRE_IDEMPOTENCY_KEY`); the test
+  fixture relaxes it, production keeps it. Relaxing removes only the requirement:
+  a volunteered key still gets replay protection, verified by a test that cancels
+  a task twice with one key and gets the recorded answer both times.
+- **Contract delta.** `docs/WORKBENCH_API_CONTRACT.md` gained chapter 14, listing
+  what the delta added and the removal plan with field-by-field successors.
+  No Phase 1/2 section semantics were rewritten.
+
+Still open in 3D: DTO/error-code gaps found during real frontend integration
+(needs the frontend running against this BFF), and the event coverage sweep for
+Session/Turn/Task/Approval/CandidateFlag/Submission/Settings/Secret Reference
+(settings and turn cancellation events are in; the rest is an audit of what is
+already emitted versus what the brief asks for).
 
 ### Not yet done in 3C
 

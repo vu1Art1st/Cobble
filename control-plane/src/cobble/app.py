@@ -467,7 +467,11 @@ def create_app(
     application.state.report_service = report_service
     application.state.frida_session_manager = frida_session_manager
     application.state.frida_templates = frida_templates
-    register_error_handling(application, idempotency=idempotency_service)
+    register_error_handling(
+        application,
+        idempotency=idempotency_service,
+        require_for_legacy=store.get_server().require_idempotency_key,
+    )
     application.include_router(cases_router)
     application.include_router(prompts_router)
     application.include_router(context_policy_router)

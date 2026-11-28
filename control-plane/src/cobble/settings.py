@@ -21,6 +21,7 @@ _ENV_BINDINGS: dict[str, tuple[str, ...]] = {
     "CAIRNRE_SERVER_PORT": ("server", "port"),
     "CAIRNRE_SERVER_LOG_LEVEL": ("server", "log_level"),
     "CAIRNRE_SERVER_ACCESS_LOG": ("server", "access_log"),
+    "CAIRNRE_SERVER_REQUIRE_IDEMPOTENCY_KEY": ("server", "require_idempotency_key"),
     "CAIRNRE_STORAGE_DATA_ROOT": ("storage", "data_root"),
     "CAIRNRE_STORAGE_SQLITE_PATH": ("storage", "sqlite_path"),
     "CAIRNRE_STORAGE_MIGRATIONS_PATH": ("storage", "migrations_path"),
@@ -111,6 +112,9 @@ class ServerSettings(BaseModel):
     port: int = Field(ge=1, le=65535)
     log_level: str
     access_log: bool
+    # Production requires an Idempotency-Key on every fact-creating mutation.
+    # Local development may relax it; the checked-in default stays strict.
+    require_idempotency_key: bool = True
 
     @field_validator("host")
     @classmethod

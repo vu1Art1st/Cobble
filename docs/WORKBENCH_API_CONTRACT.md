@@ -1,7 +1,7 @@
 # Cobble Workbench API Contract
 
 > Status: authoritative for the workbench backend
-> Date: 2026-11-28 (Phase 3 delta appended; Phase 1/2 sections unchanged)
+> Date: 2026-11-29 (Phase 3 delta appended; Phase 1/2 sections unchanged)
 > Scope: Cobble core domain services and the migration-period Workbench BFF
 > Related: `ARCHITECTURE_REALIGNMENT.md`, ADR-0029, `PLATFORM_CONTRACT.md`
 
@@ -1177,3 +1177,72 @@ case audit chain could not be used here: `audit_events.case_id` is `NOT NULL`,
 and workspace settings are not case-scoped facts.
 
 Settings are per environment, stored as `wset_production` / `wset_test`.
+
+## 14. Phase 3 delta
+
+Phase 3 added the sections above without changing any Phase 1/2 DTO, field, or
+error code. This chapter states what the delta contains and what the compatibility
+routes promise.
+
+### 14.1 What the delta added
+
+| Section | Addition |
+| --- | --- |
+| 13.1 | Project/Challenge moved into Cobble core, projected read-only into the BFF |
+| 13.2 | Secret store: values live in core, the BFF stores only references |
+| 13.3 | Approvals bind to `arguments_sha256`; `/tool-definitions` catalog |
+| 13.4 | Task controls: pause, resume, cancel, retry, with capability flags |
+| 13.5 | Turn history, and cancellation as a request rather than a verdict |
+| 13.6 | Session detail and the operator-editable title |
+| 13.7 | The flag ledger (candidates, grounding derivations, submissions) is readable |
+| 13.8 | Workspace settings, scoped to the value the backend enforces |
+
+Everything else the workbench screens needed is listed as still unavailable in
+`docs/BACKEND_PHASE3_STATUS.md`, with the reason and the owning interface.
+
+### 14.2 Compatibility route removal plan
+
+Phase 2's pre-workbench mutation routes stay served, but they are deprecated and
+their removal is scheduled rather than open-ended:
+
+- **Sunset date: 30 June 2027.**
+- **Removal release: post-Phase-4.**
+
+Every response from a deprecated route carries `Deprecation: true` and
+`Sunset: Wed, 30 Jun 2027 00:00:00 GMT`, including refusals, so a client cannot
+miss the deadline by only reading success paths. When the successor is a concrete
+path it is also advertised as
+`Link: </api/v1/workbench/...>; rel="successor-version"`.
+
+Routes that create a fact require an `Idempotency-Key`; the deprecated controls
+that are idempotent by construction do not, because repeating one converges on the
+same state instead of creating a second fact. That classification lives in
+`control-plane/src/cobble/api/compat.py`, and a test asserts that every classified
+route is a route the application actually serves, so the policy cannot drift away
+from the routing table.
+
+The requirement is a deployment policy, not a hard-coded one
+(`server.require_idempotency_key`, default true, override with
+`CAIRNRE_SERVER_REQUIRE_IDEMPOTENCY_KEY`). Production keeps the default; a local
+development configuration may relax it. Relaxing it removes only the requirement -
+a caller who volunteers a key still gets replay protection, and the deprecation
+headers are unaffected.
+
+Field-by-field successors:
+
+| Deprecated route | Successor |
+| --- | --- |
+| `POST /api/v1/cases` | `POST /api/v1/workbench/projects` |
+| `POST /api/v1/cases/{case_id}/tasks` | `POST /api/v1/workbench/tasks` |
+| `POST /api/v1/cases/{case_id}/artifacts/apk` | `POST /api/v1/workbench/artifacts` |
+| `POST /api/v1/approvals/{approval_id}/decision` | `POST /api/v1/tool-calls/{tool_call_id}/review` |
+| `POST /api/v1/tasks/{task_id}/wrap-up` | `POST /api/v1/workbench/reports` |
+| `POST /api/v1/audit/cases/{case_id}/exports` | `POST /api/v1/workbench/audit-exports` |
+| `POST /api/v1/harness/turns` | `POST /api/v1/tasks/{task_id}/turns` |
+| `POST /api/v1/harness/sessions/{session_id}/mirror` | `GET /api/v1/sessions/{session_id}` |
+| `PUT /api/v1/settings/context-policy` | `PUT /api/v1/workbench/settings/context-policy` |
+
+The remaining deprecated routes (`tasks/{id}/turns`, `checkpoints`,
+`context/plan`, `context/compact`, `orchestrate`, `intents/{id}/resume`,
+`flag-evidence`, `tool-calls`, `PATCH /sessions/{id}`) keep their paths under the
+workbench contract; they are deprecated as a surface, not moved.
