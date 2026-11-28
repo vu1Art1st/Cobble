@@ -7,6 +7,7 @@ from cobble.components.agent_turn import AgentTurnCoordinator
 from cobble.components.artifact_catalog import ArtifactCatalog
 from cobble.components.audit_log import AuditLog
 from cobble.components.case_catalog import CaseCatalog
+from cobble.components.challenge_flags import ChallengeFlagService
 from cobble.components.configuration import ConfigurationService
 from cobble.components.evidence_catalog import EvidenceCatalog
 from cobble.components.harness_control import HarnessControl
@@ -14,10 +15,13 @@ from cobble.components.projects import ProjectChallengeService
 from cobble.components.reports import ReportService
 from cobble.components.task_catalog import TaskCatalog
 from cobble.components.task_events import TaskEventLog
+from cobble.components.task_execution import TaskExecutionJournal
 from cobble.components.task_recovery import TaskRecoveryCoordinator
 from cobble.components.tool_review import ToolReview
 from cobble.components.workbench import WorkbenchService
 from cobble.components.workbench_events import WorkbenchEventLog
+from cobble.components.workbench_sessions import WorkbenchSessionService
+from cobble.components.workspace_settings import WorkspaceSettingsService
 from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
 from cobble.context.planner import ContextPlanner
@@ -26,7 +30,9 @@ from cobble.harness.session_mirror import SessionMirror
 from cobble.prompts import PromptRegistry
 from cobble.settings import EventStreamSettings, SettingsStore, StorageSettings
 from cobble.storage.usage import UsageLedgerRepository
+from cobble.storage.workbench_turns import WorkbenchTurnRepository
 from cobble.tools.broker import ToolBroker
+from cobble.tools.catalog import ToolCatalog
 from cobble.tools.frida_sessions import FridaSessionManager
 from cobble.tools.frida_templates import FridaTemplateRegistry
 
@@ -57,6 +63,41 @@ def get_task_catalog(request: Request) -> TaskCatalog:
 
     catalog: TaskCatalog = request.app.state.task_catalog
     return catalog
+
+
+def get_task_execution_journal(request: Request) -> TaskExecutionJournal:
+    """Return the task transition journal."""
+
+    journal: TaskExecutionJournal = request.app.state.task_execution_journal
+    return journal
+
+
+def get_challenge_flag_service(request: Request) -> ChallengeFlagService:
+    """Return the read-only view of core's flag ledger."""
+
+    service: ChallengeFlagService = request.app.state.challenge_flag_service
+    return service
+
+
+def get_workbench_session_service(request: Request) -> WorkbenchSessionService:
+    """Return the Session read model."""
+
+    service: WorkbenchSessionService = request.app.state.workbench_session_service
+    return service
+
+
+def get_workspace_settings_service(request: Request) -> WorkspaceSettingsService:
+    """Return the workspace settings fact owner."""
+
+    service: WorkspaceSettingsService = request.app.state.workspace_settings_service
+    return service
+
+
+def get_workbench_turn_repository(request: Request) -> WorkbenchTurnRepository:
+    """Return the persisted turn history."""
+
+    turns: WorkbenchTurnRepository = request.app.state.workbench_turn_repository
+    return turns
 
 
 def get_task_event_log(request: Request) -> TaskEventLog:
@@ -92,6 +133,13 @@ def get_tool_broker(request: Request) -> ToolBroker:
 
     broker: ToolBroker = request.app.state.tool_broker
     return broker
+
+
+def get_tool_catalog(request: Request) -> ToolCatalog:
+    """Return the checksum-locked static tool catalog."""
+
+    catalog: ToolCatalog = request.app.state.tool_catalog
+    return catalog
 
 
 def get_audit_log(request: Request) -> AuditLog:

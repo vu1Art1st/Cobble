@@ -2,7 +2,7 @@
 
 from typing import Annotated, cast
 
-from fastapi import APIRouter, Depends, Header, Query, status
+from fastapi import APIRouter, Depends, Header, Query, Response, status
 
 from cobble.api.dependencies import get_configuration_service
 from cobble.api.schemas.configuration import (
@@ -88,10 +88,12 @@ def update_model_profile(
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
     if_match: str | None = Header(default=None, alias="If-Match"),
 ) -> ModelProfileResponse:
-    payload = request.model_dump(mode="json", exclude_none=True)
+    # SecretStr dumps as "**********", so the value must be read off the field
+    # itself; sending the mask through would replace a working credential.
+    payload = request.model_dump(mode="json", exclude_none=True, exclude={"api_key"})
     secrets: JsonObject = {}
-    if "api_key" in payload:
-        secrets["api_key"] = str(payload.pop("api_key"))
+    if request.api_key is not None:
+        secrets["api_key"] = request.api_key.get_secret_value()
     name = cast("str | None", payload.pop("name", None))
     enabled = cast("bool | None", payload.pop("enabled", None))
     record = service.update(
@@ -114,6 +116,21 @@ def list_model_profile_models(
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
 ) -> ModelListResponse:
     return ModelListResponse(items=list(service.list_models(profile_id)))
+
+
+@router.delete("/model-profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_model_profile(
+    profile_id: str,
+    service: Annotated[ConfigurationService, Depends(get_configuration_service)],
+    if_match: str | None = Header(default=None, alias="If-Match"),
+) -> Response:
+    """Delete a model profile, releasing its secret references.
+
+    Refused while a project uses it as its default.
+    """
+
+    service.delete(profile_id, expected_revision=_revision(if_match))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
 
 
 @router.post("/model-profiles/{profile_id}/rollback", response_model=ModelProfileResponse)
@@ -158,7 +175,7 @@ def list_mcp_servers(
     environment: str = Query(default="production", pattern="^(production|test)$"),
 ) -> list[McpServerResponse]:
     return [
-        _mcp_response(record)
+        _mcp_response(record, service)
         for record in service.list_for_kind(kind="mcp_server", environment=environment)
     ]
 
@@ -198,7 +215,7 @@ def create_mcp_server(
         environment=request.environment,
         enabled=request.enabled,
     )
-    return _mcp_response(record)
+    return _mcp_response(record, service)
 
 
 @router.get("/mcp-servers/{server_id}", response_model=McpServerResponse)
@@ -206,7 +223,7 @@ def get_mcp_server(
     server_id: str,
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
 ) -> McpServerResponse:
-    return _mcp_response(service.get(server_id))
+    return _mcp_response(service.get(server_id), service)
 
 
 @router.patch("/mcp-servers/{server_id}", response_model=McpServerResponse)
@@ -232,7 +249,7 @@ def update_mcp_server(
         name=name,
         enabled=enabled,
     )
-    return _mcp_response(record)
+    return _mcp_response(record, service)
 
 
 @router.post("/mcp-servers/{server_id}/test", response_model=ConfigurationValidationResponse)
@@ -251,6 +268,21 @@ def discover_mcp_server(
     return _validation_response(service.validate(server_id, check_kind="discover", discover=True))
 
 
+@router.delete("/mcp-servers/{server_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_mcp_server(
+    server_id: str,
+    service: Annotated[ConfigurationService, Depends(get_configuration_service)],
+    if_match: str | None = Header(default=None, alias="If-Match"),
+) -> Response:
+    """Delete a MCP server, releasing its secret references.
+
+    Refused while a project uses it as its default.
+    """
+
+    service.delete(server_id, expected_revision=_revision(if_match))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/mcp-servers/{server_id}/rollback", response_model=McpServerResponse)
 def rollback_mcp_server(
     server_id: str,
@@ -263,7 +295,8 @@ def rollback_mcp_server(
             resource_id=server_id,
             expected_revision=_revision(if_match),
             target_revision=request.revision,
-        )
+        ),
+        service,
     )
 
 
@@ -355,6 +388,21 @@ def validate_agent_profile(
     return _validation_response(service.validate(profile_id))
 
 
+@router.delete("/agent-profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
+def delete_agent_profile(
+    profile_id: str,
+    service: Annotated[ConfigurationService, Depends(get_configuration_service)],
+    if_match: str | None = Header(default=None, alias="If-Match"),
+) -> Response:
+    """Delete a agent profile, releasing its secret references.
+
+    Refused while a project uses it as its default.
+    """
+
+    service.delete(profile_id, expected_revision=_revision(if_match))
+    return Response(status_code=status.HTTP_204_NO_CONTENT)
+
+
 @router.post("/agent-profiles/{profile_id}/rollback", response_model=AgentProfileResponse)
 def rollback_agent_profile(
     profile_id: str,
@@ -414,16 +462,11 @@ def _model_response(
     )
 
 
-def _mcp_response(record: ConfigurationRecord) -> McpServerResponse:
+def _mcp_response(record: ConfigurationRecord, service: ConfigurationService) -> McpServerResponse:
     config = record.config
-    header_names: list[str] = []
-    environment_names: list[str] = []
-    headers = record.secrets.get("headers")
-    if isinstance(headers, dict):
-        header_names = sorted(str(key) for key in headers)
-    environment = record.secrets.get("environment")
-    if isinstance(environment, dict):
-        environment_names = sorted(str(key) for key in environment)
+    # Names come from the stored references, so no value is decrypted to answer.
+    header_names = service.secret_key_names(record, "headers")
+    environment_names = service.secret_key_names(record, "environment")
     return McpServerResponse(
         id=record.id,
         kind="mcp_server",

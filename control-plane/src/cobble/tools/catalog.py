@@ -143,6 +143,14 @@ class ToolCatalog:
             actions=actions,
         )
 
+    def definitions(self) -> tuple[ToolActionDefinition, ...]:
+        """List every registered action, ordered for a stable contract."""
+
+        return tuple(
+            self._actions[key]
+            for key in sorted(self._actions, key=lambda item: (item[0].value, item[1]))
+        )
+
     def resolve(self, tool: ToolName, action: str) -> ToolActionDefinition:
         """Return one registered action or reject the call."""
 
@@ -153,6 +161,17 @@ class ToolCatalog:
                 message="Tool action is not registered",
             )
         return definition
+
+
+_ARGUMENT_MODEL_NAMES: dict[type[BaseModel], str] = {
+    model: name for name, model in ARGUMENT_MODELS.items()
+}
+
+
+def arguments_model_name(model: type[BaseModel]) -> str:
+    """Return the catalog name of a resolved argument model."""
+
+    return _ARGUMENT_MODEL_NAMES.get(model, model.__name__)
 
 
 def _read_bytes(path: Path, label: str) -> bytes:

@@ -4,7 +4,7 @@ import base64
 import binascii
 import json
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from hashlib import sha256
 from pathlib import PurePosixPath
@@ -13,10 +13,12 @@ from typing import cast
 from pydantic import JsonValue
 
 from cobble.components.case_catalog import CaseCatalog
+from cobble.components.workbench_core_events import CoreEventProjector
 from cobble.components.workbench_events import WorkbenchEventLog
-from cobble.errors import InvalidRequestError, ResourceLimitError
+from cobble.core.client import CoreProjectChallengeClient, Environment
+from cobble.errors import ConflictError, InvalidRequestError, ResourceLimitError, StorageError
 from cobble.storage.artifacts import ArtifactRecord, ArtifactStore
-from cobble.storage.json_values import JsonObject
+from cobble.storage.json_values import JsonObject, decode_json_object
 from cobble.storage.projects import (
     ChallengeAttachmentRecord,
     ChallengeRecord,
@@ -57,12 +59,16 @@ class ProjectChallengeService:
         cases: CaseCatalog,
         artifacts: ArtifactStore,
         events: WorkbenchEventLog,
+        core: CoreProjectChallengeClient,
+        core_events: CoreEventProjector,
         max_import_bytes: int,
     ) -> None:
         self._repository = repository
         self._cases = cases
         self._artifacts = artifacts
         self._events = events
+        self._core = core
+        self._core_events = core_events
         self._max_import_bytes = max_import_bytes
 
     def create_project(
@@ -76,28 +82,28 @@ class ProjectChallengeService:
         default_model_id: str | None = None,
         default_agent_id: str | None = None,
     ) -> ProjectRecord:
-        record = self._repository.create_project(
-            name=name,
-            description=description,
-            environment=environment,
-            source=source,
-            external_id=external_id,
-            default_model_id=default_model_id,
-            default_agent_id=default_agent_id,
-        )
-        self._events.publish(
-            event_type="project.created",
-            subject_type="project",
-            subject_id=record.id,
-            scope_kind="project",
-            project_id=record.id,
-            data={
-                "project_id": record.id,
-                "environment": record.environment,
-                "status": record.status,
-                "revision": record.revision,
+        """Create a Project in Cobble core and copy the result into the projection."""
+
+        result = self._apply_write(
+            environment,
+            {
+                "op": "project.create",
+                "project": {
+                    "name": name,
+                    "description": description,
+                    "environment": environment,
+                    "source": source,
+                    "external_id": external_id or "",
+                    "default_model_id": default_model_id or "",
+                    "default_agent_id": default_agent_id or "",
+                },
             },
+            subject="project",
         )
+        record = self._repository.upsert_project(
+            _project_from_core(_core_record(result, "project"))
+        )
+        self._core_events.project(self._environment(record.environment))
         return record
 
     def get_project(self, project_id: str) -> ProjectRecord:
@@ -137,39 +143,102 @@ class ProjectChallengeService:
         default_agent_id: str | None,
         default_case_id: str | None,
     ) -> ProjectRecord:
-        record = self._repository.update_project(
-            project_id=project_id,
-            expected_revision=expected_revision,
-            name=name,
-            description=description,
-            default_model_id=default_model_id,
-            default_agent_id=default_agent_id,
-            default_case_id=default_case_id,
+        current = self._repository.get_project(project_id)
+        patch: dict[str, object] = {}
+        if name is not None:
+            patch["name"] = name
+        if description is not None:
+            patch["description"] = description
+        if default_model_id is not None:
+            patch["default_model_id"] = default_model_id
+        if default_agent_id is not None:
+            patch["default_agent_id"] = default_agent_id
+        if default_case_id is not None:
+            patch["default_case_id"] = default_case_id
+        result = self._apply_write(
+            current.environment,
+            {
+                "op": "project.update",
+                "id": project_id,
+                "expected_revision": expected_revision,
+                "project_patch": patch,
+            },
+            subject="project",
         )
-        self._events.publish(
-            event_type="project.updated",
-            subject_type="project",
-            subject_id=record.id,
-            scope_kind="project",
-            project_id=record.id,
-            data={"project_id": record.id, "revision": record.revision},
+        record = self._repository.upsert_project(
+            _project_from_core(_core_record(result, "project"))
         )
+        self._core_events.project(self._environment(record.environment))
         return record
 
     def archive_project(self, *, project_id: str, expected_revision: int) -> ProjectRecord:
-        record = self._repository.archive_project(
-            project_id=project_id,
-            expected_revision=expected_revision,
+        current = self._repository.get_project(project_id)
+        result = self._apply_write(
+            current.environment,
+            {"op": "project.archive", "id": project_id, "expected_revision": expected_revision},
+            subject="project",
         )
-        self._events.publish(
-            event_type="project.archived",
-            subject_type="project",
-            subject_id=record.id,
-            scope_kind="project",
-            project_id=record.id,
-            data={"project_id": record.id, "revision": record.revision},
+        record = self._repository.upsert_project(
+            _project_from_core(_core_record(result, "project"))
         )
+        self._core_events.project(self._environment(record.environment))
         return record
+
+    def rebuild_projection(self, environment: str) -> dict[str, int]:
+        """Rebuild the local read projection from Cobble core's export."""
+
+        export = self._core.export(self._environment(environment))
+        projects = tuple(_project_from_core(item) for item in _core_list(export, "projects"))
+        challenges = tuple(_challenge_from_core(item) for item in _core_list(export, "challenges"))
+        return self._repository.replace_projection(
+            environment,
+            projects=projects,
+            challenges=challenges,
+        )
+
+    @staticmethod
+    def _conflict(error: ConflictError, *, subject: str) -> ConflictError:
+        """Keep the Phase 2 wire codes while core decides the conflict.
+
+        Core reports namespaced codes; the published contract promises
+        `resource.revision_conflict` and `<subject>.source_conflict`, so the
+        translation happens here instead of on the wire.
+        """
+
+        code = {
+            "workbench.core.revision_conflict": "resource.revision_conflict",
+            "workbench.core.source_hash_conflict": f"{subject}.source_conflict",
+            "workbench.core.identity_conflict": f"{subject}.source_conflict",
+        }.get(error.code, error.code)
+        return ConflictError(code=code, message=error.message, hint=error.hint)
+
+    @staticmethod
+    def _environment(value: str) -> Environment:
+        if value not in ("production", "test"):
+            raise InvalidRequestError(
+                code="environment.unsupported",
+                message="Unsupported environment",
+            )
+        return cast("Environment", value)
+
+    def _apply_write(
+        self, environment: str, operation: dict[str, object], *, subject: str
+    ) -> Mapping[str, object]:
+        """Run one core write, translating core conflicts into contract codes."""
+
+        try:
+            return self._apply(environment, operation)
+        except ConflictError as error:
+            raise self._conflict(error, subject=subject) from error
+
+    def _apply(self, environment: str, operation: dict[str, object]) -> Mapping[str, object]:
+        """Run one core write operation and return its authoritative result."""
+
+        response = self._core.apply(self._environment(environment), [operation])
+        results = response.get("results")
+        if not isinstance(results, list) or not results:
+            raise StorageError("Cobble core returned no operation result")
+        return _core_mapping(results[0], what="operation result")
 
     def create_challenge(
         self,
@@ -185,32 +254,31 @@ class ProjectChallengeService:
         flag_format: str,
         submission_policy: JsonObject,
     ) -> ChallengeRecord:
-        record = self._repository.create_challenge(
-            project_id=project_id,
-            source=source,
-            external_id=external_id,
-            title=title,
-            category=category,
-            description=description,
-            score=score,
-            status=status,
-            flag_format=flag_format,
-            submission_policy=submission_policy,
-        )
-        self._events.publish(
-            event_type="challenge.created",
-            subject_type="challenge",
-            subject_id=record.id,
-            scope_kind="project",
-            project_id=record.project_id,
-            challenge_id=record.id,
-            data={
-                "challenge_id": record.id,
-                "project_id": record.project_id,
-                "revision": record.revision,
-                "status": record.status,
+        project = self._repository.get_project(project_id)
+        result = self._apply_write(
+            project.environment,
+            {
+                "op": "challenge.create",
+                "challenge": {
+                    "project_id": project_id,
+                    "environment": project.environment,
+                    "source": source,
+                    "external_id": external_id or "",
+                    "title": title,
+                    "category": category,
+                    "description": description,
+                    "score": score,
+                    "status": status,
+                    "flag_format": flag_format,
+                    "submission_policy_json": json.dumps(submission_policy, sort_keys=True),
+                },
             },
+            subject="challenge",
         )
+        record = self._repository.upsert_challenge(
+            _challenge_from_core(_core_record(result, "challenge"))
+        )
+        self._core_events.project(self._environment(record.environment))
         return record
 
     def get_challenge(self, challenge_id: str) -> ChallengeRecord:
@@ -252,31 +320,36 @@ class ProjectChallengeService:
         flag_format: str | None,
         submission_policy: JsonObject | None,
     ) -> ChallengeRecord:
-        record = self._repository.update_challenge(
-            challenge_id=challenge_id,
-            expected_revision=expected_revision,
-            title=title,
-            category=category,
-            description=description,
-            score=score,
-            status=status,
-            flag_format=flag_format,
-            submission_policy=submission_policy,
-        )
-        self._events.publish(
-            event_type="challenge.updated",
-            subject_type="challenge",
-            subject_id=record.id,
-            scope_kind="project",
-            project_id=record.project_id,
-            challenge_id=record.id,
-            data={
-                "challenge_id": record.id,
-                "project_id": record.project_id,
-                "revision": record.revision,
-                "status": record.status,
+        current = self._repository.get_challenge(challenge_id)
+        patch: dict[str, object] = {}
+        if title is not None:
+            patch["title"] = title
+        if category is not None:
+            patch["category"] = category
+        if description is not None:
+            patch["description"] = description
+        if score is not None:
+            patch["score"] = score
+        if status is not None:
+            patch["status"] = status
+        if flag_format is not None:
+            patch["flag_format"] = flag_format
+        if submission_policy is not None:
+            patch["submission_policy_json"] = json.dumps(submission_policy, sort_keys=True)
+        result = self._apply_write(
+            current.environment,
+            {
+                "op": "challenge.update",
+                "id": challenge_id,
+                "expected_revision": expected_revision,
+                "challenge_patch": patch,
             },
+            subject="challenge",
         )
+        record = self._repository.upsert_challenge(
+            _challenge_from_core(_core_record(result, "challenge"))
+        )
+        self._core_events.project(self._environment(record.environment))
         return record
 
     def archive_challenge(
@@ -285,19 +358,20 @@ class ProjectChallengeService:
         challenge_id: str,
         expected_revision: int,
     ) -> ChallengeRecord:
-        record = self._repository.archive_challenge(
-            challenge_id=challenge_id,
-            expected_revision=expected_revision,
+        current = self._repository.get_challenge(challenge_id)
+        result = self._apply_write(
+            current.environment,
+            {
+                "op": "challenge.archive",
+                "id": challenge_id,
+                "expected_revision": expected_revision,
+            },
+            subject="challenge",
         )
-        self._events.publish(
-            event_type="challenge.archived",
-            subject_type="challenge",
-            subject_id=record.id,
-            scope_kind="project",
-            project_id=record.project_id,
-            challenge_id=record.id,
-            data={"challenge_id": record.id, "revision": record.revision},
+        record = self._repository.upsert_challenge(
+            _challenge_from_core(_core_record(result, "challenge"))
         )
+        self._core_events.project(self._environment(record.environment))
         return record
 
     def import_bundle(
@@ -327,7 +401,7 @@ class ProjectChallengeService:
             source_id=bundle_identity,
         )
         if existing is None:
-            challenge = self._repository.create_challenge(
+            challenge = self.create_challenge(
                 project_id=project_id,
                 source="import",
                 external_id=bundle_identity,
@@ -502,3 +576,96 @@ def _next_cursor(
     last = records[-1]
     payload = json.dumps([last.updated_at, last.id], separators=(",", ":")).encode()
     return base64.urlsafe_b64encode(payload).decode("ascii").rstrip("=")
+
+
+def _core_mapping(payload: object, *, what: str) -> Mapping[str, object]:
+    if not isinstance(payload, Mapping):
+        raise StorageError(f"Cobble core returned a malformed {what}")
+    return payload
+
+
+def _core_record(result: Mapping[str, object], key: str) -> Mapping[str, object]:
+    return _core_mapping(result.get(key), what=f"{key} record")
+
+
+def _core_list(payload: Mapping[str, object], key: str) -> tuple[Mapping[str, object], ...]:
+    value = payload.get(key)
+    if not isinstance(value, list):
+        raise StorageError(f"Cobble core returned a malformed {key} list")
+    return tuple(_core_mapping(item, what=f"{key} entry") for item in value)
+
+
+def _core_text(payload: Mapping[str, object], key: str) -> str:
+    value = payload.get(key)
+    if not isinstance(value, str):
+        raise StorageError(f"Cobble core omitted {key!r}")
+    return value
+
+
+def _core_optional_text(payload: Mapping[str, object], key: str) -> str | None:
+    value = payload.get(key)
+    if value is None:
+        return None
+    if not isinstance(value, str):
+        raise StorageError(f"Cobble core returned a non-text {key!r}")
+    return value or None
+
+
+def _core_int(payload: Mapping[str, object], key: str) -> int:
+    value = payload.get(key)
+    if isinstance(value, bool) or not isinstance(value, int):
+        raise StorageError(f"Cobble core omitted {key!r}")
+    return value
+
+
+def _project_from_core(payload: Mapping[str, object]) -> ProjectRecord:
+    """Build the projection record from Cobble core's authoritative Project."""
+
+    return ProjectRecord(
+        id=_core_text(payload, "id"),
+        schema_version=_core_text(payload, "schema_version"),
+        name=_core_text(payload, "name"),
+        description=_core_text(payload, "description"),
+        status=_core_text(payload, "status"),
+        environment=_core_text(payload, "environment"),
+        default_model_id=_core_optional_text(payload, "default_model_id"),
+        default_agent_id=_core_optional_text(payload, "default_agent_id"),
+        default_case_id=_core_optional_text(payload, "default_case_id"),
+        source=_core_text(payload, "source"),
+        external_id=_core_optional_text(payload, "external_id"),
+        source_id=_core_text(payload, "source_id"),
+        source_hash=_core_text(payload, "source_hash"),
+        projection_version=_core_text(payload, "projection_version"),
+        revision=_core_int(payload, "revision"),
+        created_at=_core_text(payload, "created_at"),
+        updated_at=_core_text(payload, "updated_at"),
+    )
+
+
+def _challenge_from_core(payload: Mapping[str, object]) -> ChallengeRecord:
+    """Build the projection record from Cobble core's authoritative Challenge."""
+
+    policy = payload.get("submission_policy_json")
+    if not isinstance(policy, str):
+        raise StorageError("Cobble core omitted 'submission_policy_json'")
+    return ChallengeRecord(
+        id=_core_text(payload, "id"),
+        schema_version=_core_text(payload, "schema_version"),
+        project_id=_core_text(payload, "project_id"),
+        environment=_core_text(payload, "environment"),
+        source=_core_text(payload, "source"),
+        external_id=_core_optional_text(payload, "external_id"),
+        title=_core_text(payload, "title"),
+        category=_core_text(payload, "category"),
+        description=_core_text(payload, "description"),
+        score=_core_int(payload, "score"),
+        status=_core_text(payload, "status"),
+        flag_format=_core_text(payload, "flag_format"),
+        submission_policy=decode_json_object(policy),
+        source_id=_core_text(payload, "source_id"),
+        source_hash=_core_text(payload, "source_hash"),
+        projection_version=_core_text(payload, "projection_version"),
+        revision=_core_int(payload, "revision"),
+        created_at=_core_text(payload, "created_at"),
+        updated_at=_core_text(payload, "updated_at"),
+    )

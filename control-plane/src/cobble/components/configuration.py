@@ -1,7 +1,7 @@
 """Versioned backend resources for models, MCP servers, and agents."""
 
 import sqlite3
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from hashlib import sha256
 from time import perf_counter
 from typing import cast
@@ -9,18 +9,51 @@ from uuid import uuid4
 
 from pydantic import JsonValue
 
+from cobble.components.configuration_secrets import (
+    SecretReference,
+    assemble_secrets,
+    flatten_secrets,
+    hint_for,
+    refs_from_json,
+    refs_to_json,
+    secret_name,
+)
 from cobble.components.probes import McpProbe, ModelProfileProbe, ProbeFailure, ProbeResult
 from cobble.components.workbench_events import WorkbenchEventLog
+from cobble.core.secrets import CoreSecretClient
 from cobble.errors import ConflictError, InvalidRequestError, ResourceNotFoundError, StorageError
 from cobble.storage.database import SqliteDatabase
 from cobble.storage.json_values import JsonObject, decode_json_object, encode_json_object
 from cobble.storage.values import utc_now_text
+
+_VERSION_IMMUTABILITY_TRIGGER = """
+CREATE TRIGGER configuration_versions_reject_update
+BEFORE UPDATE ON configuration_versions
+BEGIN
+    SELECT RAISE(ABORT, 'configuration versions are immutable');
+END;
+"""
 
 _RESOURCE_PREFIX = {
     "model_profile": "mdp",
     "mcp_server": "mcp",
     "agent_profile": "agt",
 }
+
+
+@dataclass(frozen=True, slots=True)
+class McpToolDefinition:
+    """One discovered MCP tool definition awaiting review."""
+
+    id: str
+    server_id: str
+    revision: int
+    tool_name: str
+    description: str
+    schema_sha256: str
+    allowlist_status: str
+    execution_allowed: bool
+    updated_at: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,6 +68,7 @@ class ConfigurationRecord:
     revision: int
     config: JsonObject
     secrets: JsonObject
+    secret_refs: JsonObject
     created_at: str
     updated_at: str
 
@@ -67,11 +101,13 @@ class ConfigurationService:
         model_probe: ModelProfileProbe | None = None,
         mcp_probe: McpProbe | None = None,
         events: WorkbenchEventLog | None = None,
+        core_secrets: CoreSecretClient | None = None,
     ) -> None:
         self._database = database
         self._model_probe = model_probe or ModelProfileProbe()
         self._mcp_probe = mcp_probe or McpProbe()
         self._events = events
+        self._core_secrets = core_secrets
 
     def create(
         self,
@@ -89,16 +125,19 @@ class ConfigurationService:
         resource_id = f"{_prefix(kind)}_{uuid4().hex}"
         now = utc_now_text()
         config_json, _ = encode_json_object(config)
-        secret_json, _ = encode_json_object(secrets)
+        secret_refs = self._store_secrets(resource_id, secrets, current={})
+        secret_json, _ = encode_json_object({})
+        secret_refs_json, _ = encode_json_object(secret_refs)
         try:
             with self._database.transaction() as connection:
                 connection.execute(
                     """
                     INSERT INTO configuration_resources (
                         id, schema_version, kind, name, scope, project_id, environment,
-                        enabled, revision, config_json, secret_json, created_at, updated_at
+                        enabled, revision, config_json, secret_json, secret_refs_json,
+                        created_at, updated_at
                     )
-                    VALUES (?, '1.0', ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?)
+                    VALUES (?, '1.0', ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
                     """,
                     (
                         resource_id,
@@ -110,6 +149,7 @@ class ConfigurationService:
                         int(enabled),
                         config_json,
                         secret_json,
+                        secret_refs_json,
                         now,
                         now,
                     ),
@@ -121,6 +161,7 @@ class ConfigurationService:
                     revision=1,
                     config_json=config_json,
                     secret_json=secret_json,
+                    secret_refs_json=secret_refs_json,
                     validation={"valid": True},
                     created_at=now,
                 )
@@ -144,6 +185,7 @@ class ConfigurationService:
             raise StorageError("Configuration resource could not be created") from exc
         record = self.get(resource_id)
         self._publish_activation(record, event_type="config.activated")
+        self._publish_secret_refs(record, "config.secret_ref_set", sorted(flatten_secrets(secrets)))
         return record
 
     def get(self, resource_id: str) -> ConfigurationRecord:
@@ -188,16 +230,19 @@ class ConfigurationService:
                     raise _revision_conflict()
                 merged = dict(current.config)
                 merged.update(config_patch)
-                merged_secrets = dict(current.secrets)
-                merged_secrets.update(secrets_patch)
+                secret_paths = sorted(flatten_secrets(secrets_patch))
+                merged_refs = self._store_secrets(
+                    resource_id, secrets_patch, current=current.secret_refs
+                )
                 next_revision = current.revision + 1
                 config_json, _ = encode_json_object(merged)
-                secret_json, _ = encode_json_object(merged_secrets)
+                secret_json, _ = encode_json_object({})
+                secret_refs_json, _ = encode_json_object(merged_refs)
                 connection.execute(
                     """
                     UPDATE configuration_resources
                     SET name = ?, enabled = ?, revision = ?, config_json = ?,
-                        secret_json = ?, updated_at = ?
+                        secret_json = ?, secret_refs_json = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (
@@ -206,6 +251,7 @@ class ConfigurationService:
                         next_revision,
                         config_json,
                         secret_json,
+                        secret_refs_json,
                         now,
                         resource_id,
                     ),
@@ -217,6 +263,7 @@ class ConfigurationService:
                     revision=next_revision,
                     config_json=config_json,
                     secret_json=secret_json,
+                    secret_refs_json=secret_refs_json,
                     validation={"valid": True},
                     created_at=now,
                 )
@@ -238,6 +285,8 @@ class ConfigurationService:
             raise StorageError("Configuration resource could not be updated") from exc
         record = self.get(resource_id)
         self._publish_activation(record, event_type="config.activated")
+        if secret_paths:
+            self._publish_secret_refs(record, "config.secret_ref_set", secret_paths)
         return record
 
     def versions(self, resource_id: str) -> tuple[ConfigurationVersionRecord, ...]:
@@ -303,7 +352,7 @@ class ConfigurationService:
                 message="Model listing requires a ModelProfile",
             )
         try:
-            return self._model_probe.list_models(record)
+            return self._model_probe.list_models(self.with_resolved_secrets(record))
         except ProbeFailure as exc:
             raise exc
 
@@ -323,7 +372,7 @@ class ConfigurationService:
                     raise _revision_conflict()
                 target = connection.execute(
                     """
-                    SELECT config_json, secret_json, validation_json
+                    SELECT config_json, secret_refs_json, validation_json
                     FROM configuration_versions
                     WHERE resource_id = ? AND revision = ?
                     """,
@@ -336,21 +385,22 @@ class ConfigurationService:
                     )
                 next_revision = current.revision + 1
                 config_json = str(target["config_json"])
-                secret_json = str(target["secret_json"])
+                secret_refs_json = str(target["secret_refs_json"])
                 validation_json = str(target["validation_json"])
+                self._rollback_secrets(refs_from_json(decode_json_object(secret_refs_json)))
                 connection.execute(
                     """
                     UPDATE configuration_resources
-                    SET revision = ?, config_json = ?, secret_json = ?, updated_at = ?
+                    SET revision = ?, config_json = ?, secret_refs_json = ?, updated_at = ?
                     WHERE id = ?
                     """,
-                    (next_revision, config_json, secret_json, now, resource_id),
+                    (next_revision, config_json, secret_refs_json, now, resource_id),
                 )
                 connection.execute(
                     """
                     INSERT INTO configuration_versions (
                         id, resource_id, schema_version, kind, revision, config_json,
-                        secret_json, validation_json, created_at
+                        secret_refs_json, validation_json, created_at
                     )
                     VALUES (?, ?, '1.0', ?, ?, ?, ?, ?, ?)
                     """,
@@ -360,7 +410,7 @@ class ConfigurationService:
                         current.kind,
                         next_revision,
                         config_json,
-                        secret_json,
+                        secret_refs_json,
                         validation_json,
                         now,
                     ),
@@ -385,6 +435,7 @@ class ConfigurationService:
         return record
 
     def _run_validation(self, record: ConfigurationRecord, *, discover: bool) -> ProbeResult:
+        record = self.with_resolved_secrets(record)
         errors = self._structural_errors(record)
         if errors:
             return ProbeResult(
@@ -592,14 +643,397 @@ class ConfigurationService:
             data=data,
         )
 
+    def migrate_plaintext_secrets(self) -> dict[str, int]:
+        """Move legacy plaintext secrets into core and empty the legacy columns.
+
+        One-shot maintenance for databases written before Phase 3B. Values go to
+        core, the reference replaces them, and `secret_json` is emptied so no
+        credential survives in the control-plane database. Version rows are
+        append-only, so the immutability trigger is recreated around the update.
+        """
+
+        self._require_secret_store()
+        resources = 0
+        leaves = 0
+
+        with self._database.connect() as connection:
+            versions = connection.execute(
+                """
+                SELECT id, resource_id, revision, secret_json, secret_refs_json
+                FROM configuration_versions
+                ORDER BY resource_id, revision
+                """
+            ).fetchall()
+        latest_refs: dict[str, str] = {}
+        for row in versions:
+            plaintext = decode_json_object(str(row["secret_json"]))
+            if not plaintext:
+                continue
+            refs = self._store_secrets(
+                str(row["resource_id"]),
+                plaintext,
+                current=decode_json_object(str(row["secret_refs_json"])),
+            )
+            encoded, _ = encode_json_object(refs)
+            self._rewrite_version_secrets(str(row["id"]), encoded)
+            latest_refs[str(row["resource_id"])] = encoded
+            leaves += len(flatten_secrets(plaintext))
+
+        with self._database.connect() as connection:
+            rows = connection.execute(
+                "SELECT id, secret_json, secret_refs_json FROM configuration_resources"
+            ).fetchall()
+        for row in rows:
+            resource_id = str(row["id"])
+            plaintext = decode_json_object(str(row["secret_json"]))
+            if plaintext:
+                refs = self._store_secrets(
+                    resource_id,
+                    plaintext,
+                    current=decode_json_object(str(row["secret_refs_json"])),
+                )
+                encoded, _ = encode_json_object(refs)
+                leaves += len(flatten_secrets(plaintext))
+            elif resource_id in latest_refs:
+                encoded = latest_refs[resource_id]
+            else:
+                continue
+            with self._database.transaction() as connection:
+                connection.execute(
+                    """
+                    UPDATE configuration_resources
+                    SET secret_json = '{}', secret_refs_json = ?
+                    WHERE id = ?
+                    """,
+                    (encoded, resource_id),
+                )
+            resources += 1
+
+        self._record_plaintext_migration(resources=resources, leaves=leaves, status="migrated")
+        return {"resources": resources, "leaves": leaves}
+
+    def restore_plaintext_secrets(self) -> dict[str, int]:
+        """Down path: write the values back into `secret_json` from core.
+
+        Used when a database has to be opened by a build that predates the core
+        secret store. Version rows stay reference-only because they are
+        append-only; the live resource row is what the old code reads.
+        """
+
+        store = self._require_secret_store()
+        with self._database.connect() as connection:
+            rows = connection.execute(
+                "SELECT id, secret_refs_json FROM configuration_resources"
+            ).fetchall()
+        restored = 0
+        leaves = 0
+        for row in rows:
+            refs = refs_from_json(decode_json_object(str(row["secret_refs_json"])))
+            if not refs:
+                continue
+            leaves_by_path = {
+                path: store.get_secret(reference.name) for path, reference in refs.items()
+            }
+            encoded, _ = encode_json_object(assemble_secrets(leaves_by_path))
+            with self._database.transaction() as connection:
+                connection.execute(
+                    "UPDATE configuration_resources SET secret_json = ? WHERE id = ?",
+                    (encoded, str(row["id"])),
+                )
+            restored += 1
+            leaves += len(leaves_by_path)
+        self._record_plaintext_migration(resources=restored, leaves=leaves, status="restored")
+        return {"resources": restored, "leaves": leaves}
+
+    def plaintext_secret_state(self) -> dict[str, object]:
+        """Report whether any plaintext secret is still stored."""
+
+        with self._database.connect() as connection:
+            resources = connection.execute(
+                "SELECT count(*) AS n FROM configuration_resources WHERE secret_json != '{}'"
+            ).fetchone()
+            versions = connection.execute(
+                "SELECT count(*) AS n FROM configuration_versions WHERE secret_json != '{}'"
+            ).fetchone()
+        return {
+            "resources_with_plaintext": int(resources["n"]) if resources is not None else 0,
+            "versions_with_plaintext": int(versions["n"]) if versions is not None else 0,
+        }
+
+    def _rewrite_version_secrets(self, version_id: str, secret_refs_json: str) -> None:
+        try:
+            with self._database.transaction() as connection:
+                connection.execute("DROP TRIGGER IF EXISTS configuration_versions_reject_update")
+                connection.execute(
+                    """
+                    UPDATE configuration_versions
+                    SET secret_json = '{}', secret_refs_json = ?
+                    WHERE id = ?
+                    """,
+                    (secret_refs_json, version_id),
+                )
+                connection.execute(_VERSION_IMMUTABILITY_TRIGGER)
+        except sqlite3.Error as exc:
+            raise StorageError("Configuration version secret migration failed") from exc
+
+    def _record_plaintext_migration(self, *, resources: int, leaves: int, status: str) -> None:
+        now = utc_now_text()
+        try:
+            with self._database.transaction() as connection:
+                connection.execute(
+                    """
+                    INSERT INTO secret_plaintext_migrations (
+                        id, schema_version, environment, status, resources, leaves,
+                        started_at, finished_at
+                    )
+                    VALUES ('secret-plaintext-v1', '1.0', 'production', ?, ?, ?, ?, ?)
+                    ON CONFLICT (id) DO UPDATE SET
+                        status = excluded.status,
+                        resources = excluded.resources,
+                        leaves = excluded.leaves,
+                        finished_at = excluded.finished_at
+                    """,
+                    (status, resources, leaves, now, now),
+                )
+        except sqlite3.Error as exc:
+            raise StorageError("Secret migration state could not be stored") from exc
+
+    def with_resolved_secrets(self, record: ConfigurationRecord) -> ConfigurationRecord:
+        """Return a copy of the record with its secret values fetched for one use.
+
+        The copy is local: nothing here is written back, so a probe can present a
+        credential without the BFF ever storing one.
+        """
+
+        if not record.secret_refs:
+            return record
+        return replace(record, secrets=self.resolve_secrets(record))
+
+    def resolve_secrets(self, record: ConfigurationRecord) -> JsonObject:
+        """Fetch and assemble the record's secret values from Cobble core."""
+
+        store = self._require_secret_store()
+        leaves: dict[str, str] = {}
+        for path, reference in refs_from_json(record.secret_refs).items():
+            leaves[path] = store.get_secret(reference.name)
+        return assemble_secrets(leaves)
+
+    def _store_secrets(
+        self,
+        resource_id: str,
+        secrets: JsonObject,
+        *,
+        current: JsonObject,
+    ) -> JsonObject:
+        """Push new secret values into core and return the merged reference object."""
+
+        leaves = flatten_secrets(secrets)
+        if not leaves:
+            return dict(current)
+        store = self._require_secret_store()
+        refs = refs_from_json(current)
+        for path, value in leaves.items():
+            name = secret_name(resource_id, path)
+            existing = refs.get(path)
+            if existing is None:
+                record = store.set_secret(name, value, hint=hint_for(value))
+            else:
+                record = store.rotate_secret(name, value, hint=hint_for(value))
+            # Register the owner so a later delete is refused with the owner's
+            # name instead of silently breaking this configuration.
+            store.add_reference(record.name, owner_kind="configuration", owner_id=resource_id)
+            refs[path] = SecretReference(
+                name=record.name, hint=record.hint, version=record.current_version
+            )
+        return refs_to_json(refs)
+
+    def _rollback_secrets(self, refs: dict[str, SecretReference]) -> None:
+        """Move each referenced core secret back to the version this revision used."""
+
+        store = self._require_secret_store()
+        for path, reference in refs.items():
+            if reference.version <= 0:
+                continue
+            try:
+                store.rollback_secret(reference.name, reference.version)
+            except ResourceNotFoundError as exc:
+                raise StorageError(
+                    f"Secret {reference.name} for {path} is gone; "
+                    "the earlier revision cannot be restored",
+                    hint="Set the credential again before rolling back.",
+                ) from exc
+
+    def _require_secret_store(self) -> CoreSecretClient:
+        if self._core_secrets is None:
+            raise StorageError(
+                "Cobble core secret store is not configured",
+                hint="Build the core binary and set COBBLE_BINARY/COBBLE_DB.",
+            )
+        return self._core_secrets
+
     def credential_hint(self, record: ConfigurationRecord) -> str | None:
-        value = record.secrets.get("api_key")
-        if not isinstance(value, str) or len(value) < 8:
-            return None
-        return value[-4:]
+        reference = refs_from_json(record.secret_refs).get("api_key")
+        return None if reference is None else reference.hint
 
     def credential_configured(self, record: ConfigurationRecord) -> bool:
-        return any(isinstance(value, str) and bool(value) for value in record.secrets.values())
+        return bool(refs_from_json(record.secret_refs))
+
+    def list_tool_definitions(
+        self,
+        *,
+        server_id: str | None = None,
+        allowlist_status: str | None = None,
+    ) -> list[McpToolDefinition]:
+        """List discovered MCP tool definitions, newest revision per tool."""
+
+        conditions: list[str] = []
+        parameters: list[object] = []
+        if server_id is not None:
+            conditions.append("server_id = ?")
+            parameters.append(server_id)
+        if allowlist_status is not None:
+            conditions.append("allowlist_status = ?")
+            parameters.append(allowlist_status)
+        where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+        with self._database.connect() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT id, server_id, revision, tool_name, description, schema_sha256,
+                       allowlist_status, execution_allowed, updated_at
+                FROM mcp_tool_definitions
+                {where}
+                ORDER BY server_id, tool_name
+                """,
+                tuple(parameters),
+            ).fetchall()
+        return [
+            McpToolDefinition(
+                id=str(row["id"]),
+                server_id=str(row["server_id"]),
+                revision=int(row["revision"]),
+                tool_name=str(row["tool_name"]),
+                description=str(row["description"]),
+                schema_sha256=str(row["schema_sha256"]),
+                allowlist_status=str(row["allowlist_status"]),
+                execution_allowed=bool(row["execution_allowed"]),
+                updated_at=str(row["updated_at"]),
+            )
+            for row in rows
+        ]
+
+    def delete(self, resource_id: str, *, expected_revision: int) -> None:
+        """Delete a configuration and release its secret references.
+
+        Refused while a project uses the resource as its default, so a project
+        cannot be left pointing at something that no longer exists.
+        """
+
+        record = self.get(resource_id)
+        if record.revision != expected_revision:
+            raise _revision_conflict()
+        dependents = self._project_dependents(record)
+        if dependents:
+            names = ", ".join(f"{name} ({project_id})" for project_id, name in dependents)
+            raise ConflictError(
+                code="configuration.in_use",
+                message=f"This configuration is the default for project {names}",
+                hint="Change the project default before deleting the configuration",
+            )
+        try:
+            with self._database.transaction() as connection:
+                cursor = connection.execute(
+                    "DELETE FROM configuration_resources WHERE id = ? AND revision = ?",
+                    (resource_id, expected_revision),
+                )
+                if cursor.rowcount != 1:
+                    raise _revision_conflict()
+        except sqlite3.Error as exc:
+            raise StorageError("Configuration could not be deleted") from exc
+        # Ordered after the delete: a stale reference only prevents the secret
+        # from being deleted, while a stale resource row would still serve.
+        self._release_secret_references(record)
+        self._publish_secret_refs(
+            record,
+            "config.secret_ref_removed",
+            sorted(refs_from_json(record.secret_refs)),
+        )
+        if self._events is not None:
+            self._events.publish(
+                event_type="config.deleted",
+                subject_type=record.kind,
+                subject_id=record.id,
+                scope_kind="project" if record.project_id else "global",
+                project_id=record.project_id,
+                data={
+                    "resource_id": record.id,
+                    "kind": record.kind,
+                    "name": record.name,
+                    "revision": record.revision,
+                    "environment": record.environment,
+                },
+            )
+
+    def _project_dependents(self, record: ConfigurationRecord) -> list[tuple[str, str]]:
+        """List projects that use this configuration as their default."""
+
+        query = {
+            "model_profile": "SELECT id, name FROM projects WHERE default_model_id = ?",
+            "agent_profile": "SELECT id, name FROM projects WHERE default_agent_id = ?",
+        }.get(record.kind)
+        if query is None:
+            return []
+        with self._database.connect() as connection:
+            rows = connection.execute(query, (record.id,)).fetchall()
+        return [(str(row["id"]), str(row["name"])) for row in rows]
+
+    def _publish_secret_refs(
+        self,
+        record: ConfigurationRecord,
+        event_type: str,
+        paths: list[str],
+    ) -> None:
+        """Publish that references changed: the paths, never the values."""
+
+        if self._events is None or not paths:
+            return
+        self._events.publish(
+            event_type=event_type,
+            subject_type=record.kind,
+            subject_id=record.id,
+            scope_kind="project" if record.project_id else "global",
+            project_id=record.project_id,
+            data={
+                "resource_id": record.id,
+                "kind": record.kind,
+                "revision": record.revision,
+                "paths": cast("JsonValue", paths),
+            },
+        )
+
+    def _release_secret_references(self, record: ConfigurationRecord) -> None:
+        """Tell core this configuration no longer owns its secrets."""
+
+        if self._core_secrets is None:
+            return
+        for reference in refs_from_json(record.secret_refs).values():
+            try:
+                self._core_secrets.remove_reference(
+                    reference.name,
+                    owner_kind="configuration",
+                    owner_id=record.id,
+                )
+            except ResourceNotFoundError:
+                # The secret is already gone; the reference went with it.
+                continue
+
+    def secret_key_names(self, record: ConfigurationRecord, field: str) -> list[str]:
+        """List stored key names for a nested secret field, never its values."""
+
+        nested = record.secret_refs.get(field)
+        if not isinstance(nested, dict):
+            return []
+        names = [str(key) for key, value in nested.items() if isinstance(value, dict)]
+        return sorted(names)
 
     def _write_version(
         self,
@@ -610,6 +1044,7 @@ class ConfigurationService:
         revision: int,
         config_json: str,
         secret_json: str,
+        secret_refs_json: str,
         validation: JsonObject,
         created_at: str,
     ) -> None:
@@ -618,9 +1053,9 @@ class ConfigurationService:
             """
             INSERT INTO configuration_versions (
                 id, resource_id, schema_version, kind, revision, config_json,
-                secret_json, validation_json, created_at
+                secret_json, secret_refs_json, validation_json, created_at
             )
-            VALUES (?, ?, '1.0', ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, '1.0', ?, ?, ?, ?, ?, ?, ?)
             """,
             (
                 f"cfgv_{uuid4().hex}",
@@ -629,6 +1064,7 @@ class ConfigurationService:
                 revision,
                 config_json,
                 secret_json,
+                secret_refs_json,
                 validation_json,
                 created_at,
             ),
@@ -689,7 +1125,7 @@ def _read_resource(
     row = connection.execute(
         """
         SELECT id, kind, name, scope, project_id, environment, enabled, revision,
-               config_json, secret_json, created_at, updated_at
+               config_json, secret_refs_json, created_at, updated_at
         FROM configuration_resources
         WHERE id = ?
         """,
@@ -711,7 +1147,9 @@ def _read_resource(
         enabled=bool(row["enabled"]),
         revision=int(row["revision"]),
         config=decode_json_object(str(row["config_json"])),
-        secrets=decode_json_object(str(row["secret_json"])),
+        # Never served from the database: secrets are resolved on demand.
+        secrets={},
+        secret_refs=decode_json_object(str(row["secret_refs_json"])),
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
     )

@@ -1,4 +1,6 @@
+import os
 import shutil
+import subprocess
 from collections.abc import Iterator
 from pathlib import Path
 from uuid import uuid4
@@ -64,6 +66,9 @@ server:
   port: 8765
   log_level: "info"
   access_log: false
+  # Local test runs are not production; the legacy-route key requirement is
+  # exercised explicitly in tests/test_legacy_idempotency.py.
+  require_idempotency_key: false
 storage:
   data_root: "../data"
   sqlite_path: "../data/cairnre.sqlite3"
@@ -128,3 +133,45 @@ harness:
     )
     data_directory.mkdir()
     return SettingsStore.load(config_file, environ={})
+
+
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_CORE_BINARY = _REPO_ROOT / "bin" / "cobble"
+
+
+@pytest.fixture(scope="session")
+def core_binary() -> Path:
+    """Provide the Cobble core binary, building it once when it is absent.
+
+    Tests that drive core writes request this fixture so a checkout without a
+    build skips them explicitly instead of failing obscurely.
+    """
+
+    if _CORE_BINARY.exists() and os.access(_CORE_BINARY, os.X_OK):
+        return _CORE_BINARY
+    go = _REPO_ROOT / "tools" / "bin" / "go"
+    environment = dict(os.environ, GOFLAGS="-mod=vendor", GOPROXY="off")
+    result = subprocess.run(
+        [str(go), "build", "-o", str(_CORE_BINARY), "./cmd/cobble"],
+        cwd=_REPO_ROOT,
+        env=environment,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    if result.returncode != 0 or not _CORE_BINARY.exists():
+        pytest.skip(f"bin/cobble is absent and could not be built: {result.stderr.strip()[:200]}")
+    return _CORE_BINARY
+
+
+@pytest.fixture(autouse=True)
+def core_database(monkeypatch: pytest.MonkeyPatch, work_tmp_path: Path) -> Path:
+    """Give every test its own core database, never the developer's var/data one."""
+
+    database = work_tmp_path / "core" / "cobble.db"
+    database.parent.mkdir(parents=True, exist_ok=True)
+    monkeypatch.setenv("COBBLE_DB", str(database))
+    monkeypatch.setenv("COBBLE_BINARY", str(_CORE_BINARY))
+    # Never let a test create or read the developer's real master key.
+    monkeypatch.setenv("COBBLE_MASTER_KEY_FILE", str(work_tmp_path / "core" / "master.key"))
+    return database

@@ -4,6 +4,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"fmt"
 	"log/slog"
@@ -25,6 +26,7 @@ import (
 	"cobble/internal/skills"
 	"cobble/internal/state"
 	"cobble/internal/tools"
+	"cobble/internal/workbench"
 	"cobble/internal/worker"
 )
 
@@ -204,6 +206,19 @@ func main() {
 				logger.Error("encode intent", "err", err)
 				os.Exit(1)
 			}
+		}
+
+	case "wb-status", "wb-export", "wb-import", "wb-rebuild", "wb-apply", "wb-events", "wb-candidates":
+		if err := runWorkbenchCommand(fs, bb); err != nil {
+			writeWorkbenchError(err)
+			os.Exit(1)
+		}
+
+	case "secret-set", "secret-get", "secret-list", "secret-rotate", "secret-delete",
+		"secret-rollback", "secret-check", "secret-reference":
+		if err := runSecretCommand(fs, bb, defaultRuntimeDir); err != nil {
+			writeSecretError(err)
+			os.Exit(1)
 		}
 
 	case "":
@@ -893,4 +908,143 @@ func tail(s string, n int) string {
 		return s
 	}
 	return s[len(s)-n:]
+}
+
+// runWorkbenchCommand serves the Cobble-core Project/Challenge domain to the
+// Workbench BFF (backend Phase 3A). Every verb prints exactly one JSON object on
+// stdout so the BFF never has to parse logs.
+func runWorkbenchCommand(fs *flag.FlagSet, bb *blackboard.Blackboard) error {
+	verb := fs.Arg(0)
+	sub := flag.NewFlagSet("cobble "+verb, flag.ContinueOnError)
+	environment := sub.String("environment", envOr("COBBLE_ENVIRONMENT", "production"), "production or test")
+	file := sub.String("file", "", "JSON export or bundle path (wb-import/wb-rebuild)")
+	since := sub.Int64("since", 0, "read core domain events after this sequence (wb-events)")
+	limit := sub.Int("limit", 500, "maximum events to read (wb-events, wb-candidates)")
+	challenge := sub.String("challenge", "", "challenge id (wb-candidates)")
+	if err := sub.Parse(fs.Args()[1:]); err != nil {
+		return err
+	}
+	service := workbench.New(bb, envOr("COBBLE_WORKBENCH_STREAM_EPOCH", "core-workbench-1"))
+	switch verb {
+	case "wb-status":
+		counts, err := service.Status(*environment)
+		if err != nil {
+			return err
+		}
+		return printJSON(map[string]any{"environment": *environment, "counts": counts})
+
+	case "wb-export":
+		export, err := service.Export(*environment)
+		if err != nil {
+			return err
+		}
+		return printJSON(export)
+
+	case "wb-events":
+		views, next, err := service.Events(*since, *environment, *limit)
+		if err != nil {
+			return err
+		}
+		return printJSON(map[string]any{
+			"environment": *environment, "events": views, "next": next,
+		})
+
+	case "wb-candidates":
+		ledger, err := service.Candidates(*challenge, *limit)
+		if err != nil {
+			return err
+		}
+		return printJSON(ledger)
+
+	case "wb-apply":
+		if strings.TrimSpace(*file) == "" {
+			return fmt.Errorf("wb-apply requires --file")
+		}
+		blob, err := os.ReadFile(*file)
+		if err != nil {
+			return err
+		}
+		var request struct {
+			Operations []workbench.Operation `json:"operations"`
+		}
+		if err := json.Unmarshal(blob, &request); err != nil {
+			return fmt.Errorf("decode operations: %w", err)
+		}
+		results, err := service.ApplyOperations(*environment, request.Operations)
+		if err != nil {
+			return err
+		}
+		return printJSON(map[string]any{"environment": *environment, "results": results})
+
+	case "wb-import", "wb-rebuild":
+		if strings.TrimSpace(*file) == "" {
+			return fmt.Errorf("%s requires --file", verb)
+		}
+		blob, err := os.ReadFile(*file)
+		if err != nil {
+			return err
+		}
+		var probe map[string]json.RawMessage
+		if err := json.Unmarshal(blob, &probe); err != nil {
+			return fmt.Errorf("%s: %w", verb, err)
+		}
+		if _, ok := probe["project"]; ok {
+			if verb == "wb-rebuild" {
+				return fmt.Errorf("wb-rebuild needs a full export, not a single bundle")
+			}
+			var bundle workbench.BundleInput
+			if err := json.Unmarshal(blob, &bundle); err != nil {
+				return fmt.Errorf("decode bundle: %w", err)
+			}
+			report, err := service.ImportBundle(bundle)
+			if err != nil {
+				return err
+			}
+			return printJSON(report)
+		}
+		var export workbench.Export
+		if err := json.Unmarshal(blob, &export); err != nil {
+			return fmt.Errorf("decode export: %w", err)
+		}
+		var report workbench.RebuildReport
+		if verb == "wb-import" {
+			report, err = service.Apply(*environment, export)
+		} else {
+			report, err = service.Rebuild(*environment, export)
+		}
+		if err != nil {
+			return err
+		}
+		return printJSON(report)
+	}
+	return fmt.Errorf("unknown workbench command %q", verb)
+}
+
+func printJSON(value any) error {
+	encoder := json.NewEncoder(os.Stdout)
+	encoder.SetEscapeHTML(false)
+	return encoder.Encode(value)
+}
+
+// writeWorkbenchError renders one machine-readable error envelope for the BFF.
+func writeWorkbenchError(err error) {
+	code := "workbench_error"
+	switch {
+	case errors.Is(err, workbench.ErrSourceHashConflict):
+		code = "source_hash_conflict"
+	case errors.Is(err, workbench.ErrIdentityConflict):
+		code = "identity_conflict"
+	case errors.Is(err, workbench.ErrRevisionConflict):
+		code = "revision_conflict"
+	case errors.Is(err, workbench.ErrUnknownProject):
+		code = "unknown_project"
+	case errors.Is(err, workbench.ErrUnknownChallenge):
+		code = "unknown_challenge"
+	case errors.Is(err, workbench.ErrInvalidInput):
+		code = "invalid_input"
+	}
+	envelope := map[string]any{"error": map[string]string{"code": code, "message": err.Error()}}
+	encoder := json.NewEncoder(os.Stderr)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(envelope)
 }

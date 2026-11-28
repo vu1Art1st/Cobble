@@ -42,13 +42,16 @@ class AgentFakeHarness:
         self._lock = Lock()
         self._active_runs = 0
         self.max_active_runs = 0
+        # The real adapter cancels by closing the runtime, which tears down an
+        # in-flight turn. `close()` must therefore actually stop a running run.
+        self._closed = False
 
     def start(self) -> None:
         if self.fail_start:
             raise HarnessError("fake start failed")
 
     def close(self) -> None:
-        return None
+        self._closed = True
 
     def run(
         self,
@@ -63,8 +66,13 @@ class AgentFakeHarness:
             self._active_runs += 1
             self.max_active_runs = max(self.max_active_runs, self._active_runs)
         try:
-            if self.run_delay_seconds:
-                time.sleep(self.run_delay_seconds)
+            deadline = time.monotonic() + self.run_delay_seconds
+            while time.monotonic() < deadline:
+                if self._closed:
+                    raise HarnessError("runtime closed during the turn")
+                time.sleep(min(0.02, max(0.0, deadline - time.monotonic())))
+            if self._closed:
+                raise HarnessError("runtime closed during the turn")
             if self.fail_run:
                 raise HarnessError("fake turn failed")
             response = self.responses.pop(0) if self.responses else "CAIRN_AGENT_TURN_OK"
@@ -99,6 +107,8 @@ class AgentFakeHarness:
                 self._active_runs -= 1
 
     def resume_session(self, session_id: str) -> object:
+        # Resuming is what makes a cancelled runtime usable again.
+        self._closed = False
         self.resumed.append(session_id)
         return SimpleNamespace(session_id=session_id)
 
@@ -247,6 +257,30 @@ def test_agent_turn_binds_and_reuses_immutable_session(
             },
         )
         timeline = client.get(f"/api/v1/tasks/{task_id}/timeline").json()["events"]
+        task_turns = client.get(f"/api/v1/tasks/{task_id}/turns").json()["turns"]
+        session_turns = client.get(f"/api/v1/sessions/{first.json()['session_id']}/turns").json()[
+            "turns"
+        ]
+        first_turn = client.get(f"/api/v1/turns/{first.json()['turn_id']}").json()
+        first_messages = client.get(f"/api/v1/turns/{first.json()['turn_id']}/messages").json()
+        missing_turn = client.get("/api/v1/turns/turn_missing")
+        unknown_task_turns = client.get("/api/v1/tasks/task_missing/turns")
+        detail = client.get(f"/api/v1/sessions/{first.json()['session_id']}").json()
+        renamed = client.patch(
+            f"/api/v1/sessions/{first.json()['session_id']}",
+            json={"title": "Verifier inspection"},
+        )
+        missing_session = client.get("/api/v1/sessions/session_missing")
+        after_rename = client.get(f"/api/v1/audit/cases/{case_id}/verify").json()
+        database: SqliteDatabase = app.state.database
+        with database.connect() as connection:
+            rename_audits = connection.execute(
+                "SELECT kind FROM audit_events WHERE kind = 'session.renamed'"
+            ).fetchall()
+            rename_events = connection.execute(
+                "SELECT event_type, payload_json FROM workbench_events"
+                " WHERE event_type = 'session.renamed'"
+            ).fetchall()
         verification = client.get(f"/api/v1/audit/cases/{case_id}/verify").json()
         usage = client.get("/api/v1/usage/summary", params={"case_id": case_id}).json()
         call = client.get(f"/api/v1/llm/calls/{first.json()['llm_call_id']}").json()
@@ -298,6 +332,54 @@ def test_agent_turn_binds_and_reuses_immutable_session(
     assert call["usage_source"] == "provider"
     assert call["cache_read_tokens"] == 2
     assert other_case_id != case_id
+    # Turn history is real: one record per executed turn, newest first.
+    assert [item["turn_no"] for item in task_turns] == [2, 1]
+    assert [item["role"] for item in task_turns] == ["planner", "planner"]
+    assert all(item["status"] == "completed" for item in task_turns)
+    assert [item["turn_no"] for item in session_turns] == [1, 2]
+    assert task_turns[1]["input_summary"] == "Plan the first read-only step"
+    assert task_turns[0]["input_summary"] == "Inspect the verifier"
+    assert first_turn["finish_reason"] == "stop"
+    assert first_turn["llm_call_id"] == first.json()["llm_call_id"]
+    assert first_turn["usage"]["total_tokens"] == 15
+    assert first_turn["finished_at"] is not None
+    assert first_messages["turn_id"] == first.json()["turn_id"]
+    assert [item["role"] for item in first_messages["messages"]] == ["user", "assistant"]
+    assert first_messages["messages"][0]["content"] == "Plan the first read-only step"
+    assert first_messages["messages"][1]["content"] == "CAIRN_AGENT_TURN_OK"
+    assert missing_turn.status_code == 404
+    assert missing_turn.json()["error"]["code"] == "turn.not_found"
+    assert unknown_task_turns.status_code == 404
+    assert unknown_task_turns.json()["error"]["code"] == "task.not_found"
+    # Session detail composes the runtime's own facts, it does not add any.
+    assert detail["id"] == first.json()["session_id"]
+    assert detail["case_id"] == case_id
+    assert detail["task_id"] == task_id
+    assert detail["role"] == "planner"
+    assert detail["status"] == "completed"
+    assert detail["turn_count"] == 2
+    assert detail["last_turn_id"] == task_turns[0]["id"]
+    assert detail["last_turn_status"] == "completed"
+    assert detail["last_finish_reason"] == "stop"
+    assert detail["error"] == {}
+    assert detail["usage"]["call_count"] == 2
+    assert detail["usage"]["total_tokens"] == 30
+    assert detail["usage"]["model_profile_id"] is not None
+    assert detail["project_id"]
+    assert detail["challenge_id"]
+    assert detail["title"] is None
+    # An operator names a Session; the runtime still owns its status.
+    assert renamed.status_code == 200, renamed.text
+    assert renamed.json()["title"] == "Verifier inspection"
+    assert renamed.json()["status"] == detail["status"]
+    assert renamed.json()["turn_count"] == detail["turn_count"]
+    assert missing_session.status_code == 404
+    assert missing_session.json()["error"]["code"] == "agent.session_not_found"
+    # The rename is announced on the workbench stream and in the case audit chain.
+    assert after_rename["ok"] is True
+    assert len(rename_audits) == 1
+    assert len(rename_events) == 1
+    assert json.loads(rename_events[0]["payload_json"])["title"] == "Verifier inspection"
 
 
 def test_agent_turn_requires_agent_mode(
@@ -440,10 +522,18 @@ def test_agent_turn_failure_marks_session_failed(
             "/api/v1/usage/summary",
             params={"case_id": row["case_id"] if row else ""},
         )
+        turns = client.get(f"/api/v1/tasks/{task_id}/turns").json()["turns"]
+        messages = client.get(f"/api/v1/turns/{turns[0]['id']}/messages").json()["messages"]
 
     assert response.status_code == 502
     assert response.json()["error"]["code"] == "model.runtime_turn_failed"
     assert row is not None and row["status"] == "failed"
+    # A failed turn still leaves history, and the failure is on the record.
+    assert len(turns) == 1
+    assert turns[0]["status"] == "failed"
+    assert turns[0]["error"]["code"] == "model.runtime_turn_failed"
+    assert turns[0]["finished_at"] is not None
+    assert [item["role"] for item in messages] == ["user"]
     assert usage.status_code == 200
     assert usage.json()["failed_calls"] == 1
     assert usage.json()["incomplete_usage_calls"] == 1
@@ -809,8 +899,19 @@ def test_approval_auto_resumes_and_continues_pending_intents(
                 "decision": "approved",
                 "actor": "local-operator",
                 "reason": "Authorized local CTF install",
+                "arguments_sha256": pending["arguments_sha256"],
             },
         )
+        blind = client.post(
+            f"/api/v1/approvals/{pending['id']}/decision",
+            json={
+                "decision": "approved",
+                "actor": "local-operator",
+                "reason": "Decided without reading the arguments",
+            },
+        )
+        # Deciding by approval id alone is refused: the digest is required.
+        assert blind.status_code == 422
         intents = client.get(f"/api/v1/tasks/{task_id}/intents").json()["intents"]
         task = client.get(f"/api/v1/tasks/{task_id}").json()
         usage = client.get("/api/v1/usage/summary", params={"case_id": case_id}).json()
@@ -864,6 +965,7 @@ def test_approval_rejection_marks_intent_failed_without_worker_turn(
                 "decision": "rejected",
                 "actor": "local-operator",
                 "reason": "Install is not necessary",
+                "arguments_sha256": pending["arguments_sha256"],
             },
         )
         intents = client.get(f"/api/v1/tasks/{task_id}/intents").json()["intents"]
@@ -903,3 +1005,194 @@ def test_agent_orchestrator_rejects_invalid_planner_output_before_tools(
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "agent.planner_output_invalid"
     assert count is not None and count["count"] == 0
+
+
+def test_turn_cancel_stops_the_turn_without_calling_it_a_failure(
+    settings_store: SettingsStore,
+    work_tmp_path: Path,
+) -> None:
+    """Cancel is an operator decision: the turn is cancelled, the task resumable.
+
+    DSH has no mid-turn wire cancel, so the coordinator settles the request when
+    the run comes back. The request itself must be recorded immediately.
+    """
+
+    fake = AgentFakeHarness(run_delay_seconds=0.5)
+    app = create_app(
+        settings_store,
+        harness_control_override=_control(work_tmp_path, fake),
+    )
+    database: SqliteDatabase = app.state.database
+    with TestClient(app) as client:
+        case_id, task_id = _create_task(client, "Cancelled turn")
+
+        def start_turn() -> object:
+            return client.post(
+                f"/api/v1/tasks/{task_id}/turns",
+                json={"role": "planner", "user_request": "Work while I cancel"},
+            )
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(start_turn)
+            deadline = time.monotonic() + 10
+            turn_id = ""
+            while time.monotonic() < deadline:
+                with database.connect() as connection:
+                    row = connection.execute(
+                        "SELECT id FROM workbench_turns WHERE task_id = ? AND status = 'running'",
+                        (task_id,),
+                    ).fetchone()
+                if row is not None:
+                    turn_id = str(row["id"])
+                    break
+                time.sleep(0.02)
+            assert turn_id, "the turn never reached the running state"
+
+            requested = client.post(f"/api/v1/turns/{turn_id}/cancel")
+            original = pending.result(timeout=30)
+
+        turn = client.get(f"/api/v1/turns/{turn_id}").json()
+        task = client.get(f"/api/v1/tasks/{task_id}").json()
+        session = client.get(f"/api/v1/sessions/{turn['session_id']}").json()
+        timeline = client.get(f"/api/v1/tasks/{task_id}/timeline").json()["events"]
+        verification = client.get(f"/api/v1/audit/cases/{case_id}/verify").json()
+        with database.connect() as connection:
+            streamed = connection.execute(
+                "SELECT subject_id, payload_json FROM workbench_events"
+                " WHERE event_type = 'turn.cancel_requested'",
+            ).fetchall()
+        retried = client.post(f"/api/v1/tasks/{task_id}/retry")
+
+    # The request is acknowledged while the run is still in flight.
+    assert requested.status_code == 200, requested.text
+    assert requested.json()["cancel_requested_at"] is not None
+    # A client watching the live stream learns about the request immediately,
+    # without polling the turn.
+    assert [str(row["subject_id"]) for row in streamed] == [turn_id]
+    assert '"actor"' in str(streamed[0]["payload_json"])
+    assert requested.json()["status"] == "running"
+    # The turn that owns the run settles it, exactly once.
+    assert turn["status"] == "cancelled"
+    assert turn["finish_reason"] == "cancelled"
+    assert turn["finished_at"] is not None
+    # An operator decision is not reported as a defect.
+    assert task["status"] == "interrupted"
+    assert session["status"] == "interrupted"
+    assert [event["kind"] for event in timeline].count("task.cancelled") == 1
+    assert "task.failed" not in [event["kind"] for event in timeline]
+    assert verification["ok"] is True
+    # The caller of the cancelled turn is told, not left guessing.
+    assert original.status_code == 409
+    assert original.json()["error"]["code"] == "turn.cancelled"
+    # And the work is recoverable rather than lost.
+    assert retried.status_code == 200
+    assert retried.json()["status"] == "planning"
+
+
+def test_cancelling_a_settled_turn_changes_nothing(
+    settings_store: SettingsStore,
+    work_tmp_path: Path,
+) -> None:
+    fake = AgentFakeHarness()
+    app = create_app(
+        settings_store,
+        harness_control_override=_control(work_tmp_path, fake),
+    )
+    with TestClient(app) as client:
+        _, task_id = _create_task(client, "Settled turn")
+        turn = client.post(
+            f"/api/v1/tasks/{task_id}/turns",
+            json={"role": "planner", "user_request": "Finish normally"},
+        ).json()
+        settled = client.get(f"/api/v1/turns/{turn['turn_id']}").json()
+
+        cancelled = client.post(f"/api/v1/turns/{turn['turn_id']}/cancel")
+        repeated = client.post(f"/api/v1/turns/{turn['turn_id']}/cancel")
+        timeline = client.get(f"/api/v1/tasks/{task_id}/timeline").json()["events"]
+        missing = client.post("/api/v1/turns/turn_missing/cancel")
+
+    assert settled["status"] == "completed"
+    assert cancelled.status_code == 200
+    assert cancelled.json()["status"] == "completed"
+    assert cancelled.json()["cancel_requested_at"] is None
+    assert repeated.json()["status"] == "completed"
+    assert "turn.cancel_requested" not in [event["kind"] for event in timeline]
+    assert missing.status_code == 404
+    assert missing.json()["error"]["code"] == "turn.not_found"
+
+
+def test_a_run_torn_down_by_cancel_is_cancelled_not_failed(
+    settings_store: SettingsStore,
+    work_tmp_path: Path,
+) -> None:
+    """The real adapter cancels by closing the runtime, so the run raises.
+
+    That error must be recognised as a cancellation; reporting it as a model
+    failure would blame the provider for an operator decision.
+    """
+
+    fake = AgentFakeHarness(run_delay_seconds=0.5)
+    app = create_app(
+        settings_store,
+        harness_control_override=_control(work_tmp_path, fake),
+    )
+    database: SqliteDatabase = app.state.database
+    with TestClient(app) as client:
+        case_id, task_id = _create_task(client, "Torn down turn")
+
+        def start_turn() -> object:
+            return client.post(
+                f"/api/v1/tasks/{task_id}/turns",
+                json={"role": "planner", "user_request": "Cancel me mid-run"},
+            )
+
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            pending = pool.submit(start_turn)
+            deadline = time.monotonic() + 10
+            turn_id = ""
+            while time.monotonic() < deadline:
+                with database.connect() as connection:
+                    row = connection.execute(
+                        "SELECT id FROM workbench_turns WHERE task_id = ? AND status = 'running'",
+                        (task_id,),
+                    ).fetchone()
+                if row is not None:
+                    turn_id = str(row["id"])
+                    break
+                time.sleep(0.02)
+            assert turn_id
+            client.post(f"/api/v1/turns/{turn_id}/cancel")
+            original = pending.result(timeout=30)
+
+        turn = client.get(f"/api/v1/turns/{turn_id}").json()
+        task = client.get(f"/api/v1/tasks/{task_id}").json()
+        usage = client.get("/api/v1/usage/summary", params={"case_id": case_id}).json()
+        timeline = client.get(f"/api/v1/tasks/{task_id}/timeline").json()["events"]
+        verification = client.get(f"/api/v1/audit/cases/{case_id}/verify").json()
+
+    assert original.status_code == 409
+    assert original.json()["error"]["code"] == "turn.cancelled"
+    assert turn["status"] == "cancelled"
+    # Not a failed turn: no failure was recorded and no model error was blamed.
+    assert turn["error"] == {}
+    assert task["status"] == "interrupted"
+    assert [event["kind"] for event in timeline].count("task.cancelled") == 1
+    assert "task.failed" not in [event["kind"] for event in timeline]
+    assert [event["kind"] for event in timeline].count("llm.call.failed") == 0
+    # The run really was torn down: it never reached the checkpointing stage.
+    kinds = [event["kind"] for event in timeline]
+    assert "checkpoint.created" not in kinds
+    assert kinds.count("llm.call.started") == 1
+    attempts = client.get("/api/v1/usage/summary", params={"case_id": case_id}).json()
+    assert attempts["attempt_count"] == 1
+    assert attempts["failed_calls"] == 0
+    # The interrupted call is still accounted for, and attributed to the
+    # cancellation rather than to a provider defect.
+    assert usage["call_count"] == 1
+    assert usage["interrupted_calls"] == 1
+    assert usage["failed_calls"] == 0
+    assert turn["llm_call_id"] is not None
+    call = client.get(f"/api/v1/llm/calls/{turn['llm_call_id']}").json()
+    assert call["error_code"] == "turn.cancelled"
+    assert call["error_category"] == "cancelled"
+    assert verification["ok"] is True

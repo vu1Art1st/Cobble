@@ -20,11 +20,22 @@ _EVENT_TYPES = frozenset(
         "challenge.archived",
         "challenge.imported",
         "case.created",
+        "session.renamed",
+        "turn.cancel_requested",
+        "approval.decided",
+        "task.paused",
+        "task.resumed",
+        "task.cancelled",
+        "task.retry_requested",
+        "config.secret_ref_set",
+        "config.secret_ref_removed",
+        "settings.updated",
         "config.validation_started",
         "config.validation_succeeded",
         "config.validation_failed",
         "config.activated",
         "config.rolled_back",
+        "config.deleted",
         "report.started",
         "report.completed",
         "report.failed",
@@ -67,13 +78,20 @@ class WorkbenchEventRepository:
         correlation_id: str,
         event_type: str,
         payload: JsonObject,
+        event_id: str | None = None,
+        created_at: str | None = None,
         project_id: str | None = None,
         challenge_id: str | None = None,
         case_id: str | None = None,
         session_id: str | None = None,
         task_id: str | None = None,
     ) -> WorkbenchEventRecord:
-        """Append one safe event. Secrets and raw tool output are caller errors."""
+        """Append one safe event. Secrets and raw tool output are caller errors.
+
+        Passing `event_id` makes the append idempotent in that id: replaying an
+        event that is already stored returns the stored record without consuming
+        a sequence. This is how core-origin events are projected.
+        """
 
         if scope_kind not in _SCOPE_KINDS:
             raise InvalidRequestError(
@@ -110,6 +128,19 @@ class WorkbenchEventRepository:
         now = utc_now_text()
         try:
             with self._database.transaction() as connection:
+                if event_id is not None:
+                    stored = connection.execute(
+                        """
+                        SELECT id, stream_epoch, seq, scope_kind, project_id, challenge_id,
+                               case_id, session_id, task_id, subject_type, subject_id,
+                               correlation_id, event_type, payload_json, payload_sha256,
+                               created_at
+                        FROM workbench_events WHERE id = ?
+                        """,
+                        (event_id,),
+                    ).fetchone()
+                    if stored is not None:
+                        return _row_to_event(stored)
                 state = connection.execute(
                     """
                     UPDATE workbench_stream_state
@@ -122,7 +153,7 @@ class WorkbenchEventRepository:
                 if state is None:
                     raise StorageError("Workbench event stream state is missing")
                 record = WorkbenchEventRecord(
-                    id=f"evt_{uuid4().hex}",
+                    id=event_id or f"evt_{uuid4().hex}",
                     stream_epoch=str(state["stream_epoch"]),
                     seq=int(state["last_seq"]),
                     scope_kind=scope_kind,
@@ -137,7 +168,7 @@ class WorkbenchEventRepository:
                     event_type=event_type,
                     payload=payload_copy,
                     payload_sha256=payload_sha256,
-                    created_at=now,
+                    created_at=created_at or now,
                 )
                 connection.execute(
                     """

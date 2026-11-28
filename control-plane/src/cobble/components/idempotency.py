@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from hashlib import sha256
@@ -42,8 +43,15 @@ class IdempotencyClaim:
 class IdempotencyService:
     """Claim one key per principal+method+route before business mutation."""
 
-    def __init__(self, database: SqliteDatabase) -> None:
+    def __init__(
+        self,
+        database: SqliteDatabase,
+        retention: Callable[[], timedelta] | None = None,
+    ) -> None:
         self._database = database
+        # Resolved per reservation so a settings change applies to the next write
+        # instead of requiring a restart.
+        self._retention = retention or (lambda: _RETENTION)
 
     def begin(
         self,
@@ -65,7 +73,7 @@ class IdempotencyService:
         normalized_route = _bounded(route, "idempotency.route_invalid", 2048)
         request_sha256 = sha256(request_body).hexdigest()
         now = utc_now_text()
-        expires_at = (datetime.now(UTC) + _RETENTION).isoformat()
+        expires_at = (datetime.now(UTC) + self._retention()).isoformat()
         try:
             with self._database.transaction() as connection:
                 row = _find_row(

@@ -4,7 +4,7 @@ import sqlite3
 from dataclasses import dataclass
 from uuid import uuid4
 
-from cobble.errors import InvalidRequestError, ResourceNotFoundError, StorageError
+from cobble.errors import ConflictError, InvalidRequestError, ResourceNotFoundError, StorageError
 from cobble.storage.database import SqliteDatabase
 from cobble.storage.json_values import encode_json_object
 from cobble.storage.values import require_text, utc_now_text
@@ -136,8 +136,14 @@ class ApprovalRepository:
         decision: str,
         actor: str,
         reason: str,
+        arguments_sha256: str,
     ) -> ApprovalRecord:
-        """Approve or reject a pending request."""
+        """Approve or reject a pending request.
+
+        The caller must echo the digest of the arguments it reviewed. Deciding by
+        approval id alone is refused, so a decision can never be applied to a
+        request whose arguments changed after they were shown.
+        """
 
         if decision not in {"approved", "rejected"}:
             raise InvalidRequestError(
@@ -149,13 +155,21 @@ class ApprovalRepository:
         try:
             with self._database.transaction() as connection:
                 approval_row = connection.execute(
-                    "SELECT run_id FROM approvals WHERE id = ?",
+                    "SELECT run_id, arguments_sha256 FROM approvals WHERE id = ?",
                     (approval_id,),
                 ).fetchone()
                 if approval_row is None:
                     raise ResourceNotFoundError(
                         code="approval.not_found",
                         message="Approval was not found",
+                    )
+                if str(approval_row["arguments_sha256"]) != arguments_sha256:
+                    raise ConflictError(
+                        code="approval.arguments_mismatch",
+                        message=(
+                            "arguments_sha256 does not match the pending approval; "
+                            "re-read the approval and decide on the arguments shown"
+                        ),
                     )
                 cursor = connection.execute(
                     """

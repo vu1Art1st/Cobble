@@ -255,14 +255,28 @@ def test_approval_rejection_is_visible_through_review_api(
             "/api/v1/approvals",
             params={"case_id": case["id"], "status": "pending"},
         )
+        listed = approvals.json()["approvals"][0]
         decision = client.post(
             f"/api/v1/approvals/{pending.approval_id}/decision",
             json={
                 "decision": "rejected",
                 "actor": "local-operator",
                 "reason": "Install is not required for this CTF sample",
+                "arguments_sha256": listed["arguments_sha256"],
             },
         )
+        mismatched = client.post(
+            f"/api/v1/approvals/{pending.approval_id}/decision",
+            json={
+                "decision": "approved",
+                "actor": "local-operator",
+                "reason": "Wrong arguments",
+                "arguments_sha256": "0" * 64,
+            },
+        )
+        # A digest that does not match the pending arguments never decides.
+        assert mismatched.status_code == 409
+        assert mismatched.json()["error"]["code"] == "approval.arguments_mismatch"
         run = client.get(f"/api/v1/tool-runs/{pending.run_id}")
         listed_runs = client.get(
             "/api/v1/tool-runs",

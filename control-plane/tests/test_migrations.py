@@ -104,7 +104,7 @@ def test_latest_migrations_roll_back_and_reapply(
     runner = MigrationRunner(database, Path(__file__).resolve().parents[1] / "migrations")
     runner.apply_pending()
 
-    for expected_version in (20, 19, 18, 17, 16):
+    for expected_version in (26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16):
         phase_two_rollback = runner.rollback_latest()
         assert phase_two_rollback is not None
         assert phase_two_rollback.version == expected_version
@@ -213,7 +213,7 @@ def test_latest_migrations_roll_back_and_reapply(
     assert plan_table is None
 
     reapplied = runner.apply_pending()
-    assert reapplied[-1].version == 20
+    assert reapplied[-1].version == 26
     assert reapplied[-1].applied_at is not None
 
 
@@ -224,7 +224,8 @@ def test_project_challenge_backfill_is_stable_and_replay_safe(
     database = SqliteDatabase.from_settings(storage)
     runner = MigrationRunner(database, Path(__file__).resolve().parents[1] / "migrations")
     runner.apply_pending()
-    for _ in range(5):
+    # Roll back to before the Project/Challenge migration: 26..16 must go.
+    for _ in range(11):
         runner.rollback_latest()
 
     with database.connect() as connection:

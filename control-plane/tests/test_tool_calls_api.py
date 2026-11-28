@@ -120,6 +120,7 @@ def test_ui_install_approval_replays_the_same_run(settings_store: SettingsStore)
                 "decision": "approved",
                 "actor": "local-operator",
                 "reason": "Authorized APK install",
+                "arguments_sha256": approval["arguments_sha256"],
             },
         )
         completed = client.post("/api/v1/tool-calls", json=request)

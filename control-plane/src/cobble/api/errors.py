@@ -12,6 +12,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.middleware.base import RequestResponseEndpoint
 from starlette.responses import Response
 
+from cobble.api import compat
 from cobble.components.idempotency import IdempotencyRecord, IdempotencyService
 from cobble.errors import CairnError, ConflictError, ErrorCategory, InvalidRequestError
 
@@ -45,6 +46,7 @@ def register_error_handling(
     app: FastAPI,
     *,
     idempotency: IdempotencyService | None = None,
+    require_for_legacy: bool = True,
 ) -> None:
     """Register request IDs and domain exception mapping."""
 
@@ -55,7 +57,17 @@ def register_error_handling(
     ) -> Response:
         request_id = _request_id(request.headers.get("x-request-id"))
         request.state.request_id = request_id
-        if idempotency is not None and _requires_idempotency(request):
+        decision = compat.decide(
+            request.method,
+            request.url.path,
+            require_for_legacy=require_for_legacy,
+        )
+        # A caller who volunteers a key on an exempt mutation still gets replay
+        # protection; only the requirement is waived, never the mechanism.
+        key_supplied = request.headers.get(
+            "idempotency-key"
+        ) is not None and request.method.upper() in {"POST", "PUT", "PATCH", "DELETE"}
+        if idempotency is not None and (decision.required or key_supplied):
             response = await _idempotent_call(
                 request=request,
                 call_next=call_next,
@@ -65,6 +77,10 @@ def register_error_handling(
         else:
             response = await call_next(request)
         response.headers["x-request-id"] = request_id
+        # Compatibility signalling belongs on every response from a legacy route,
+        # including the ones that failed, so a caller sees the removal date.
+        for name, value in compat.deprecation_headers(decision).items():
+            response.headers[name] = value
         return response
 
     @app.exception_handler(CairnError)
@@ -329,13 +345,14 @@ def _cairn_response(request_id: str, exc: CairnError) -> JSONResponse:
     )
 
 
-def _requires_idempotency(request: Request) -> bool:
-    return request.method.upper() in {
-        "POST",
-        "PUT",
-        "PATCH",
-        "DELETE",
-    } and request.url.path.startswith("/api/v1/workbench/")
+def _requires_idempotency(request: Request, *, require_for_legacy: bool) -> bool:
+    """Report whether this request must carry an Idempotency-Key."""
+
+    return compat.decide(
+        request.method,
+        request.url.path,
+        require_for_legacy=require_for_legacy,
+    ).required
 
 
 def _principal(value: str | None) -> str:

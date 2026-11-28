@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+from collections.abc import Sequence
 from dataclasses import dataclass
 from hashlib import sha256
 from uuid import uuid4
@@ -553,6 +554,103 @@ class ProjectChallengeRepository:
             for row in rows
         )
 
+    # --- Projection writes -------------------------------------------------
+    # Cobble core decides ids, hashes and revisions. These methods only copy the
+    # authoritative record into the local projection, and replace_projection
+    # rebuilds that projection from a core export.
+
+    def upsert_project(self, record: ProjectRecord) -> ProjectRecord:
+        """Copy one authoritative core Project into the local projection."""
+
+        try:
+            with self._database.transaction() as connection:
+                _write_project(connection, record)
+        except sqlite3.IntegrityError as exc:
+            raise ConflictError(
+                code="project.source_conflict",
+                message="Project source identity already exists",
+            ) from exc
+        except sqlite3.Error as exc:
+            raise StorageError("Project projection could not be stored") from exc
+        return self.get_project(record.id)
+
+    def upsert_challenge(self, record: ChallengeRecord) -> ChallengeRecord:
+        """Copy one authoritative core Challenge into the local projection."""
+
+        try:
+            with self._database.transaction() as connection:
+                _write_challenge(connection, record)
+        except sqlite3.IntegrityError as exc:
+            raise ConflictError(
+                code="challenge.source_conflict",
+                message="Challenge source identity already exists",
+            ) from exc
+        except sqlite3.Error as exc:
+            raise StorageError("Challenge projection could not be stored") from exc
+        return self.get_challenge(record.id)
+
+    def replace_projection(
+        self,
+        environment: str,
+        *,
+        projects: Sequence[ProjectRecord],
+        challenges: Sequence[ChallengeRecord],
+    ) -> dict[str, int]:
+        """Rebuild the projection for one environment from core's export.
+
+        Challenge attachment rows are artifact links owned by the control plane,
+        so they are carried across the rebuild for every surviving challenge.
+        """
+
+        _validate_environment(environment)
+        try:
+            with self._database.transaction() as connection:
+                preserved = connection.execute(
+                    """
+                    SELECT a.id, a.challenge_id, a.artifact_id, a.filename, a.ordinal,
+                           a.created_at
+                    FROM challenge_attachments AS a
+                    JOIN challenges AS c ON c.id = a.challenge_id
+                    WHERE c.environment = ?
+                    """,
+                    (environment,),
+                ).fetchall()
+                connection.execute("DELETE FROM challenges WHERE environment = ?", (environment,))
+                connection.execute("DELETE FROM projects WHERE environment = ?", (environment,))
+                for project in projects:
+                    _write_project(connection, project)
+                for challenge in challenges:
+                    _write_challenge(connection, challenge)
+                surviving = {challenge.id for challenge in challenges}
+                for row in preserved:
+                    if str(row["challenge_id"]) not in surviving:
+                        continue
+                    connection.execute(
+                        """
+                        INSERT INTO challenge_attachments (
+                            id, schema_version, challenge_id, artifact_id, filename,
+                            ordinal, created_at
+                        )
+                        VALUES (?, '1.0', ?, ?, ?, ?, ?)
+                        """,
+                        (
+                            str(row["id"]),
+                            str(row["challenge_id"]),
+                            str(row["artifact_id"]),
+                            str(row["filename"]),
+                            int(row["ordinal"]),
+                            str(row["created_at"]),
+                        ),
+                    )
+        except sqlite3.IntegrityError as exc:
+            raise ConflictError(
+                code="projection.conflict",
+                message="The core export conflicts with the stored projection",
+            ) from exc
+        except sqlite3.Error as exc:
+            raise StorageError("Projection could not be rebuilt") from exc
+        return {"projects": len(projects), "challenges": len(challenges)}
+
     def artifact_case_id(self, artifact_id: str) -> str:
         """Resolve an Artifact's owning case for authorization checks."""
 
@@ -567,6 +665,103 @@ class ProjectChallengeRepository:
                 message="Challenge attachment Artifact is missing",
             )
         return str(row["case_id"])
+
+
+def _write_project(connection: sqlite3.Connection, record: ProjectRecord) -> None:
+    connection.execute(
+        """
+        INSERT INTO projects (
+            id, schema_version, name, description, status, environment,
+            default_model_id, default_agent_id, default_case_id, source,
+            external_id, source_id, source_hash, projection_version,
+            revision, created_at, updated_at
+        )
+        VALUES (?, '1.0', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET
+            name = excluded.name,
+            description = excluded.description,
+            status = excluded.status,
+            default_model_id = excluded.default_model_id,
+            default_agent_id = excluded.default_agent_id,
+            default_case_id = excluded.default_case_id,
+            source = excluded.source,
+            external_id = excluded.external_id,
+            source_id = excluded.source_id,
+            source_hash = excluded.source_hash,
+            projection_version = excluded.projection_version,
+            revision = excluded.revision,
+            updated_at = excluded.updated_at
+        """,
+        (
+            record.id,
+            record.name,
+            record.description,
+            record.status,
+            record.environment,
+            record.default_model_id,
+            record.default_agent_id,
+            record.default_case_id,
+            record.source,
+            record.external_id,
+            record.source_id,
+            record.source_hash,
+            record.projection_version,
+            record.revision,
+            record.created_at,
+            record.updated_at,
+        ),
+    )
+
+
+def _write_challenge(connection: sqlite3.Connection, record: ChallengeRecord) -> None:
+    connection.execute(
+        """
+        INSERT INTO challenges (
+            id, schema_version, project_id, environment, source, external_id,
+            title, category, description, score, status, flag_format,
+            submission_policy_json, source_id, source_hash, projection_version,
+            revision, created_at, updated_at
+        )
+        VALUES (?, '1.0', ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT (id) DO UPDATE SET
+            project_id = excluded.project_id,
+            environment = excluded.environment,
+            source = excluded.source,
+            external_id = excluded.external_id,
+            title = excluded.title,
+            category = excluded.category,
+            description = excluded.description,
+            score = excluded.score,
+            status = excluded.status,
+            flag_format = excluded.flag_format,
+            submission_policy_json = excluded.submission_policy_json,
+            source_id = excluded.source_id,
+            source_hash = excluded.source_hash,
+            projection_version = excluded.projection_version,
+            revision = excluded.revision,
+            updated_at = excluded.updated_at
+        """,
+        (
+            record.id,
+            record.project_id,
+            record.environment,
+            record.source,
+            record.external_id,
+            record.title,
+            record.category,
+            record.description,
+            record.score,
+            record.status,
+            record.flag_format,
+            encode_json_object(record.submission_policy)[0],
+            record.source_id,
+            record.source_hash,
+            record.projection_version,
+            record.revision,
+            record.created_at,
+            record.updated_at,
+        ),
+    )
 
 
 def _read_project(connection: sqlite3.Connection, project_id: str) -> ProjectRecord:

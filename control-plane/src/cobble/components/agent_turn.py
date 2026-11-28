@@ -5,11 +5,17 @@ from time import perf_counter
 from typing import NoReturn
 from uuid import uuid4
 
-from cobble.agent.state import TaskState
+from cobble.agent.state import TaskState, can_transition
 from cobble.components.harness_control import HarnessControl
 from cobble.components.task_execution import TaskExecutionJournal
 from cobble.context.planner import ContextPlanner, ContextPlanResult
-from cobble.errors import CairnError, InvalidRequestError, ModelTurnError, ResourceLimitError
+from cobble.errors import (
+    CairnError,
+    InvalidRequestError,
+    ModelTurnError,
+    ResourceLimitError,
+    TurnCancelledError,
+)
 from cobble.harness.prompt_state import PromptStateRecord, PromptStateWriter
 from cobble.harness.session_mirror import SessionMirror
 from cobble.prompts.registry import PromptRole
@@ -24,6 +30,7 @@ from cobble.storage.usage import (
     TokenUsageValues,
     UsageLedgerRepository,
 )
+from cobble.storage.workbench_turns import TurnRecord, WorkbenchTurnRepository
 
 
 @dataclass(frozen=True, slots=True)
@@ -32,6 +39,7 @@ class AgentTurnResult:
 
     task: TaskRecord
     session: AgentSessionRecord
+    turn: TurnRecord
     plan: ContextPlanRecord
     prompt_state: PromptStateRecord
     checkpoint: TaskCheckpointRecord
@@ -57,6 +65,7 @@ class AgentTurnCoordinator:
         journal: TaskExecutionJournal,
         mirror: SessionMirror,
         usage: UsageLedgerRepository,
+        turns: WorkbenchTurnRepository,
     ) -> None:
         self._planner = planner
         self._prompt_state = prompt_state
@@ -65,6 +74,7 @@ class AgentTurnCoordinator:
         self._journal = journal
         self._mirror = mirror
         self._usage = usage
+        self._turns = turns
 
     def run(
         self,
@@ -172,6 +182,7 @@ class AgentTurnCoordinator:
     ) -> AgentTurnResult:
         session: AgentSessionRecord | None = None
         state: PromptStateRecord | None = None
+        turn: TurnRecord | None = None
         llm_call: LlmCallRecord | None = None
         attempt: LlmAttemptRecord | None = None
         run_started = perf_counter()
@@ -188,6 +199,14 @@ class AgentTurnCoordinator:
                 session_id=session_id,
                 existing=existing_session,
             )
+            turn = self._turns.open(
+                case_id=task.case_id,
+                task_id=task.id,
+                session_id=session.id,
+                role=role.value,
+                input_summary=user_request,
+            )
+            self._turns.append_message(turn_id=turn.id, role="user", content=user_request)
             control_status = self._control.status()
             llm_call = self._usage.start_call(
                 case_id=task.case_id,
@@ -280,6 +299,21 @@ class AgentTurnCoordinator:
                 usage=usage_values,
                 elapsed_ms=elapsed_ms,
             )
+            if self._cancel_requested(turn.id):
+                # The run came back before the teardown reached it. The call did
+                # complete at the provider, but the operator cancelled the turn,
+                # so the ledger must not report a clean completed call either.
+                self._usage.finish_call(
+                    call_id=llm_call.id,
+                    status="interrupted",
+                    usage=usage_values,
+                    elapsed_ms=elapsed_ms,
+                    error_category="cancelled",
+                    error_code="turn.cancelled",
+                )
+                self._settle_cancelled(
+                    task=task, session=session, turn=turn, llm_call_id=llm_call.id
+                )
             mirrored = self._mirror.mirror_if_present(session.id)
             task = self._journal.transition(
                 task,
@@ -315,9 +349,23 @@ class AgentTurnCoordinator:
                 call_id=llm_call.id,
                 usage=usage_values,
             )
+            self._turns.append_message(
+                turn_id=turn.id,
+                role="assistant",
+                content=dsh_result.final_response,
+            )
+            self._turns.finish(
+                turn_id=turn.id,
+                status="completed",
+                finish_reason=dsh_result.finish_reason,
+                usage=_usage_payload(usage_values),
+                llm_call_id=llm_call.id,
+                tool_run_ids=_tool_run_ids(dsh_result.events),
+            )
             return AgentTurnResult(
                 task=task,
                 session=completed,
+                turn=self._turns.get(turn.id),
                 plan=plan.record,
                 prompt_state=state,
                 checkpoint=checkpoint,
@@ -329,7 +377,35 @@ class AgentTurnCoordinator:
                 llm_call_id=llm_call.id,
                 usage=usage_values,
             )
+        except TurnCancelledError:
+            # A cancellation is an operator decision, not a failure: settle it
+            # once here and never route it through the failure path.
+            raise
         except CairnError as error:
+            cancelled = turn is not None and self._cancel_requested(turn.id)
+            if llm_call is not None and not usage_finalized and cancelled:
+                # Account for the unfinished attempt and call against the
+                # cancellation so the ledger does not blame the provider for an
+                # operator decision, and does not leave the attempt open.
+                cancelled_ms = max(0, round((perf_counter() - run_started) * 1000))
+                if attempt is not None:
+                    self._usage.finish_attempt(
+                        attempt_id=attempt.id,
+                        status="interrupted",
+                        usage=_empty_usage(),
+                        latency_ms=cancelled_ms,
+                        error_category="cancelled",
+                        error_code="turn.cancelled",
+                    )
+                self._usage.finish_call(
+                    call_id=llm_call.id,
+                    status="interrupted",
+                    usage=_empty_usage(),
+                    elapsed_ms=cancelled_ms,
+                    error_category="cancelled",
+                    error_code="turn.cancelled",
+                )
+                usage_finalized = True
             if llm_call is not None and not usage_finalized:
                 elapsed_ms = max(0, round((perf_counter() - run_started) * 1000))
                 empty_usage = _empty_usage()
@@ -350,6 +426,20 @@ class AgentTurnCoordinator:
                     error_category=error.category.value,
                     error_code=error.code,
                 )
+            if cancelled and turn is not None:
+                self._settle_cancelled(
+                    task=task,
+                    session=session,
+                    turn=turn,
+                    llm_call_id=None if llm_call is None else llm_call.id,
+                )
+            if turn is not None:
+                self._turns.finish(
+                    turn_id=turn.id,
+                    status="failed",
+                    error={"code": error.code, "category": error.category.value},
+                    llm_call_id=None if llm_call is None else llm_call.id,
+                )
             self._handle_failure(
                 task=task,
                 session=session,
@@ -357,6 +447,47 @@ class AgentTurnCoordinator:
                 state=state,
                 error=error,
             )
+
+    def _cancel_requested(self, turn_id: str) -> bool:
+        """Report whether an operator asked to cancel this turn."""
+
+        return self._turns.get(turn_id).cancel_requested_at is not None
+
+    def _settle_cancelled(
+        self,
+        *,
+        task: TaskRecord,
+        session: AgentSessionRecord | None,
+        turn: TurnRecord,
+        llm_call_id: str | None,
+    ) -> NoReturn:
+        """Settle a cancelled turn and stop the task where it stands.
+
+        The turn is the record of what the operator asked for; the task becomes
+        `interrupted`, which is resumable, rather than `failed`, which would
+        misreport an operator decision as a defect.
+        """
+
+        self._turns.finish(
+            turn_id=turn.id,
+            status="cancelled",
+            finish_reason="cancelled",
+            llm_call_id=llm_call_id,
+        )
+        if session is not None:
+            self._sessions.finish(session_id=session.id, status="interrupted")
+        if can_transition(task.status, TaskState.interrupted):
+            interrupted = self._journal.transition(
+                task,
+                TaskState.interrupted,
+                reason="turn_cancelled",
+            )
+            self._journal.record_event(
+                task=interrupted,
+                kind="task.cancelled",
+                payload={"turn_id": turn.id, "session_id": None if session is None else session.id},
+            )
+        raise TurnCancelledError()
 
     def _begin_session(
         self,
@@ -563,6 +694,32 @@ class AgentTurnCoordinator:
                 code="harness.mode_agent_required",
                 message="Agent turns require Agent harness mode",
             )
+
+
+def _usage_payload(usage: TokenUsageValues) -> JsonObject:
+    """Project turn usage into its stored JSON object."""
+
+    return {
+        "input_tokens": usage.input_tokens,
+        "output_tokens": usage.output_tokens,
+        "total_tokens": usage.total_tokens,
+        "cache_read_tokens": usage.cache_read_tokens,
+        "cache_write_tokens": usage.cache_write_tokens,
+        "reasoning_tokens": usage.reasoning_tokens,
+        "usage_source": usage.usage_source,
+        "usage_complete": usage.usage_complete,
+    }
+
+
+def _tool_run_ids(events: tuple[dict[str, object], ...]) -> tuple[str, ...]:
+    """Collect the tool run ids a turn produced, in first-seen order."""
+
+    seen: dict[str, None] = {}
+    for event in events:
+        candidate = event.get("tool_run_id")
+        if isinstance(candidate, str) and candidate:
+            seen.setdefault(candidate, None)
+    return tuple(seen)
 
 
 def _usage_values(usage: object) -> TokenUsageValues:

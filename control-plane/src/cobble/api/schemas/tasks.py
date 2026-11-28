@@ -4,6 +4,8 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
+from cobble.agent.state import can_cancel, can_pause, can_resume, can_retry
+
 
 class TaskRecordView(Protocol):
     """Fields required to project a task record."""
@@ -93,9 +95,14 @@ class TaskResponse(BaseModel):
     status: str
     created_at: str
     updated_at: str
+    # Operator controls this task state currently permits.
+    can_pause: bool
+    can_resume: bool
+    can_cancel: bool
+    can_retry: bool
 
     @classmethod
-    def from_record(cls, record: TaskRecordView) -> "TaskResponse":
+    def from_record(cls, record: TaskRecordView) -> TaskResponse:
         """Project a persisted task into the wire contract."""
 
         return cls(
@@ -106,6 +113,10 @@ class TaskResponse(BaseModel):
             status=record.status,
             created_at=record.created_at,
             updated_at=record.updated_at,
+            can_pause=can_pause(record.status),
+            can_resume=can_resume(record.status),
+            can_cancel=can_cancel(record.status),
+            can_retry=can_retry(record.status),
         )
 
 
@@ -126,7 +137,7 @@ class TaskEventResponse(BaseModel):
     created_at: str
 
     @classmethod
-    def from_record(cls, record: TaskEventRecordView) -> "TaskEventResponse":
+    def from_record(cls, record: TaskEventRecordView) -> TaskEventResponse:
         """Project a stored event into timeline and SSE contracts."""
 
         return cls(

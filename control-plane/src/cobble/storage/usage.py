@@ -65,6 +65,19 @@ class LlmAttemptRecord:
 
 
 @dataclass(frozen=True, slots=True)
+class SessionUsageSummary:
+    """Aggregated LLM usage for one Agent Session."""
+
+    call_count: int
+    input_tokens: int
+    output_tokens: int
+    total_tokens: int
+    profile_id: str | None
+    provider: str | None
+    model: str | None
+
+
+@dataclass(frozen=True, slots=True)
 class UsageSummary:
     """Case-scoped usage aggregation."""
 
@@ -380,6 +393,43 @@ class UsageLedgerRepository:
         except sqlite3.Error as exc:
             raise StorageError("Interrupted LLM usage could not be marked") from exc
         return attempt_count
+
+    def session_usage(self, session_id: str) -> SessionUsageSummary:
+        """Aggregate one Session's LLM calls and its most recent profile."""
+
+        with self._database.connect() as connection:
+            row = connection.execute(
+                """
+                SELECT COUNT(*) AS call_count,
+                       COALESCE(SUM(input_tokens), 0) AS input_tokens,
+                       COALESCE(SUM(output_tokens), 0) AS output_tokens,
+                       COALESCE(SUM(total_tokens), 0) AS total_tokens
+                FROM llm_calls
+                WHERE agent_session_id = ?
+                """,
+                (session_id,),
+            ).fetchone()
+            latest = connection.execute(
+                """
+                SELECT profile_id, model, provider
+                FROM llm_calls
+                WHERE agent_session_id = ?
+                ORDER BY started_at DESC, id DESC
+                LIMIT 1
+                """,
+                (session_id,),
+            ).fetchone()
+        if row is None:
+            raise StorageError("Usage aggregate could not be read")
+        return SessionUsageSummary(
+            call_count=int(row["call_count"]),
+            input_tokens=int(row["input_tokens"]),
+            output_tokens=int(row["output_tokens"]),
+            total_tokens=int(row["total_tokens"]),
+            profile_id=None if latest is None else str(latest["profile_id"]),
+            provider=None if latest is None else str(latest["provider"]),
+            model=None if latest is None else str(latest["model"]),
+        )
 
     def summary(self, *, case_id: str) -> UsageSummary:
         """Aggregate calls and attempts inside one case."""

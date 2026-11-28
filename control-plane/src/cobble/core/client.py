@@ -1,0 +1,154 @@
+"""Typed client for the Cobble core Workbench domain commands.
+
+Phase 3A moves Project/Challenge ownership into Cobble core. The BFF reaches core
+through the ``cobble wb-*`` verbs, which print exactly one JSON object on stdout
+and a machine-readable error envelope on stderr. This module is the single place
+in the BFF allowed to speak that protocol; routes must call it instead of
+authoring Project/Challenge facts themselves.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from typing import Literal, NoReturn, cast
+
+from cobble.core.runner import DEFAULT_BINARY, DEFAULT_DB_PATH, CoreRunner
+from cobble.errors import (
+    ConflictError,
+    InvalidRequestError,
+    ResourceNotFoundError,
+    StorageError,
+)
+
+__all__ = ["DEFAULT_BINARY", "DEFAULT_DB_PATH", "CoreProjectChallengeClient", "Environment"]
+
+Environment = Literal["production", "test"]
+
+_SCHEMA_CONFLICT_HINT = (
+    "Core keeps the stored row. Re-import the original payload, or use a new "
+    "source_id when the upstream content genuinely changed."
+)
+
+
+def _raise_core_error(code: str, message: str) -> NoReturn:
+    """Map a Cobble core error code onto the BFF error taxonomy."""
+
+    match code:
+        case "source_hash_conflict":
+            raise ConflictError(
+                code="workbench.core.source_hash_conflict",
+                message=message,
+                hint=_SCHEMA_CONFLICT_HINT,
+            )
+        case "identity_conflict":
+            raise ConflictError(
+                code="workbench.core.identity_conflict",
+                message=message,
+                hint="That stable id or source identity is already bound to another record.",
+            )
+        case "revision_conflict":
+            raise ConflictError(
+                code="workbench.core.revision_conflict",
+                message=message,
+                hint="Re-read the resource and retry with its current revision (If-Match).",
+            )
+        case "unknown_project" | "unknown_challenge":
+            raise ResourceNotFoundError(code=f"workbench.core.{code}", message=message)
+        case "invalid_input":
+            raise InvalidRequestError(code="workbench.core.invalid_input", message=message)
+        case _:
+            raise StorageError(message, hint=f"cobble core reported {code}")
+
+
+@dataclass(frozen=True, slots=True)
+class CoreProjectChallengeClient(CoreRunner):
+    """Invoke the Cobble core Project/Challenge domain verbs."""
+
+    @classmethod
+    def from_environment(cls) -> CoreProjectChallengeClient:
+        """Resolve the core binary and database from the process environment."""
+
+        resolved = CoreRunner.from_environment()
+        return cls(binary=resolved.binary, db_path=resolved.db_path)
+
+    def _map_error(self, code: str, message: str) -> NoReturn:
+        _raise_core_error(code, message)
+
+    def status(self, environment: Environment) -> dict[str, int]:
+        """Return per-table projection counts."""
+
+        payload = self._run("wb-status", environment=environment)
+        counts = payload.get("counts")
+        if not isinstance(counts, dict):
+            raise StorageError("Cobble core did not return projection counts")
+        result: dict[str, int] = {}
+        for key, value in cast(dict[str, object], counts).items():
+            if isinstance(value, bool) or not isinstance(value, int):
+                raise StorageError(f"Cobble core returned a non-integer count for {key!r}")
+            result[key] = value
+        return result
+
+    def export(self, environment: Environment) -> dict[str, object]:
+        """Return the full replayable domain export of one environment."""
+
+        return self._run("wb-export", environment=environment)
+
+    def import_payload(
+        self, environment: Environment, payload: dict[str, object]
+    ) -> dict[str, object]:
+        """Idempotently apply a full export or a single ``{project, challenge}`` bundle.
+
+        Re-running the same payload creates nothing and emits no event. A payload
+        whose ``source_hash`` differs from the stored row is refused.
+        """
+
+        return self._run_with_payload("wb-import", payload, environment=environment)
+
+    def rebuild(self, environment: Environment, payload: dict[str, object]) -> dict[str, object]:
+        """Delete the projection and replay a full export, reporting before/after."""
+
+        return self._run_with_payload("wb-rebuild", payload, environment=environment)
+
+    def events(
+        self, environment: Environment, *, after_seq: int = 0, limit: int = 500
+    ) -> tuple[list[dict[str, object]], int]:
+        """Read new core domain events after a cursor, with the next cursor."""
+
+        payload = self._run(
+            "wb-events",
+            environment=environment,
+            extra=("--since", str(after_seq), "--limit", str(limit)),
+        )
+        events = payload.get("events")
+        if not isinstance(events, list) or not all(isinstance(item, dict) for item in events):
+            raise StorageError("Cobble core returned a malformed event list")
+        next_cursor = payload.get("next")
+        if isinstance(next_cursor, bool) or not isinstance(next_cursor, int):
+            raise StorageError("Cobble core returned a malformed event cursor")
+        return [dict(item) for item in events], next_cursor
+
+    def candidates(self, challenge_id: str, *, limit: int = 200) -> dict[str, object]:
+        """Read one challenge's flag ledger: candidates, derivations, submissions.
+
+        Cobble core owns these rows. The BFF reads them verbatim and never
+        persists a second copy.
+        """
+
+        return self._run(
+            "wb-candidates",
+            extra=("--challenge", challenge_id, "--limit", str(limit)),
+        )
+
+    def apply(
+        self, environment: Environment, operations: list[dict[str, object]]
+    ) -> dict[str, object]:
+        """Run the ordered create/update/archive write protocol against core.
+
+        Operations apply in order and fail fast. Each one is individually durable,
+        so a refusal reports the failing operation in the message while every
+        earlier operation stays committed.
+        """
+
+        return self._run_with_payload(
+            "wb-apply", {"operations": operations}, environment=environment
+        )

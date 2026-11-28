@@ -15,6 +15,7 @@ from cobble.api.routers.agent_turns import router as agent_turns_router
 from cobble.api.routers.artifacts import router as artifacts_router
 from cobble.api.routers.audit import router as audit_router
 from cobble.api.routers.cases import router as cases_router
+from cobble.api.routers.challenge_flags import router as challenge_flags_router
 from cobble.api.routers.configuration import router as configuration_router
 from cobble.api.routers.context import router as context_router
 from cobble.api.routers.context_policy import router as context_policy_router
@@ -27,18 +28,23 @@ from cobble.api.routers.orchestration import router as orchestration_router
 from cobble.api.routers.projects import router as projects_router
 from cobble.api.routers.prompts import router as prompts_router
 from cobble.api.routers.reports import router as reports_router
+from cobble.api.routers.sessions import router as sessions_router
 from cobble.api.routers.tasks import router as tasks_router
 from cobble.api.routers.tool_calls import router as tool_calls_router
+from cobble.api.routers.tool_definitions import router as tool_definitions_router
 from cobble.api.routers.tool_readiness import router as tool_readiness_router
 from cobble.api.routers.tool_review import router as tool_review_router
+from cobble.api.routers.turns import router as turns_router
 from cobble.api.routers.usage import router as usage_router
 from cobble.api.routers.workbench import router as workbench_router
+from cobble.api.routers.workspace_settings import router as workspace_settings_router
 from cobble.audit.exporter import AuditExporter
 from cobble.components.agent_orchestrator import AgentOrchestrator
 from cobble.components.agent_turn import AgentTurnCoordinator
 from cobble.components.artifact_catalog import ArtifactCatalog
 from cobble.components.audit_log import AuditLog
 from cobble.components.case_catalog import CaseCatalog
+from cobble.components.challenge_flags import ChallengeFlagService
 from cobble.components.configuration import ConfigurationService
 from cobble.components.evidence_catalog import EvidenceCatalog
 from cobble.components.harness_control import HarnessControl
@@ -56,10 +62,15 @@ from cobble.components.task_execution import TaskExecutionJournal
 from cobble.components.task_recovery import TaskRecoveryCoordinator
 from cobble.components.tool_review import ToolReview
 from cobble.components.workbench import WorkbenchService
+from cobble.components.workbench_core_events import CoreEventProjector
 from cobble.components.workbench_events import WorkbenchEventLog
+from cobble.components.workbench_sessions import WorkbenchSessionService
+from cobble.components.workspace_settings import WorkspaceSettingsService
 from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
 from cobble.context.planner import ContextPlanner
+from cobble.core.client import CoreProjectChallengeClient
+from cobble.core.secrets import CoreSecretClient
 from cobble.harness.prompt_state import PromptStateWriter
 from cobble.harness.session_mirror import SessionMirror
 from cobble.prompts import PromptRegistry
@@ -84,7 +95,10 @@ from cobble.storage.task_checkpoints import TaskCheckpointRepository
 from cobble.storage.tasks import TaskRepository
 from cobble.storage.tool_runs import ToolRunRepository
 from cobble.storage.usage import UsageLedgerRepository
+from cobble.storage.workbench_core_events import CoreEventCursorRepository
 from cobble.storage.workbench_events import WorkbenchEventRepository
+from cobble.storage.workbench_turns import WorkbenchTurnRepository
+from cobble.storage.workspace_settings import WorkspaceSettingsRepository
 from cobble.tools.automation_handlers import automation_handlers
 from cobble.tools.broker import ToolBroker
 from cobble.tools.catalog import ToolCatalog
@@ -112,6 +126,7 @@ def create_app(
     session_mirror_override: SessionMirror | None = None,
     tool_readiness_override: OfflineToolReadiness | None = None,
     report_runner_override: ReporterRunner | None = None,
+    core_project_challenge: CoreProjectChallengeClient | None = None,
 ) -> FastAPI:
     """Build the local control plane with validated dependencies."""
 
@@ -142,8 +157,8 @@ def create_app(
     )
     tool_run_repository = ToolRunRepository(database)
     case_catalog = CaseCatalog(case_repository, audit_log)
-    workbench_event_log = WorkbenchEventLog(WorkbenchEventRepository(database))
-    idempotency_service = IdempotencyService(database)
+    workbench_event_repository = WorkbenchEventRepository(database)
+    workbench_event_log = WorkbenchEventLog(workbench_event_repository)
     task_catalog = TaskCatalog(task_repository, event_repository, audit_log)
     evidence_catalog = EvidenceCatalog(evidence_store, artifact_store)
     tool_catalog = ToolCatalog.load(store.get_tools())
@@ -199,6 +214,7 @@ def create_app(
     )
     agent_session_repository = AgentSessionRepository(database)
     task_checkpoint_repository = TaskCheckpointRepository(database)
+    workbench_turn_repository = WorkbenchTurnRepository(database)
     task_intent_repository = TaskIntentRepository(database)
     usage_ledger_repository = UsageLedgerRepository(database)
     approval_repository = ApprovalRepository(database)
@@ -251,8 +267,29 @@ def create_app(
         approvals=approval_repository,
         runs=tool_run_repository,
         audit=audit_log,
+        events=workbench_event_log,
     )
     harness_control = harness_control_override or HarnessControl.from_settings(store.get_harness())
+    workspace_settings_service = WorkspaceSettingsService(
+        settings=WorkspaceSettingsRepository(database),
+        events=workbench_event_log,
+        log_level=store.get_server().log_level,
+    )
+    # The reservation window is a workspace setting the backend enforces, so the
+    # idempotency service resolves it per reservation rather than at startup.
+    idempotency_service = IdempotencyService(
+        database,
+        retention=lambda: workspace_settings_service.retention(),
+    )
+    workbench_session_service = WorkbenchSessionService(
+        sessions=agent_session_repository,
+        cases=case_repository,
+        turns=workbench_turn_repository,
+        usage=usage_ledger_repository,
+        events=workbench_event_log,
+        audit=audit_log,
+        harness=harness_control,
+    )
     tool_readiness = tool_readiness_override or OfflineToolReadiness(
         Path(__file__).resolve().parents[3] / "tools" / "manifest.json"
     )
@@ -267,6 +304,7 @@ def create_app(
         sessions=agent_session_repository,
         events=task_event_log,
         audit=audit_log,
+        workbench_events=workbench_event_log,
     )
     agent_turn_coordinator = AgentTurnCoordinator(
         planner=context_planner,
@@ -276,6 +314,7 @@ def create_app(
         journal=task_execution_journal,
         mirror=session_mirror,
         usage=usage_ledger_repository,
+        turns=workbench_turn_repository,
     )
     task_recovery_coordinator = TaskRecoveryCoordinator(task_execution_journal)
     agent_orchestrator = AgentOrchestrator(
@@ -287,14 +326,30 @@ def create_app(
     )
 
     workbench_service = WorkbenchService(database)
+    core_client = core_project_challenge or CoreProjectChallengeClient.from_environment()
+    core_event_projector = CoreEventProjector(
+        core=core_client,
+        events=workbench_event_repository,
+        cursors=CoreEventCursorRepository(database),
+    )
+    project_challenge_repository = ProjectChallengeRepository(database)
     project_challenge_service = ProjectChallengeService(
-        repository=ProjectChallengeRepository(database),
+        repository=project_challenge_repository,
         cases=case_catalog,
         artifacts=artifact_store,
         events=workbench_event_log,
+        core=core_client,
+        core_events=core_event_projector,
         max_import_bytes=storage_settings.artifact_ingest_limit_bytes,
     )
-    configuration_service = ConfigurationService(database, events=workbench_event_log)
+    challenge_flag_service = ChallengeFlagService(
+        core=core_client,
+        challenges=project_challenge_repository,
+    )
+    core_secret_client = CoreSecretClient.from_environment()
+    configuration_service = ConfigurationService(
+        database, events=workbench_event_log, core_secrets=core_secret_client
+    )
     report_runner = report_runner_override or DshReporterRunner(store.get_harness())
     report_service = ReportService(
         database,
@@ -309,6 +364,9 @@ def create_app(
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         migrations.apply_pending()
         database.ping()
+        # Phase 3B: move any legacy plaintext credentials into core and purge
+        # them. Idempotent: after the first run nothing is left to move.
+        configuration_service.migrate_plaintext_secrets()
         idempotency_service.purge_expired()
         tool_run_repository.interrupt_running()
         lease_repository.release_all()
@@ -326,8 +384,14 @@ def create_app(
         application.state.case_catalog = case_catalog
         application.state.task_catalog = task_catalog
         application.state.task_event_log = task_event_log
+        application.state.workbench_turn_repository = workbench_turn_repository
+        application.state.workbench_session_service = workbench_session_service
+        application.state.workspace_settings_service = workspace_settings_service
+        application.state.challenge_flag_service = challenge_flag_service
+        application.state.task_execution_journal = task_execution_journal
         application.state.evidence_catalog = evidence_catalog
         application.state.tool_broker = tool_broker
+        application.state.tool_catalog = tool_catalog
         application.state.tool_review = tool_review
         application.state.tool_readiness = tool_readiness
         application.state.audit_log = audit_log
@@ -346,6 +410,7 @@ def create_app(
         application.state.workbench_event_log = workbench_event_log
         application.state.idempotency_service = idempotency_service
         application.state.project_challenge_service = project_challenge_service
+        application.state.core_event_projector = core_event_projector
         application.state.configuration_service = configuration_service
         application.state.report_service = report_service
         report_service.start()
@@ -374,8 +439,14 @@ def create_app(
     application.state.case_catalog = case_catalog
     application.state.task_catalog = task_catalog
     application.state.task_event_log = task_event_log
+    application.state.workbench_turn_repository = workbench_turn_repository
+    application.state.workbench_session_service = workbench_session_service
+    application.state.workspace_settings_service = workspace_settings_service
+    application.state.challenge_flag_service = challenge_flag_service
+    application.state.task_execution_journal = task_execution_journal
     application.state.evidence_catalog = evidence_catalog
     application.state.tool_broker = tool_broker
+    application.state.tool_catalog = tool_catalog
     application.state.tool_review = tool_review
     application.state.tool_readiness = tool_readiness
     application.state.audit_log = audit_log
@@ -398,12 +469,19 @@ def create_app(
     application.state.report_service = report_service
     application.state.frida_session_manager = frida_session_manager
     application.state.frida_templates = frida_templates
-    register_error_handling(application, idempotency=idempotency_service)
+    register_error_handling(
+        application,
+        idempotency=idempotency_service,
+        require_for_legacy=store.get_server().require_idempotency_key,
+    )
     application.include_router(cases_router)
     application.include_router(prompts_router)
     application.include_router(context_policy_router)
     application.include_router(context_router)
     application.include_router(tasks_router)
+    application.include_router(challenge_flags_router)
+    application.include_router(sessions_router)
+    application.include_router(turns_router)
     application.include_router(agent_turns_router)
     application.include_router(orchestration_router)
     application.include_router(artifacts_router)
@@ -411,6 +489,7 @@ def create_app(
     application.include_router(evidence_router)
     application.include_router(tool_calls_router)
     application.include_router(tool_review_router)
+    application.include_router(tool_definitions_router)
     application.include_router(tool_readiness_router)
     application.include_router(audit_router)
     application.include_router(harness_router)
@@ -420,6 +499,7 @@ def create_app(
     application.include_router(projects_router)
     application.include_router(events_router)
     application.include_router(configuration_router)
+    application.include_router(workspace_settings_router)
     application.include_router(reports_router)
 
     frontend_dist = Path(__file__).resolve().parents[3] / "frontend" / "dist"
