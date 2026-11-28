@@ -316,7 +316,27 @@ before the Session/Turn endpoints are advertised to the frontend.
 2. CandidateFlag create/ground/reject and Submission create. Grounding needs
    core's replay provider and the orchestrator verification path, so a BFF write
    endpoint would duplicate that logic or fake a verdict; reads are done.
-3. Settings read/write/version/audit.
+3. Settings read/write/version/audit. The frontend's legacy `Settings` shape has
+   seven fields, and a survey of the backend found a real consumer for only one of
+   them, so a plain write endpoint would persist values nothing enforces - a fake
+   save, which the frontend brief itself forbids. The intended scope is:
+
+   | Field | Home | Verdict |
+   | --- | --- | --- |
+   | `retentionDays` | idempotency reservation TTL (`idempotency._RETENTION`) | writable and enforceable: the stored value sets `expires_at` on new reservations |
+   | `logLevel` | `settings.server.log_level` from the process environment | read-only: it is startup configuration, so a write is refused with a reason rather than silently ignored |
+   | `environment` | per-request field on Project/Challenge | already a real fact; a global default would be a second one |
+   | `concurrency` | `max_concurrency` on the configuration resources | owned by `/workbench/configuration` |
+   | `requireFlagConfirmation` | `submission_policy` on the Challenge | per-Challenge fact, not a global switch |
+   | `autoApproveReadonly` | approvals are operator-decided | no autonomous auto-approval exists; wiring one is a security decision, not a settings row |
+   | `redactSecrets` | the Session mirror always redacts | always on, and must not become switchable off |
+
+   Storage: a `workspace_settings` row per environment with a `revision`, versions
+   in a history table, and `expected_revision` on write. Audit: `audit_events.case_id`
+   is `NOT NULL`, so a global Settings write cannot use the case chain;
+   `workbench_events.scope_kind` already allows `global`, which is where it goes.
+   `GET` must report the effective values, the read-only ones, and the unsupported
+   ones with the interface that owns each - never a value that is not enforced.
 5. Idempotency and revision coverage over the new writes, with the 3D
    compatibility pass. (The idempotency middleware already covers every mutation
    under `/api/v1/workbench/`, DELETE included.)
