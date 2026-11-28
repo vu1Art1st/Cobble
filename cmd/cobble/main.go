@@ -73,6 +73,31 @@ func main() {
 
 	logger := slog.New(slog.NewJSONHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
 
+	// profile-check validates that the active profile resolves to at least one
+	// worker tool. It deliberately runs before any state is opened so a broken
+	// profile cannot touch the database, and so `start.sh check` fails here
+	// instead of letting `run` die seconds later.
+	if fs.Arg(0) == "profile-check" {
+		resolved, err := resolveProfileTools(*toolsPath, envOr("COBBLE_ROOT", "."), envOr("COBBLE_PROFILE", "contest"))
+		if err != nil {
+			logger.Error("load profile", "err", err)
+			os.Exit(1)
+		}
+		if len(resolved.Unmatched) > 0 {
+			logger.Warn("profile declares capability namespaces with no worker tools",
+				"profile", resolved.Profile, "namespaces", resolved.Unmatched,
+				"available", resolved.Manifest.Namespaces())
+		}
+		if len(resolved.Manifest.Tools) == 0 {
+			logger.Error("profile exposes no tools", "profile", resolved.Profile,
+				"declared", resolved.Declared, "available", resolved.Manifest.Namespaces())
+			os.Exit(1)
+		}
+		logger.Info("profile check ok", "profile", resolved.Profile,
+			"tools", len(resolved.Manifest.Tools), "namespaces", resolved.Manifest.Namespaces())
+		return
+	}
+
 	bb, err := blackboard.Open(*dbPath)
 	if err != nil {
 		logger.Error("open blackboard", "err", err)
@@ -226,21 +251,20 @@ func main() {
 
 	case "run":
 		// Full autonomous round: everything from environment, no stdin.
-		toolManifest, err := tools.LoadManifest(*toolsPath)
-		if err != nil {
-			logger.Error("load tool manifest", "err", err)
-			os.Exit(1)
-		}
-		profileName := envOr("COBBLE_PROFILE", "contest")
-		profileRoot := envOr("COBBLE_ROOT", ".")
-		profile, err := profiles.Load(filepath.Join(profileRoot, "profiles"), profileName)
+		resolved, err := resolveProfileTools(*toolsPath, envOr("COBBLE_ROOT", "."), envOr("COBBLE_PROFILE", "contest"))
 		if err != nil {
 			logger.Error("load profile", "err", err)
 			os.Exit(1)
 		}
-		toolManifest = toolManifest.Filter(profile.Tools)
+		if len(resolved.Unmatched) > 0 {
+			logger.Warn("profile declares capability namespaces with no worker tools",
+				"profile", resolved.Profile, "namespaces", resolved.Unmatched,
+				"available", resolved.Manifest.Namespaces())
+		}
+		toolManifest := resolved.Manifest
 		if len(toolManifest.Tools) == 0 {
-			logger.Error("profile exposes no tools", "profile", profileName)
+			logger.Error("profile exposes no tools", "profile", resolved.Profile,
+				"declared", resolved.Declared, "available", resolved.Manifest.Namespaces())
 			os.Exit(1)
 		}
 		workdir := resolveWorkdir()
@@ -614,6 +638,37 @@ func platformConfigFromEnv() platform.Config {
 }
 func defaultWorkdir() string {
 	return resolveWorkdir()
+}
+
+// resolvedProfileTools is the outcome of narrowing the tool manifest by profile.
+type resolvedProfileTools struct {
+	Profile   string
+	Declared  []string
+	Unmatched []string
+	Manifest  *tools.Manifest
+}
+
+// resolveProfileTools narrows the worker tool manifest to the capability
+// namespaces the active profile grants. This is the single place where the
+// profile vocabulary meets the manifest, so `run` and `profile-check` can never
+// drift apart. Namespaces with no backing tool are reported rather than silently
+// dropping capabilities.
+func resolveProfileTools(toolsPath, profileRoot, profileName string) (resolvedProfileTools, error) {
+	manifest, err := tools.LoadManifest(toolsPath)
+	if err != nil {
+		return resolvedProfileTools{}, err
+	}
+	profile, err := profiles.Load(filepath.Join(profileRoot, "profiles"), profileName)
+	if err != nil {
+		return resolvedProfileTools{}, err
+	}
+	filtered, unmatched := manifest.Filter(profile.Tools)
+	return resolvedProfileTools{
+		Profile:   profileName,
+		Declared:  profile.Tools,
+		Unmatched: unmatched,
+		Manifest:  filtered,
+	}, nil
 }
 
 func resolveWorkdir() string {

@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 )
 
@@ -20,10 +21,24 @@ type Manifest struct {
 	Tools         []string `json:"tools"`
 }
 
+// allowedTools is the capability namespace vocabulary a profile may grant. It
+// mirrors control-plane ToolName (control-plane/src/cobble/tools/contracts.py);
+// only namespaces with backing worker tools are listed here.
 var allowedTools = map[string]bool{
 	"case": true, "device": true, "frida": true, "reverse": true,
 	"network": true, "evidence": true, "shell": true, "web": true,
 	"subagent": true,
+}
+
+// Namespaces returns the capability namespace vocabulary, sorted. It is the
+// authority the tool manifest is checked against.
+func Namespaces() []string {
+	out := make([]string, 0, len(allowedTools))
+	for name := range allowedTools {
+		out = append(out, name)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // Load reads profiles/<name>.yaml. The file is JSON-compatible structured data

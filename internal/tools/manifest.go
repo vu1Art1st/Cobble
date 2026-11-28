@@ -6,11 +6,18 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"sort"
 )
 
 // Tool is one whitelisted command.
+//
+// Namespace is the capability namespace the tool belongs to. It is the value
+// profiles/*.yaml list in their "tools" field and it deliberately differs from
+// Name: Name identifies one executable command, Namespace identifies the
+// capability a profile grants. A tool has exactly one primary namespace.
 type Tool struct {
 	Name           string          `json:"name"`
+	Namespace      string          `json:"namespace"`
 	Category       string          `json:"category"`
 	Command        []string        `json:"command"`
 	Packages       []string        `json:"packages"`
@@ -45,6 +52,9 @@ func LoadManifest(path string) (*Manifest, error) {
 	for _, t := range m.Tools {
 		if t.Name == "" {
 			return nil, fmt.Errorf("tools: tool with empty name")
+		}
+		if t.Namespace == "" {
+			return nil, fmt.Errorf("tools: tool %q has no namespace", t.Name)
 		}
 		if seen[t.Name] {
 			return nil, fmt.Errorf("tools: duplicate tool %q", t.Name)
@@ -92,19 +102,55 @@ func validateInputSchema(t Tool) error {
 	return nil
 }
 
-// Filter returns a manifest containing only the named tool namespaces.
-func (m *Manifest) Filter(names []string) *Manifest {
-	allowed := make(map[string]bool, len(names))
-	for _, name := range names {
-		allowed[name] = true
+// Filter returns a manifest holding only the tools exposed by the given
+// capability namespaces (the profile vocabulary: case/reverse/network/...).
+//
+// Namespaces are matched against Tool.Namespace, never against Tool.Name: a
+// profile grants capabilities, while Tool.Name identifies one executable.
+// Namespaces that match no tool are returned in unmatched, preserving
+// declaration order and dropping duplicates, so a caller can report
+// declared-but-unavailable capabilities instead of silently shipping an empty
+// manifest.
+func (m *Manifest) Filter(namespaces []string) (*Manifest, []string) {
+	allowed := make(map[string]bool, len(namespaces))
+	order := make([]string, 0, len(namespaces))
+	for _, ns := range namespaces {
+		if ns == "" || allowed[ns] {
+			continue
+		}
+		allowed[ns] = true
+		order = append(order, ns)
 	}
 	filtered := &Manifest{Version: m.Version}
+	matched := make(map[string]bool, len(order))
 	for _, tool := range m.Tools {
-		if allowed[tool.Name] {
+		if allowed[tool.Namespace] {
 			filtered.Tools = append(filtered.Tools, tool)
+			matched[tool.Namespace] = true
 		}
 	}
-	return filtered
+	unmatched := make([]string, 0, len(order))
+	for _, ns := range order {
+		if !matched[ns] {
+			unmatched = append(unmatched, ns)
+		}
+	}
+	return filtered, unmatched
+}
+
+// Namespaces returns the distinct namespaces present in the manifest, sorted.
+func (m *Manifest) Namespaces() []string {
+	seen := make(map[string]bool, len(m.Tools))
+	names := make([]string, 0, len(m.Tools))
+	for _, tool := range m.Tools {
+		if tool.Namespace == "" || seen[tool.Namespace] {
+			continue
+		}
+		seen[tool.Namespace] = true
+		names = append(names, tool.Namespace)
+	}
+	sort.Strings(names)
+	return names
 }
 
 // Lookup finds a tool by name.

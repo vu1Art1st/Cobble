@@ -10,9 +10,18 @@
 # The script is intentionally self-contained: it loads cobble.env, validates
 # the deployment, builds the Go binary when needed, and starts either the
 # supervised production mode or a direct debug round.
-set -Eeuo pipefail
+set -euo pipefail
 
-ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Portable self-location: works under bash and zsh, executed or sourced.
+if [ -n "${ZSH_VERSION:-}" ]; then
+  _cobble_self="${(%):-%x}"
+elif [ -n "${BASH_VERSION:-}" ]; then
+  _cobble_self="${BASH_SOURCE[0]}"
+else
+  _cobble_self="$0"
+fi
+ROOT_DIR="$(cd "$(dirname "$_cobble_self")" && pwd)"
+unset _cobble_self
 cd "$ROOT_DIR"
 
 ACTION="start"
@@ -105,19 +114,21 @@ EOF
 }
 
 resolve_root_path() {
-  local path="$1"
-  case "$path" in
+  # NOTE: "path" is a zsh special parameter bound to PATH; never use it as a
+  # local name here or the function loses its executable search path.
+  local _rp="$1"
+  case "$_rp" in
     /*) ;;
-    *) path="$ROOT_DIR/$path" ;;
+    *) _rp="$ROOT_DIR/$_rp" ;;
   esac
-  realpath -m -- "$path"
+  realpath -m -- "$_rp"
 }
 
 resolve_executable_path() {
-  local path="$1"
-  case "$path" in
-    */*) resolve_root_path "$path" ;;
-    *) command -v "$path" 2>/dev/null || printf '%s\n' "$path" ;;
+  local _re="$1"
+  case "$_re" in
+    */*) resolve_root_path "$_re" ;;
+    *) command -v "$_re" 2>/dev/null || printf '%s\n' "$_re" ;;
   esac
 }
 
@@ -177,9 +188,10 @@ prepare_defaults() {
 
 required_files() {
   local missing=0
-  for path in "$WORKER" "$TOOLS" "$SKILLS"; do
-    if [ ! -f "$path" ]; then
-      echo "缺少文件: $path" >&2
+  # NOTE: loop variable must not be "path" (zsh binds it to PATH).
+  for _rf in "$WORKER" "$TOOLS" "$SKILLS"; do
+    if [ ! -f "$_rf" ]; then
+      echo "缺少文件: $_rf" >&2
       missing=1
     fi
   done
@@ -194,7 +206,9 @@ validate_env() {
   local missing=()
   local var
   for var in COBBLE_PLATFORM_URL COBBLE_UID COBBLE_PASSWORD COBBLE_MODEL_API_KEY; do
-    if [ -z "${!var:-}" ]; then
+    # zsh has no ${!var} indirection; eval works in both shells.
+    eval "_bv=\${$var-}"
+    if [ -z "$_bv" ]; then
       missing+=("$var")
     fi
   done
@@ -281,13 +295,14 @@ run_foreground() {
   local pid=$!
   printf '%s\n' "$pid" > "$PID_FILE"
   trap 'kill -TERM "$pid" 2>/dev/null || true' INT TERM
-  local status=0
-  wait "$pid" || status=$?
+  # NOTE: "status" is read-only in zsh (bound to $?); use rc instead.
+  local rc=0
+  wait "$pid" || rc=$?
   rm -f "$PID_FILE"
   trap - INT TERM
-  echo "Cobble 已退出，exit_code=$status"
+  echo "Cobble 已退出，exit_code=$rc"
   echo "查看日志: ./start.sh logs"
-  return "$status"
+  return "$rc"
 }
 
 run_daemon() {
@@ -438,6 +453,11 @@ case "$ACTION" in
     prepare_dirs
     build_binary
     bin_args
+    # Validate profile/manifest compatibility first: a profile whose capability
+    # namespaces expose no worker tools used to pass `check` and then kill `run`
+    # on the first round. Failing here keeps that failure at deploy time.
+    echo "检查 profile 与工具清单..."
+    "$BIN" "${BIN_ARGS[@]}" profile-check
     echo "检查平台连通性..."
     "$BIN" "${BIN_ARGS[@]}" platform-check
     echo "检查通过: $ENV_FILE"
