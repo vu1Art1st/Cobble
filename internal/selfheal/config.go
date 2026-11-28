@@ -41,6 +41,18 @@ type Config struct {
 	TokenHardLimit      int
 	IncidentTokenLimit  int
 
+	// FailFastOnStartup stops the supervisor from retrying a child that died
+	// before it ever wrote a heartbeat. Such an exit is a configuration or
+	// deployment fault (bad profile, missing tool, bad credentials), so a
+	// restart loop only hides the real error behind backoff noise.
+	FailFastOnStartup bool
+	// StartupGrace is the window after spawning in which a heartbeat-less exit
+	// is treated as a startup fault rather than a runtime crash.
+	StartupGrace time.Duration
+	// SignatureRepeatLimit aborts the round once the same failure signature
+	// repeats this many times in a row, i.e. the fault is clearly permanent.
+	SignatureRepeatLimit int
+
 	GoBin           string
 	PythonBin       string
 	BuildMemoryKB   int64
@@ -85,6 +97,9 @@ func ConfigFromEnv(agentArgs []string) (Config, error) {
 		TokenBudget:         intEnv("COBBLE_SELFHEAL_TOKEN_BUDGET", 120000),
 		TokenHardLimit:      intEnv("COBBLE_SELFHEAL_TOKEN_HARD_LIMIT", 150000),
 		IncidentTokenLimit:  intEnv("COBBLE_SELFHEAL_INCIDENT_TOKEN_LIMIT", 32000),
+		FailFastOnStartup:   boolEnv("COBBLE_SELFHEAL_FAIL_FAST", true),
+		StartupGrace:        durationEnv("COBBLE_SELFHEAL_STARTUP_GRACE", 5*time.Second),
+		SignatureRepeatLimit: intEnv("COBBLE_SELFHEAL_SIGNATURE_REPEAT_LIMIT", 3),
 		GoBin:               envOr("COBBLE_GO", filepath.Join(abs, "tools", "bin", "go")),
 		PythonBin:           envOr("COBBLE_PYTHON", filepath.Join(abs, "tools", "bin", "python3")),
 		BuildMemoryKB:       int64Env("COBBLE_SELFHEAL_BUILD_MEMORY_KB", 512*1024),
@@ -98,8 +113,10 @@ func ConfigFromEnv(agentArgs []string) (Config, error) {
 	return cfg, nil
 }
 
-// Validate checks the minimum paths required before starting an agent child.
-func (c Config) Validate() error {
+// Validate checks the minimum paths required before starting an agent child and
+// fills in safe defaults. It takes a pointer receiver so the defaults reach the
+// supervisor: previously the value receiver silently discarded them.
+func (c *Config) Validate() error {
 	if c.BinaryPath == "" || c.DBPath == "" || c.StatePath == "" {
 		return fmt.Errorf("selfheal: binary, db, and state paths are required")
 	}
@@ -109,8 +126,14 @@ func (c Config) Validate() error {
 	if c.MaxIncidents <= 0 {
 		c.MaxIncidents = 6
 	}
-	if c.MaxPatchRounds <= 0 {
-		c.MaxPatchRounds = 3
+	if c.MaxPatchRounds < 0 {
+		c.MaxPatchRounds = 0
+	}
+	if c.StartupGrace <= 0 {
+		c.StartupGrace = 5 * time.Second
+	}
+	if c.SignatureRepeatLimit <= 0 {
+		c.SignatureRepeatLimit = 3
 	}
 	return nil
 }

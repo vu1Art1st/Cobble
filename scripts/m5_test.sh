@@ -6,9 +6,9 @@ cd "$(dirname "$0")/.."
 
 GO="${GO:-}"
 if [ -z "$GO" ]; then
-  if command -v go >/dev/null 2>&1; then GO=go
-  elif [ -x "$HOME/.local/share/mise/installs/go/1.27.3/bin/go" ]; then
-    GO="$HOME/.local/share/mise/installs/go/1.27.3/bin/go"
+  # Prefer the bundled offline toolchain (tools/env.sh isolates it correctly).
+  if [ -x "$PWD/tools/bin/go" ]; then GO="$PWD/tools/bin/go"
+  elif command -v go >/dev/null 2>&1; then GO=go
   else echo "go not found" >&2; exit 1; fi
 fi
 command -v python3 >/dev/null || { echo "python3 not found" >&2; exit 1; }
@@ -77,8 +77,20 @@ sleep 3
 SELFHEAL_RSS_KB="$(ps -o rss= -p "$SUP_PID" | tr -d ' ')"
 echo "  self-heal supervisor RSS: ${SELFHEAL_RSS_KB}KB"
 [ "${SELFHEAL_RSS_KB:-999999}" -lt 51200 ] || { echo "self-heal RSS too high: ${SELFHEAL_RSS_KB}KB" >&2; kill "$SUP_PID" 2>/dev/null || true; exit 1; }
-# kill -9 the supervised cobble process (crash simulation)
-AGENT_PID="$(pgrep -P "$SUP_PID" 2>/dev/null | head -1 || true)"
+# kill -9 the supervised cobble process (crash simulation).
+# NOTE: deploy/run-native.sh execs start.sh, and start.sh backgrounds the
+# supervisor to keep a PID file, so the supervised agent is a *grandchild* of
+# this script. `pgrep -P "$SUP_PID"` would therefore return the supervisor
+# itself and kill -9 it, which never produces a recoverable incident. Select the
+# cobble process that is not running the `selfheal` supervisor subcommand.
+AGENT_PID=""
+for pid in $(pgrep -f "$BIN" 2>/dev/null || true); do
+  cmdline="$(tr '\0' ' ' < "/proc/$pid/cmdline" 2>/dev/null || true)"
+  case "$cmdline" in
+    *selfheal*) continue ;;
+    *"$BIN"*) AGENT_PID="$pid"; break ;;
+  esac
+done
 [ -n "$AGENT_PID" ] || { echo "supervised agent not found" >&2; kill "$SUP_PID"; exit 1; }
 kill -9 "$AGENT_PID"
 # Wait for the self-heal supervisor to create an incident and restart.

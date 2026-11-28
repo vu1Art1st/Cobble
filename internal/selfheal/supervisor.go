@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -103,6 +104,8 @@ func (s *Supervisor) Run(ctx context.Context) error {
 
 	incidents := 0
 	backoff := time.Second
+	lastSignature := ""
+	signatureRepeats := 0
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -129,11 +132,33 @@ func (s *Supervisor) Run(ctx context.Context) error {
 
 		incidents++
 		if incidents > s.cfg.MaxIncidents {
+			s.reportAgentFailure(out)
 			return fmt.Errorf("selfheal: incident budget exhausted after %d incidents", s.cfg.MaxIncidents)
 		}
 		s.logger.Warn("selfheal incident detected",
 			"kind", out.Kind, "exit_code", out.ExitCode,
 			"trigger", out.Trigger, "signature", out.Signature)
+
+		// A child that died before it ever wrote a heartbeat is failing during
+		// startup. Restarting cannot fix a configuration fault, so surface the
+		// child's own error instead of burying it in backoff retries.
+		if out.Kind == "startup_failure" && s.cfg.FailFastOnStartup {
+			s.reportAgentFailure(out)
+			return fmt.Errorf("selfheal: agent failed at startup (exit %d); not retrying", out.ExitCode)
+		}
+		// Repeating the exact same failure signature means the fault is
+		// permanent; retrying only delays the report.
+		if out.Signature == lastSignature {
+			signatureRepeats++
+		} else {
+			lastSignature, signatureRepeats = out.Signature, 1
+		}
+		if signatureRepeats >= s.cfg.SignatureRepeatLimit {
+			s.reportAgentFailure(out)
+			return fmt.Errorf("selfheal: identical failure signature %s repeated %d times; not retrying",
+				out.Signature, signatureRepeats)
+		}
+
 		if err := s.handleIncident(ctx, out); err != nil {
 			s.logger.Error("selfheal repair pipeline failed; falling back to restart", "err", err)
 		}
@@ -200,6 +225,13 @@ func (s *Supervisor) runChildOnce(ctx context.Context) (childOutcome, error) {
 			return childOutcome{}, ctx.Err()
 		case err := <-waitCh:
 			out := exitOutcome(cmd, err, lastHB, logPath)
+			// Exiting non-zero without ever writing a heartbeat means the child
+			// never reached its round loop: a startup fault, not a crash.
+			if out.Kind == "crash" && lastHBAt.IsZero() && time.Since(started) <= s.cfg.StartupGrace {
+				out.Kind = "startup_failure"
+				out.Trigger = fmt.Sprintf("agent exited with code %d before writing a heartbeat", out.ExitCode)
+				out.Signature = stableSignature("startup_failure", itoa(int64(out.ExitCode)))
+			}
 			return out, nil
 		case <-ticker.C:
 			st, readAt, ok := s.readHeartbeat(cmd.Process.Pid)
@@ -326,15 +358,11 @@ func (s *Supervisor) handleIncident(ctx context.Context, out childOutcome) error
 	}
 	if s.model == nil || !s.cfg.DiagnoseEnabled {
 		_ = s.board.UpdateSelfHealIncident(id, "unrepaired", "{}", string(contextJSON))
-		return fmt.Errorf("selfheal diagnosis disabled or model unavailable")
+		s.logger.Warn("selfheal diagnosis unavailable; restarting instead", "incident_id", id,
+			"diagnose_enabled", s.cfg.DiagnoseEnabled, "model_configured", s.model != nil)
+		return nil
 	}
-	patchRounds := s.cfg.MaxPatchRounds
-	remaining := time.Until(s.deadline)
-	if remaining < 5*time.Minute {
-		patchRounds = 0
-	} else if remaining < 15*time.Minute && patchRounds > 1 {
-		patchRounds = 1
-	}
+	patchRounds := repairBudgetFor(s.cfg.MaxPatchRounds, s.deadline, time.Now())
 	lastFailure := ""
 	for attempt := 1; attempt <= patchRounds; attempt++ {
 		diagnosis, usage, err := s.diagnose(ctx, id, contextText, lastFailure)
@@ -403,6 +431,70 @@ func terminateGroup(cmd *exec.Cmd, grace time.Duration) {
 	_ = syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL)
 }
 
+// repairBudgetFor returns how many patch attempts an incident may consume.
+//
+// A zero deadline means the round has not armed yet ("waiting for challenges"),
+// not that time has run out, so the full budget applies. Treating it as "no time
+// left" used to disable self-repair precisely when a startup fault needed it.
+func repairBudgetFor(maxPatchRounds int, deadline, now time.Time) int {
+	if deadline.IsZero() {
+		return maxPatchRounds
+	}
+	remaining := deadline.Sub(now)
+	if remaining < 5*time.Minute {
+		return 0
+	}
+	if remaining < 15*time.Minute && maxPatchRounds > 1 {
+		return 1
+	}
+	return maxPatchRounds
+}
+
+// reportAgentFailure surfaces the child's own error on the supervisor's log
+// stream. Without this the root cause stays hidden in the per-round agent log
+// while the operator only sees restart noise.
+func (s *Supervisor) reportAgentFailure(out childOutcome) {
+	s.logger.Error("agent failure detail",
+		"kind", out.Kind, "exit_code", out.ExitCode, "trigger", out.Trigger, "log", out.AgentLog)
+	for _, line := range tailLogLines(out.AgentLog, 5) {
+		s.logger.Error("agent output", "line", line)
+	}
+}
+
+// maxLogTailBytes bounds how much of a child log is read when reporting a
+// failure, so a runaway log cannot be pulled into memory.
+const maxLogTailBytes = 64 * 1024
+
+// tailLogLines returns up to n trailing non-empty lines of a log file.
+func tailLogLines(path string, n int) []string {
+	if path == "" || n <= 0 {
+		return nil
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil
+	}
+	defer file.Close()
+	if info, statErr := file.Stat(); statErr == nil && info.Size() > maxLogTailBytes {
+		if _, seekErr := file.Seek(info.Size()-maxLogTailBytes, io.SeekStart); seekErr != nil {
+			return nil
+		}
+	}
+	data, err := io.ReadAll(io.LimitReader(file, maxLogTailBytes))
+	if err != nil {
+		return nil
+	}
+	raw := strings.Split(strings.TrimRight(string(data), "\n"), "\n")
+	lines := make([]string, 0, n)
+	for i := len(raw) - 1; i >= 0 && len(lines) < n; i-- {
+		if strings.TrimSpace(raw[i]) == "" {
+			continue
+		}
+		lines = append([]string{raw[i]}, lines...)
+	}
+	return lines
+}
+
 func recoverOrphanedAgent(statePath, binaryPath string, logger *slog.Logger) error {
 	data, err := os.ReadFile(statePath)
 	if err != nil {
@@ -418,31 +510,46 @@ func recoverOrphanedAgent(statePath, binaryPath string, logger *slog.Logger) err
 	if err := syscall.Kill(st.Pid, 0); err != nil {
 		return nil // stale pid from a dead process
 	}
-	cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", st.Pid))
-	if err != nil {
+	// A live pid is not proof that it is ours: the recorded pid may have been
+	// recycled by an unrelated process. Never signal a process group we have not
+	// positively identified as a Cobble agent.
+	if !agentProcessMatches(st.Pid, binaryPath) {
+		logger.Warn("heartbeat pid is alive but does not belong to this agent", "pid", st.Pid)
 		return nil
 	}
-	args := strings.Split(string(cmdline), "\x00")
-	ours := false
-	for _, arg := range args {
-		if arg == binaryPath {
-			ours = true
-			break
-		}
-	}
-	if !ours {
-		pgid, pgErr := syscall.Getpgid(st.Pid)
-		if pgErr != nil || pgid != st.Pid {
-			logger.Warn("heartbeat pid is alive but does not belong to this agent", "pid", st.Pid)
-			return nil
-		}
-		logger.Warn("heartbeat pid exec'd but still owns the agent process group", "pid", st.Pid)
+	if pgid, pgErr := syscall.Getpgid(st.Pid); pgErr == nil && pgid == syscall.Getpgrp() {
+		logger.Warn("refusing to terminate the process group this supervisor belongs to", "pid", st.Pid, "pgid", pgid)
+		return nil
 	}
 	logger.Warn("terminating orphaned agent process group", "pid", st.Pid, "phase", st.Phase)
 	_ = syscall.Kill(-st.Pid, syscall.SIGTERM)
 	time.Sleep(2 * time.Second)
 	_ = syscall.Kill(-st.Pid, syscall.SIGKILL)
 	return nil
+}
+
+// agentProcessMatches reports whether pid really is the Cobble binary, so
+// stale-heartbeat recovery cannot signal an unrelated recycled pid.
+func agentProcessMatches(pid int, binaryPath string) bool {
+	// /proc/<pid>/exe is authoritative, but it is unreadable for processes owned
+	// by other users and reports " (deleted)" for replaced binaries.
+	if exe, err := os.Readlink(fmt.Sprintf("/proc/%d/exe", pid)); err == nil && exe != "" {
+		resolvedExe, exeErr := filepath.EvalSymlinks(exe)
+		resolvedWant, wantErr := filepath.EvalSymlinks(binaryPath)
+		if exeErr == nil && wantErr == nil && resolvedExe == resolvedWant {
+			return true
+		}
+	}
+	cmdline, err := os.ReadFile(fmt.Sprintf("/proc/%d/cmdline", pid))
+	if err != nil {
+		return false
+	}
+	for _, arg := range strings.Split(string(cmdline), "\x00") {
+		if arg == binaryPath {
+			return true
+		}
+	}
+	return false
 }
 
 func resolveDeadline(duration time.Duration, statePath string) (time.Time, error) {
