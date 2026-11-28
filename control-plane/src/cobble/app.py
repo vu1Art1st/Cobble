@@ -62,6 +62,7 @@ from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
 from cobble.context.planner import ContextPlanner
 from cobble.core.client import CoreProjectChallengeClient
+from cobble.core.secrets import CoreSecretClient
 from cobble.harness.prompt_state import PromptStateWriter
 from cobble.harness.session_mirror import SessionMirror
 from cobble.prompts import PromptRegistry
@@ -307,7 +308,10 @@ def create_app(
         core_events=core_event_projector,
         max_import_bytes=storage_settings.artifact_ingest_limit_bytes,
     )
-    configuration_service = ConfigurationService(database, events=workbench_event_log)
+    core_secret_client = CoreSecretClient.from_environment()
+    configuration_service = ConfigurationService(
+        database, events=workbench_event_log, core_secrets=core_secret_client
+    )
     report_runner = report_runner_override or DshReporterRunner(store.get_harness())
     report_service = ReportService(
         database,
@@ -322,6 +326,9 @@ def create_app(
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         migrations.apply_pending()
         database.ping()
+        # Phase 3B: move any legacy plaintext credentials into core and purge
+        # them. Idempotent: after the first run nothing is left to move.
+        configuration_service.migrate_plaintext_secrets()
         idempotency_service.purge_expired()
         tool_run_repository.interrupt_running()
         lease_repository.release_all()

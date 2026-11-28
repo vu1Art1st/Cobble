@@ -86,7 +86,7 @@ BFF-authored because they describe BFF-owned case and artifact work.
   rebuild `before == after`, `created=2` → renamed payload exits 1 with
   `{"error":{"code":"source_hash_conflict",…}}` and the stored row is unchanged.
 - `control-plane`: `mypy --strict src` → Success (132 files);
-  `pytest -q` → 203 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
+  `pytest -q` → 227 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
   this phase touches.
 - Core write protocol smoke (temp DB): `project.create` minted
   `prj_2f4beda6…` (revision 1) → `challenge.create` + `project.update` in one batch
@@ -170,15 +170,48 @@ Evidence:
   exit 1) → reference removed → delete. `grep` over the database file and the key
   file finds no plaintext; the key file is `0600`.
 
+### Done: the control plane was switched over
+
+- `configuration_resources` / `configuration_versions` gained `secret_refs_json`;
+  every create/update stores each secret leaf in core and keeps only
+  `{name, hint, version}`. `secret_json` is written `{}` and read only by the
+  migration.
+- Reads never decrypt: `credential_configured`, `credential_hint`,
+  `header_names` and `environment_key_names` come from the references. A probe
+  gets a resolved *copy* for one call via `with_resolved_secrets`.
+- Ownership is registered (`configuration:<resource_id>`), so core's delete
+  refusal names the configuration that still uses the secret.
+- A configuration rollback restores the earlier revision's references and rolls
+  the core secret back to the recorded version, so the credential itself returns.
+- `migrate_plaintext_secrets()` runs in the app lifespan: legacy plaintext (live
+  rows and version rows, with the append-only trigger recreated around the
+  rewrite) is moved into core and the columns emptied. `restore_plaintext_secrets()`
+  is the down path, and `plaintext_secret_state()` reports anything left in the
+  clear.
+
+Evidence: `tests/test_configuration_secrets.py` (9 tests) asserts that the value
+appears in no control-plane table (resources, versions and audit payloads are
+dumped and searched), that the API never returns it on any read path, that a probe
+receives it while the stored record stays empty, that rollback restores both the
+reference and the core value, that MCP responses list header *names* only, that
+the legacy migration purges both tables and leaves the credential usable, that the
+restore down path returns the value, that the immutability trigger is back after
+the version rewrite, and that the migration state and audit rows hold no value.
+
+### Found and fixed here
+
+`PATCH /model-profiles/{id}` with `api_key` stored the literal mask `**********`
+(pydantic's `SecretStr` dumps as the mask under `model_dump(mode="json")`), so a
+rotated credential was silently replaced by ten asterisks. Present since the
+baseline; caught by the new rollback test, which now reads the stored value back
+out of core. The route reads `request.api_key.get_secret_value()` instead.
+
 ### Not yet done in 3B
 
-1. Wire the control plane onto the store: typed client, `secret-set|get|list`
-   verbs behind the configuration API, and reference registration when a
-   configuration names a secret.
-2. Migrate `configuration_resources.secret_json` into core, then drop the column
-   (with a down path) and stop returning secrets from any BFF response.
-3. Redaction assertions across BFF logs, audit rows, SSE payloads, error
-   responses and test output.
+1. Drop `secret_json` from both tables once no field database needs the rollback
+   target (migration 0023, down path = `restore_plaintext_secrets()`).
+2. Deregister the owner reference when a configuration is deleted (that DELETE
+   endpoint lands with 3C).
 
 ## Phase 3C · Workbench product write APIs
 
@@ -200,10 +233,8 @@ idempotency middleware, and no `Deprecation`/`Sunset` schedule is published yet.
   through `wb-apply`, and the BFF's tables are a projection it rebuilds from a
   core export. What is *not* moved: artifact content and the `challenge_attachments`
   artifact links, plus Case records, all of which remain control-plane resources.
-- **Are secrets off plaintext SQLite?** **Core is ready; the BFF is not switched
-  over yet.** Core now has a real secret store (AES-256-GCM, master key separate
-  from the ciphertext, versions, rollback, reference checks, health) reachable
-  through `cobble secret-*`. The control plane still reads and writes
-  `configuration_resources.secret_json` in plaintext: wiring the BFF onto the
-  store, migrating that column and deleting it are the remaining 3B work, so the
-  old plaintext answer still holds for the BFF database.
+- **Are secrets off plaintext SQLite?** **Yes.** Model/MCP credentials go to
+  core's AES-256-GCM store and the BFF writes `secret_json = '{}'`; no serving
+  path reads it. Every write registers its owner, so core refuses to delete a
+  secret a configuration still uses. The legacy column is emptied by a startup
+  migration (with a restore down path) and is dropped in a later migration.

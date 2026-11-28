@@ -887,3 +887,40 @@ Error codes: `unknown_secret`, `secret_referenced` (the message names every
 owner), `master_key_invalid`, `secret_unreadable` (wrong key, truncated or
 corrupted ciphertext), `invalid_input`. None of them echo a value, and neither do
 successful metadata responses.
+
+**Control-plane side (Phase 3B, step 2).** The configuration API still accepts
+`api_key`, `headers` and `env` exactly as before, but the BFF now hands each leaf
+to core and keeps only a reference:
+
+```json
+{"api_key": {"name": "configuration.mdp_<id>.api_key", "hint": "-key", "version": 1},
+ "headers": {"Authorization": {"name": "configuration.mcp_<id>.headers.Authorization",
+                               "hint": "alue", "version": 1}}}
+```
+
+`secret_refs_json` holds that object on the resource row and on each version row;
+`secret_json` is written as `{}` and never read on a serving path. Responses are
+unchanged — `credential_configured`, `credential_hint`, `header_names` and
+`environment_key_names` now come from the references, so no value is decrypted to
+answer a read. A probe that genuinely needs a credential asks core for it inside
+`with_resolved_secrets`, which returns a copy for that one call.
+
+Each reference registers its owner (`configuration:<resource_id>`), so core
+refuses to delete a secret that a configuration still uses and names it. A
+configuration rollback restores the earlier revision's references *and* rolls the
+core secret back to the recorded version, so the credential itself returns.
+
+`migrate_plaintext_secrets()` runs at startup, moves any legacy `secret_json`
+plaintext into core (version rows included, with the immutability trigger
+recreated around the rewrite) and empties the columns; it is idempotent and
+records its state in `secret_plaintext_migrations`. `restore_plaintext_secrets()`
+is the down path: it writes the values back into `secret_json` from core for a
+build that predates the store. `plaintext_secret_state()` reports whether
+anything is still stored in the clear, and the column itself is dropped in a later
+migration once no database in the field needs the rollback target.
+
+**Fixed while wiring this up.** `PATCH /model-profiles/{id}` with `api_key` used
+to store the literal mask `**********`: `model_dump(mode="json")` renders a
+pydantic `SecretStr` as the mask, so the value never reached the database and a
+working credential was silently replaced. The route now reads
+`request.api_key.get_secret_value()` and excludes the field from the dump.

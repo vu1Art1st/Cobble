@@ -169,4 +169,6 @@ def core_database(monkeypatch: pytest.MonkeyPatch, work_tmp_path: Path) -> Path:
     database.parent.mkdir(parents=True, exist_ok=True)
     monkeypatch.setenv("COBBLE_DB", str(database))
     monkeypatch.setenv("COBBLE_BINARY", str(_CORE_BINARY))
+    # Never let a test create or read the developer's real master key.
+    monkeypatch.setenv("COBBLE_MASTER_KEY_FILE", str(work_tmp_path / "core" / "master.key"))
     return database
