@@ -495,6 +495,25 @@ show_tail() {
   tail -n 20 "$_tf" >&2 2>/dev/null || true
 }
 
+# wait_log_line <文件> <起始偏移> <子串> — wait until the bytes appended after the
+# offset contain the substring. A child that fails to bind never writes uvicorn's
+# "running" line, so this tells our own server apart from whoever already held the
+# port (that process's line sits before the offset).
+wait_log_line() {
+  local _lf="$1" _loff="$2" _lneedle="$3" _li=0 _lsaw=""
+  while [ "$_li" -lt "$WORKBENCH_READY_TIMEOUT" ]; do
+    if [ -f "$_lf" ]; then
+      _lsaw="$(tail -c "+$((_loff + 1))" "$_lf" 2>/dev/null || true)"
+      case "$_lsaw" in
+        *"$_lneedle"*) return 0 ;;
+      esac
+    fi
+    _li=$((_li + 1))
+    sleep 1
+  done
+  return 1
+}
+
 # start_detached <名称> <PID 文件> <日志文件> <工作目录> <身份匹配串> <命令...>
 start_detached() {
   local _name="$1" _dpf="$2" _dlf="$3" _dwd="$4" _dneedle="$5"
@@ -592,15 +611,47 @@ start_workbench() {
     build_frontend
   fi
 
+  # A successful probe is only evidence about the port, not about our child: an
+  # unrelated process already on the port answers the probe too, and that is how a
+  # stale control plane made an old backend look freshly started. Liveness is not
+  # enough either - a child that cannot bind is still alive for a moment while
+  # uvicorn tears down. Uvicorn writes its "running" line only after a successful
+  # bind, so this run's readiness is judged by the bytes appended to the log since
+  # the start, and the probe only confirms the app answers.
+  local ok=1 _cp_was_running=0 _cp_log_off=0
+  proc_alive_file "$CP_PID_FILE" "$CP_NEEDLE" && _cp_was_running=1
+  if [ -f "$CP_LOG_FILE" ]; then
+    _cp_log_off="$(wc -c < "$CP_LOG_FILE" 2>/dev/null | tr -d '[:space:]')"
+  fi
+  case "$_cp_log_off" in
+    ''|*[!0-9]*) _cp_log_off=0 ;;
+  esac
+
   start_detached "控制面" "$CP_PID_FILE" "$CP_LOG_FILE" "$CP_DIR" "$CP_NEEDLE" "${CP_CMD[@]}" \
     || die "控制面启动失败，请查看 $CP_LOG_FILE"
 
-  local ok=1
-  if wait_http "$CP_URL/api/v1/health"; then
+  if [ "$_cp_was_running" -eq 1 ]; then
+    # Reused an already running control plane: there is no new log line to wait for.
+    if wait_http "$CP_URL/api/v1/health"; then
+      echo "控制面就绪: $CP_URL/api/v1/health"
+    else
+      ok=0
+      echo "控制面未在 ${WORKBENCH_READY_TIMEOUT}s 内就绪" >&2
+      show_tail "$CP_LOG_FILE"
+    fi
+  elif wait_log_line "$CP_LOG_FILE" "$_cp_log_off" "Uvicorn running on $CP_URL" \
+    && wait_http "$CP_URL/api/v1/health"; then
     echo "控制面就绪: $CP_URL/api/v1/health"
   else
     ok=0
-    echo "控制面未在 ${WORKBENCH_READY_TIMEOUT}s 内就绪" >&2
+    if grep -q "address already in use" "$CP_LOG_FILE" 2>/dev/null; then
+      echo "控制面端口已被其它进程占用：$CP_URL 由那个进程应答，本次启动的控制面已退出。" >&2
+      echo "  换端口，或先停掉占用者（旧进程可能残留自上一个会话）:" >&2
+      echo "    ./start.sh workbench --port 18766      # 换端口后重试" >&2
+      echo "    ./start.sh stop                        # 停掉本仓库记录的进程" >&2
+    else
+      echo "控制面未在 ${WORKBENCH_READY_TIMEOUT}s 内就绪" >&2
+    fi
     show_tail "$CP_LOG_FILE"
   fi
 
@@ -621,16 +672,22 @@ start_workbench() {
     run_daemon selfheal run
   fi
 
-  echo
-  echo "工作台地址"
-  echo "  页面:  $PAGE_URL/    (hash 路由: #overview / #tools / #settings)"
-  echo "  接口:  $CP_URL/api/v1/"
-  echo "  日志:  $CP_LOG_FILE"
-  if [ "$WORKBENCH_DEV" -eq 1 ]; then
-    echo "         $FE_LOG_FILE"
+  # Never advertise the address of a workbench this run failed to bring up: the
+  # URL is answered by whoever already held the port, which is exactly the mistake
+  # the readiness check above exists to prevent.
+  if [ "$ok" -eq 1 ]; then
+    echo
+    echo "工作台地址"
+    echo "  页面:  $PAGE_URL/    (hash 路由: #overview / #tools / #settings)"
+    echo "  接口:  $CP_URL/api/v1/"
+    echo "  日志:  $CP_LOG_FILE"
+    if [ "$WORKBENCH_DEV" -eq 1 ]; then
+      echo "         $FE_LOG_FILE"
+    fi
+    echo "  停止:  ./start.sh stop"
+  else
+    return 1
   fi
-  echo "  停止:  ./start.sh stop"
-  [ "$ok" -eq 1 ] || return 1
   return 0
 }
 
