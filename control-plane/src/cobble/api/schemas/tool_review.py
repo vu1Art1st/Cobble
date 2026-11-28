@@ -124,6 +124,8 @@ class ApprovalDecisionRequest(BaseModel):
     decision: Literal["approved", "rejected"]
     actor: str = Field(min_length=1, max_length=128)
     reason: str = Field(min_length=1, max_length=4000)
+    # Required: the digest of the arguments the reviewer actually saw.
+    arguments_sha256: str = Field(min_length=64, max_length=64, pattern="^[0-9a-f]{64}$")
 
 
 class ToolRunRecordView(Protocol):

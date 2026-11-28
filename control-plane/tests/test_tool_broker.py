@@ -383,11 +383,13 @@ def test_r2_action_requires_single_use_approval(
     approval_id = pending.approval_id
     assert approval_id is not None
 
+    reviewed = context.approvals.get(approval_id)
     approved = context.approvals.decide(
         approval_id=approval_id,
         decision="approved",
         actor="local-operator",
         reason="Expected local CTF validation",
+        arguments_sha256=reviewed.arguments_sha256,
     )
     completed = context.broker.execute(request)
     replayed = context.broker.execute(request)
@@ -509,6 +511,7 @@ def test_completed_handler_can_retain_writer_lease(
         decision="approved",
         actor="local-operator",
         reason="Test retained session lease",
+        arguments_sha256=context.approvals.get(pending.approval_id).arguments_sha256,
     )
     completed = context.broker.execute(request)
 

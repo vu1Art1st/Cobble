@@ -86,7 +86,7 @@ BFF-authored because they describe BFF-owned case and artifact work.
   rebuild `before == after`, `created=2` → renamed payload exits 1 with
   `{"error":{"code":"source_hash_conflict",…}}` and the stored row is unchanged.
 - `control-plane`: `mypy --strict src` → Success (132 files);
-  `pytest -q` → 227 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
+  `pytest -q` → 231 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
   this phase touches.
 - Core write protocol smoke (temp DB): `project.create` minted
   `prj_2f4beda6…` (revision 1) → `challenge.create` + `project.update` in one batch
@@ -205,6 +205,42 @@ the version rewrite, and that the migration state and audit rows hold no value.
 rotated credential was silently replaced by ten asterisks. Present since the
 baseline; caught by the new rollback test, which now reads the stored value back
 out of core. The route reads `request.api_key.get_secret_value()` instead.
+
+## Phase 3C · Workbench product write APIs
+
+### Done
+
+- **Approval decisions bind to the reviewed arguments.** `POST
+  /api/v1/approvals/{id}/decision` now requires `arguments_sha256`; the digest is
+  compared inside the transaction that flips the status, so deciding by approval
+  id alone is impossible. Missing digest → `422`; wrong digest →
+  `409 approval.arguments_mismatch` with the approval left pending. The audit row
+  records the digest the reviewer was bound to.
+- **ToolDefinition catalog read.** `GET /api/v1/tool-definitions` returns native
+  actions from the checksum-locked catalog (`execution_allowed: true`, with risk,
+  lane, writer, idempotency, argument model and timeout) and discovered MCP tools
+  (`execution_allowed: false`, with schema digest, revision and allowlist status),
+  plus the catalog version and digest. Filters: `source`, `server_id`,
+  `allowlist_status`.
+
+Evidence: `tests/test_tool_definitions_api.py` (4 tests) checks the native list is
+unique, allowlisted and carries authorization metadata (`device.install` is a
+writer at `r2`, `case.status` is not a writer), that a discovered tool is listed as
+`pending` with `execution_allowed: false` and does not leak into the native list,
+that bad filter values are rejected, and that no server credential appears in the
+response. The approval binding is covered by the updated broker, control-plane,
+agent-turn and tool-call tests: one asserts a body without the digest is `422`,
+another that a wrong digest is `409 approval.arguments_mismatch`.
+
+### Not yet done in 3C
+
+1. Session create/update/detail; turn history and cancel.
+2. Task pause/resume/cancel/retry with `can_pause` / `can_resume` / `can_cancel`.
+3. CandidateFlag create/ground/reject; Submission create/list/detail.
+4. Settings read/write/version/audit.
+5. Configuration DELETE and default.
+6. Idempotency and revision coverage over the new writes, with the 3D
+   compatibility pass.
 
 ### Not yet done in 3B
 

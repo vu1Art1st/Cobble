@@ -27,6 +27,7 @@ from cobble.prompts import PromptRegistry
 from cobble.settings import EventStreamSettings, SettingsStore, StorageSettings
 from cobble.storage.usage import UsageLedgerRepository
 from cobble.tools.broker import ToolBroker
+from cobble.tools.catalog import ToolCatalog
 from cobble.tools.frida_sessions import FridaSessionManager
 from cobble.tools.frida_templates import FridaTemplateRegistry
 
@@ -92,6 +93,13 @@ def get_tool_broker(request: Request) -> ToolBroker:
 
     broker: ToolBroker = request.app.state.tool_broker
     return broker
+
+
+def get_tool_catalog(request: Request) -> ToolCatalog:
+    """Return the checksum-locked static tool catalog."""
+
+    catalog: ToolCatalog = request.app.state.tool_catalog
+    return catalog
 
 
 def get_audit_log(request: Request) -> AuditLog:

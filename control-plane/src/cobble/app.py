@@ -29,6 +29,7 @@ from cobble.api.routers.prompts import router as prompts_router
 from cobble.api.routers.reports import router as reports_router
 from cobble.api.routers.tasks import router as tasks_router
 from cobble.api.routers.tool_calls import router as tool_calls_router
+from cobble.api.routers.tool_definitions import router as tool_definitions_router
 from cobble.api.routers.tool_readiness import router as tool_readiness_router
 from cobble.api.routers.tool_review import router as tool_review_router
 from cobble.api.routers.usage import router as usage_router
@@ -348,6 +349,7 @@ def create_app(
         application.state.task_event_log = task_event_log
         application.state.evidence_catalog = evidence_catalog
         application.state.tool_broker = tool_broker
+        application.state.tool_catalog = tool_catalog
         application.state.tool_review = tool_review
         application.state.tool_readiness = tool_readiness
         application.state.audit_log = audit_log
@@ -397,6 +399,7 @@ def create_app(
     application.state.task_event_log = task_event_log
     application.state.evidence_catalog = evidence_catalog
     application.state.tool_broker = tool_broker
+    application.state.tool_catalog = tool_catalog
     application.state.tool_review = tool_review
     application.state.tool_readiness = tool_readiness
     application.state.audit_log = audit_log
@@ -432,6 +435,7 @@ def create_app(
     application.include_router(evidence_router)
     application.include_router(tool_calls_router)
     application.include_router(tool_review_router)
+    application.include_router(tool_definitions_router)
     application.include_router(tool_readiness_router)
     application.include_router(audit_router)
     application.include_router(harness_router)

@@ -809,8 +809,19 @@ def test_approval_auto_resumes_and_continues_pending_intents(
                 "decision": "approved",
                 "actor": "local-operator",
                 "reason": "Authorized local CTF install",
+                "arguments_sha256": pending["arguments_sha256"],
             },
         )
+        blind = client.post(
+            f"/api/v1/approvals/{pending['id']}/decision",
+            json={
+                "decision": "approved",
+                "actor": "local-operator",
+                "reason": "Decided without reading the arguments",
+            },
+        )
+        # Deciding by approval id alone is refused: the digest is required.
+        assert blind.status_code == 422
         intents = client.get(f"/api/v1/tasks/{task_id}/intents").json()["intents"]
         task = client.get(f"/api/v1/tasks/{task_id}").json()
         usage = client.get("/api/v1/usage/summary", params={"case_id": case_id}).json()
@@ -864,6 +875,7 @@ def test_approval_rejection_marks_intent_failed_without_worker_turn(
                 "decision": "rejected",
                 "actor": "local-operator",
                 "reason": "Install is not necessary",
+                "arguments_sha256": pending["arguments_sha256"],
             },
         )
         intents = client.get(f"/api/v1/tasks/{task_id}/intents").json()["intents"]

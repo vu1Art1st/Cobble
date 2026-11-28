@@ -36,14 +36,16 @@ class ToolReview:
         decision: str,
         actor: str,
         reason: str,
+        arguments_sha256: str,
     ) -> ApprovalRecord:
-        """Apply a local approval decision."""
+        """Apply a local approval decision bound to the reviewed arguments."""
 
         record = self._approvals.decide(
             approval_id=approval_id,
             decision=decision,
             actor=actor,
             reason=reason,
+            arguments_sha256=arguments_sha256,
         )
         if self._audit is not None:
             self._audit.append(
@@ -57,6 +59,7 @@ class ToolReview:
                     "action": record.action,
                     "status": record.status,
                     "reason": record.reason,
+                    "arguments_sha256": record.arguments_sha256,
                 },
             )
         return record

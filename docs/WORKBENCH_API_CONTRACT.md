@@ -924,3 +924,41 @@ to store the literal mask `**********`: `model_dump(mode="json")` renders a
 pydantic `SecretStr` as the mask, so the value never reached the database and a
 working credential was silently replaced. The route now reads
 `request.api_key.get_secret_value()` and excludes the field from the dump.
+
+### 13.3 Approval decisions and the ToolDefinition catalog (Phase 3C)
+
+**Deciding an approval binds to the reviewed arguments.** `POST
+/api/v1/approvals/{approval_id}/decision` requires the caller to echo the
+`arguments_sha256` of the approval it is deciding:
+
+```json
+{"decision": "approved", "actor": "local-operator", "reason": "Authorized install",
+ "arguments_sha256": "9f2c…<64 hex>"}
+```
+
+The digest is compared inside the same transaction that flips the status, so a
+decision can never be applied to a request whose arguments moved after they were
+shown. Failures are explicit: a body without `arguments_sha256` is `422`, and a
+digest that does not match the stored one is `409 approval.arguments_mismatch`
+with the approval left pending. The decision is audited with the digest it was
+bound to.
+
+**`GET /api/v1/tool-definitions`** lists everything the workbench can see, from
+both sources, in one collection:
+
+| Field | Native | Discovered MCP |
+| --- | --- | --- |
+| `source` | `native` | `mcp` |
+| `id` | `native.<namespace>.<action>` | `mcp_tool_definitions.id` |
+| `namespace` / `category` | capability namespace | `server_id` / `mcp` |
+| `risk`, `lane`, `writer`, `idempotent`, `arguments_model`, `timeout_ms` | from the locked catalog | absent (`null`); `risk` is `r0` |
+| `description`, `schema_sha256`, `revision` | absent / `null` | from discovery |
+| `allowlist_status` | `approved` | `pending`/`approved`/`rejected` |
+| `execution_allowed` | `true` | always `false` |
+
+The response also carries `catalog_version` and `catalog_sha256` so a client can
+tell which catalog it is reading. Filters: `source=native|mcp`, `server_id`, and
+`allowlist_status`. Because native actions are always allowlisted and have no
+server, `server_id` or an `allowlist_status` other than `approved` narrows the
+result to discovered MCP tools. Listing is metadata only — no credential value
+from a server configuration appears in the response.

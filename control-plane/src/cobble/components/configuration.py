@@ -42,6 +42,21 @@ _RESOURCE_PREFIX = {
 
 
 @dataclass(frozen=True, slots=True)
+class McpToolDefinition:
+    """One discovered MCP tool definition awaiting review."""
+
+    id: str
+    server_id: str
+    revision: int
+    tool_name: str
+    description: str
+    schema_sha256: str
+    allowlist_status: str
+    execution_allowed: bool
+    updated_at: str
+
+
+@dataclass(frozen=True, slots=True)
 class ConfigurationRecord:
     id: str
     kind: str
@@ -858,6 +873,49 @@ class ConfigurationService:
 
     def credential_configured(self, record: ConfigurationRecord) -> bool:
         return bool(refs_from_json(record.secret_refs))
+
+    def list_tool_definitions(
+        self,
+        *,
+        server_id: str | None = None,
+        allowlist_status: str | None = None,
+    ) -> list[McpToolDefinition]:
+        """List discovered MCP tool definitions, newest revision per tool."""
+
+        conditions: list[str] = []
+        parameters: list[object] = []
+        if server_id is not None:
+            conditions.append("server_id = ?")
+            parameters.append(server_id)
+        if allowlist_status is not None:
+            conditions.append("allowlist_status = ?")
+            parameters.append(allowlist_status)
+        where = f"WHERE {' AND '.join(conditions)}" if conditions else ""
+        with self._database.connect() as connection:
+            rows = connection.execute(
+                f"""
+                SELECT id, server_id, revision, tool_name, description, schema_sha256,
+                       allowlist_status, execution_allowed, updated_at
+                FROM mcp_tool_definitions
+                {where}
+                ORDER BY server_id, tool_name
+                """,
+                tuple(parameters),
+            ).fetchall()
+        return [
+            McpToolDefinition(
+                id=str(row["id"]),
+                server_id=str(row["server_id"]),
+                revision=int(row["revision"]),
+                tool_name=str(row["tool_name"]),
+                description=str(row["description"]),
+                schema_sha256=str(row["schema_sha256"]),
+                allowlist_status=str(row["allowlist_status"]),
+                execution_allowed=bool(row["execution_allowed"]),
+                updated_at=str(row["updated_at"]),
+            )
+            for row in rows
+        ]
 
     def secret_key_names(self, record: ConfigurationRecord, field: str) -> list[str]:
         """List stored key names for a nested secret field, never its values."""

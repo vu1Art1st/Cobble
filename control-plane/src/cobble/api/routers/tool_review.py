@@ -52,6 +52,7 @@ def decide_approval(
         decision=request.decision,
         actor=request.actor,
         reason=request.reason,
+        arguments_sha256=request.arguments_sha256,
     )
     orchestrator.resume_for_run(
         run_id=record.run_id,
