@@ -9,14 +9,10 @@ authoring Project/Challenge facts themselves.
 
 from __future__ import annotations
 
-import json
-import os
-import subprocess
-import tempfile
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Literal, NoReturn, cast
 
+from cobble.core.runner import DEFAULT_BINARY, DEFAULT_DB_PATH, CoreRunner
 from cobble.errors import (
     ConflictError,
     InvalidRequestError,
@@ -24,11 +20,9 @@ from cobble.errors import (
     StorageError,
 )
 
-Environment = Literal["production", "test"]
+__all__ = ["DEFAULT_BINARY", "DEFAULT_DB_PATH", "CoreProjectChallengeClient", "Environment"]
 
-_REPO_ROOT = Path(__file__).resolve().parents[4]
-DEFAULT_BINARY = _REPO_ROOT / "bin" / "cobble"
-DEFAULT_DB_PATH = _REPO_ROOT / "var" / "data" / "cobble.db"
+Environment = Literal["production", "test"]
 
 _SCHEMA_CONFLICT_HINT = (
     "Core keeps the stored row. Re-import the original payload, or use a new "
@@ -67,25 +61,23 @@ def _raise_core_error(code: str, message: str) -> NoReturn:
 
 
 @dataclass(frozen=True, slots=True)
-class CoreProjectChallengeClient:
+class CoreProjectChallengeClient(CoreRunner):
     """Invoke the Cobble core Project/Challenge domain verbs."""
-
-    binary: Path
-    db_path: Path
-    timeout_seconds: float = 60.0
 
     @classmethod
     def from_environment(cls) -> CoreProjectChallengeClient:
         """Resolve the core binary and database from the process environment."""
 
-        binary = Path(os.environ.get("COBBLE_BINARY", str(DEFAULT_BINARY)))
-        db_path = Path(os.environ.get("COBBLE_DB", str(DEFAULT_DB_PATH)))
-        return cls(binary=binary, db_path=db_path)
+        resolved = CoreRunner.from_environment()
+        return cls(binary=resolved.binary, db_path=resolved.db_path)
+
+    def _map_error(self, code: str, message: str) -> NoReturn:
+        _raise_core_error(code, message)
 
     def status(self, environment: Environment) -> dict[str, int]:
         """Return per-table projection counts."""
 
-        payload = self._run("wb-status", environment)
+        payload = self._run("wb-status", environment=environment)
         counts = payload.get("counts")
         if not isinstance(counts, dict):
             raise StorageError("Cobble core did not return projection counts")
@@ -99,7 +91,7 @@ class CoreProjectChallengeClient:
     def export(self, environment: Environment) -> dict[str, object]:
         """Return the full replayable domain export of one environment."""
 
-        return self._run("wb-export", environment)
+        return self._run("wb-export", environment=environment)
 
     def import_payload(
         self, environment: Environment, payload: dict[str, object]
@@ -110,12 +102,12 @@ class CoreProjectChallengeClient:
         whose ``source_hash`` differs from the stored row is refused.
         """
 
-        return self._run_with_payload("wb-import", environment, payload)
+        return self._run_with_payload("wb-import", payload, environment=environment)
 
     def rebuild(self, environment: Environment, payload: dict[str, object]) -> dict[str, object]:
         """Delete the projection and replay a full export, reporting before/after."""
 
-        return self._run_with_payload("wb-rebuild", environment, payload)
+        return self._run_with_payload("wb-rebuild", payload, environment=environment)
 
     def events(
         self, environment: Environment, *, after_seq: int = 0, limit: int = 500
@@ -124,7 +116,7 @@ class CoreProjectChallengeClient:
 
         payload = self._run(
             "wb-events",
-            environment,
+            environment=environment,
             extra=("--since", str(after_seq), "--limit", str(limit)),
         )
         events = payload.get("events")
@@ -145,86 +137,6 @@ class CoreProjectChallengeClient:
         earlier operation stays committed.
         """
 
-        return self._run_with_payload("wb-apply", environment, {"operations": operations})
-
-    def _run_with_payload(
-        self, verb: str, environment: Environment, payload: dict[str, object]
-    ) -> dict[str, object]:
-        handle = tempfile.NamedTemporaryFile(  # noqa: SIM115 - closed in finally
-            "w", suffix=".json", prefix="cobble-wb-", delete=False, encoding="utf-8"
-        )
-        path = Path(handle.name)
-        try:
-            with handle:
-                json.dump(payload, handle, ensure_ascii=False)
-            return self._run(verb, environment, source=path)
-        finally:
-            path.unlink(missing_ok=True)
-
-    def _run(
-        self,
-        verb: str,
-        environment: Environment,
-        *,
-        source: Path | None = None,
-        extra: tuple[str, ...] = (),
-    ) -> dict[str, object]:
-        if not self.binary.exists():
-            raise StorageError(
-                f"Cobble core binary not found at {self.binary}",
-                hint="Build it with ./start.sh build (or `go build ./cmd/cobble`).",
-            )
-        command = [str(self.binary), "-db", str(self.db_path), verb, "--environment", environment]
-        if source is not None:
-            command += ["--file", str(source)]
-        command += list(extra)
-        try:
-            completed = subprocess.run(
-                command,
-                capture_output=True,
-                text=True,
-                timeout=self.timeout_seconds,
-                check=False,
-            )
-        except subprocess.TimeoutExpired as exc:
-            raise StorageError(
-                f"Cobble core {verb} timed out after {self.timeout_seconds:g}s"
-            ) from exc
-        except OSError as exc:
-            raise StorageError(f"Cobble core {verb} could not start: {exc}") from exc
-        if completed.returncode != 0:
-            self._raise_failure(completed.stderr, completed.returncode, verb)
-        try:
-            decoded = json.loads(completed.stdout)
-        except json.JSONDecodeError as exc:
-            raise StorageError(
-                f"Cobble core {verb} returned malformed JSON",
-                hint=completed.stdout.strip()[:200] or None,
-            ) from exc
-        if not isinstance(decoded, dict):
-            raise StorageError(f"Cobble core {verb} returned a non-object payload")
-        return cast(dict[str, object], decoded)
-
-    @staticmethod
-    def _raise_failure(stderr: str, returncode: int, verb: str) -> None:
-        for line in reversed(stderr.splitlines()):
-            candidate = line.strip()
-            if not candidate.startswith("{"):
-                continue
-            try:
-                envelope = json.loads(candidate)
-            except json.JSONDecodeError:
-                continue
-            if not isinstance(envelope, dict):
-                continue
-            error = cast(dict[str, object], envelope).get("error")
-            if isinstance(error, dict):
-                details = cast(dict[str, object], error)
-                _raise_core_error(
-                    str(details.get("code", "workbench_error")),
-                    str(details.get("message", "cobble core rejected the request")),
-                )
-        raise StorageError(
-            f"Cobble core {verb} exited with status {returncode}",
-            hint=stderr.strip()[:200] or None,
+        return self._run_with_payload(
+            "wb-apply", {"operations": operations}, environment=environment
         )
