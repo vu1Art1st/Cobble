@@ -7,6 +7,7 @@ from cobble.components.agent_turn import AgentTurnCoordinator
 from cobble.components.artifact_catalog import ArtifactCatalog
 from cobble.components.audit_log import AuditLog
 from cobble.components.case_catalog import CaseCatalog
+from cobble.components.challenge_flags import ChallengeFlagService
 from cobble.components.configuration import ConfigurationService
 from cobble.components.evidence_catalog import EvidenceCatalog
 from cobble.components.harness_control import HarnessControl
@@ -68,6 +69,13 @@ def get_task_execution_journal(request: Request) -> TaskExecutionJournal:
 
     journal: TaskExecutionJournal = request.app.state.task_execution_journal
     return journal
+
+
+def get_challenge_flag_service(request: Request) -> ChallengeFlagService:
+    """Return the read-only view of core's flag ledger."""
+
+    service: ChallengeFlagService = request.app.state.challenge_flag_service
+    return service
 
 
 def get_workbench_session_service(request: Request) -> WorkbenchSessionService:

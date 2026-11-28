@@ -127,6 +127,18 @@ class CoreProjectChallengeClient(CoreRunner):
             raise StorageError("Cobble core returned a malformed event cursor")
         return [dict(item) for item in events], next_cursor
 
+    def candidates(self, challenge_id: str, *, limit: int = 200) -> dict[str, object]:
+        """Read one challenge's flag ledger: candidates, derivations, submissions.
+
+        Cobble core owns these rows. The BFF reads them verbatim and never
+        persists a second copy.
+        """
+
+        return self._run(
+            "wb-candidates",
+            extra=("--challenge", challenge_id, "--limit", str(limit)),
+        )
+
     def apply(
         self, environment: Environment, operations: list[dict[str, object]]
     ) -> dict[str, object]:

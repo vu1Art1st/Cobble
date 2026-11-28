@@ -68,6 +68,10 @@ type Store interface {
 	UpsertWorkbenchCaseScope(blackboard.WorkbenchCaseScope) error
 	ListWorkbenchCaseScopes(challengeID string) ([]blackboard.WorkbenchCaseScope, error)
 
+	ListFlagCandidates(challengeID string, limit int) ([]blackboard.FlagCandidate, error)
+	ListFlagDerivationsByCandidate(candidateID int64, limit int) ([]blackboard.FlagDerivation, error)
+	ListSubmissions(challengeID string, limit int) ([]blackboard.Submission, error)
+
 	AppendDomainEvent(blackboard.DomainEvent) (blackboard.DomainEvent, error)
 	ListDomainEvents(afterSeq int64, limit int) ([]blackboard.DomainEvent, error)
 	ProjectionCounts(environment string) (map[string]int64, error)

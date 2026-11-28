@@ -1073,3 +1073,37 @@ turn's failure.
 The Session **list** remains `GET /api/v1/workbench/sessions` (environment-scoped
 product view). Detail and rename sit on the contract path `/sessions/{id}`;
 unifying the list path is a 3D cleanup item.
+
+### 13.7 Flag ledger: CandidateFlag and Submission (Phase 3C)
+
+Cobble core already owns candidate flags, their grounding derivations and the
+submission ledger; the workbench only reads them:
+
+| Endpoint | Returns |
+| --- | --- |
+| `GET /api/v1/challenges/{challenge_id}/candidates` | candidates + derivations + submissions (`limit` ≤ 500) |
+
+Core grew one read verb for this, `cobble wb-candidates --challenge <id>
+[--limit N]`, returning `{challenge_id, candidates[], submissions[]}` where each
+candidate carries its `derivations[]`. The BFF calls it through the same typed
+core client as Project/Challenge and **persists nothing** — there is exactly one
+writer for these facts.
+
+The Challenge is resolved in the BFF projection first, so an unknown or
+unimported Challenge is a `404`, not a silently empty ledger. A Challenge core
+knows but that has no candidates yet returns empty lists, never nulls.
+
+Identifiers stay core's integer `id` values rather than `flag_`-prefixed strings:
+core keys these rows by `INTEGER PRIMARY KEY AUTOINCREMENT`, and minting a
+parallel string id in the BFF would create a second identity for the same row.
+The contract's prefix vocabulary applies to entities core keys by string.
+
+Flag literals are returned verbatim. This is the operator-facing workbench read
+and a candidate the operator cannot read is one they cannot submit; the core
+**event** stream still carries only the flag hash.
+
+Not implemented in 3C: creating, grounding or rejecting a candidate from the
+workbench. Grounding requires core's replay provider and the orchestrator's
+verification path, so a BFF write endpoint would either duplicate that logic or
+fake a verdict. Those writes stay with the runtime until a core-side verb exists
+that performs verification and reports the real outcome.

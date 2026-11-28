@@ -15,6 +15,7 @@ from cobble.api.routers.agent_turns import router as agent_turns_router
 from cobble.api.routers.artifacts import router as artifacts_router
 from cobble.api.routers.audit import router as audit_router
 from cobble.api.routers.cases import router as cases_router
+from cobble.api.routers.challenge_flags import router as challenge_flags_router
 from cobble.api.routers.configuration import router as configuration_router
 from cobble.api.routers.context import router as context_router
 from cobble.api.routers.context_policy import router as context_policy_router
@@ -42,6 +43,7 @@ from cobble.components.agent_turn import AgentTurnCoordinator
 from cobble.components.artifact_catalog import ArtifactCatalog
 from cobble.components.audit_log import AuditLog
 from cobble.components.case_catalog import CaseCatalog
+from cobble.components.challenge_flags import ChallengeFlagService
 from cobble.components.configuration import ConfigurationService
 from cobble.components.evidence_catalog import EvidenceCatalog
 from cobble.components.harness_control import HarnessControl
@@ -314,14 +316,19 @@ def create_app(
         events=workbench_event_repository,
         cursors=CoreEventCursorRepository(database),
     )
+    project_challenge_repository = ProjectChallengeRepository(database)
     project_challenge_service = ProjectChallengeService(
-        repository=ProjectChallengeRepository(database),
+        repository=project_challenge_repository,
         cases=case_catalog,
         artifacts=artifact_store,
         events=workbench_event_log,
         core=core_client,
         core_events=core_event_projector,
         max_import_bytes=storage_settings.artifact_ingest_limit_bytes,
+    )
+    challenge_flag_service = ChallengeFlagService(
+        core=core_client,
+        challenges=project_challenge_repository,
     )
     core_secret_client = CoreSecretClient.from_environment()
     configuration_service = ConfigurationService(
@@ -363,6 +370,7 @@ def create_app(
         application.state.task_event_log = task_event_log
         application.state.workbench_turn_repository = workbench_turn_repository
         application.state.workbench_session_service = workbench_session_service
+        application.state.challenge_flag_service = challenge_flag_service
         application.state.task_execution_journal = task_execution_journal
         application.state.evidence_catalog = evidence_catalog
         application.state.tool_broker = tool_broker
@@ -416,6 +424,7 @@ def create_app(
     application.state.task_event_log = task_event_log
     application.state.workbench_turn_repository = workbench_turn_repository
     application.state.workbench_session_service = workbench_session_service
+    application.state.challenge_flag_service = challenge_flag_service
     application.state.task_execution_journal = task_execution_journal
     application.state.evidence_catalog = evidence_catalog
     application.state.tool_broker = tool_broker
@@ -448,6 +457,7 @@ def create_app(
     application.include_router(context_policy_router)
     application.include_router(context_router)
     application.include_router(tasks_router)
+    application.include_router(challenge_flags_router)
     application.include_router(sessions_router)
     application.include_router(turns_router)
     application.include_router(agent_turns_router)

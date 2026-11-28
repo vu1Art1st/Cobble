@@ -76,4 +76,4 @@ Verified outcomes:
 
 Artifacts: `var/evidence/frontend/playwright-phase2/` (gitignored runtime output).
 
-- Turn history is available (`GET /tasks/{id}/turns`, `GET /sessions/{id}/turns`, `GET /turns/{id}`, `GET /turns/{id}/messages`), and the turn endpoint returns `turn_id`; turn **cancel** is not yet available; Session detail (`GET /sessions/{id}`) and renaming (`PATCH /sessions/{id}`, title only) are available.
+- Turn history is available (`GET /tasks/{id}/turns`, `GET /sessions/{id}/turns`, `GET /turns/{id}`, `GET /turns/{id}/messages`), and the turn endpoint returns `turn_id`; turn **cancel** is not yet available; Session detail (`GET /sessions/{id}`) and renaming (`PATCH /sessions/{id}`, title only) are available, and the Challenge flag ledger is readable at `GET /challenges/{id}/candidates`. Creating, grounding or rejecting a candidate and creating a submission stay with the runtime.

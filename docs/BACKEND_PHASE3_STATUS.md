@@ -86,7 +86,7 @@ BFF-authored because they describe BFF-owned case and artifact work.
   rebuild `before == after`, `created=2` → renamed payload exits 1 with
   `{"error":{"code":"source_hash_conflict",…}}` and the stored row is unchanged.
 - `control-plane`: `mypy --strict src` → Success (132 files);
-  `pytest -q` → 250 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
+  `pytest -q` → 261 passed (exit 0, no failures); `ruff check`/`ruff format --check` clean on every file
   this phase touches.
 - Core write protocol smoke (temp DB): `project.create` minted
   `prj_2f4beda6…` (revision 1) → `challenge.create` + `project.update` in one batch
@@ -224,6 +224,11 @@ out of core. The route reads `request.api_key.get_secret_value()` instead.
   double-apply. Each applied action records its own timeline event and audit row.
   The state machine gained `cancelled` as a target from every non-terminal state
   and an explicit retry path from `failed` / `cancelled` back to `planning`.
+- **Flag ledger (CandidateFlag/Submission).** Core gained one read verb
+  (`wb-candidates`) and the BFF exposes `GET
+  /challenges/{id}/candidates` returning core's candidates, their grounding
+  derivations and the submission ledger, typed and never persisted. Unknown
+  challenges 404 from the BFF projection before core is called.
 - **Session detail and title.** `GET /sessions/{id}` composes identity, status,
   case scope, turn aggregates (`turn_count`, `last_turn_id`, last status/reason,
   last error) and LLM usage aggregates from the runtime's own records;
@@ -305,7 +310,9 @@ before the Session/Turn endpoints are advertised to the frontend.
    the serialization lock, so cancelling means interrupting the run and letting
    the coordinator settle the turn as `cancelled` — the storage already refuses
    to rewrite a settled turn, so the ordering is safe either way.
-2. CandidateFlag create/ground/reject; Submission create/list/detail.
+2. CandidateFlag create/ground/reject and Submission create. Grounding needs
+   core's replay provider and the orchestrator verification path, so a BFF write
+   endpoint would duplicate that logic or fake a verdict; reads are done.
 3. Settings read/write/version/audit.
 5. Idempotency and revision coverage over the new writes, with the 3D
    compatibility pass. (The idempotency middleware already covers every mutation

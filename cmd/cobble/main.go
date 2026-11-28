@@ -208,7 +208,7 @@ func main() {
 			}
 		}
 
-	case "wb-status", "wb-export", "wb-import", "wb-rebuild", "wb-apply", "wb-events":
+	case "wb-status", "wb-export", "wb-import", "wb-rebuild", "wb-apply", "wb-events", "wb-candidates":
 		if err := runWorkbenchCommand(fs, bb); err != nil {
 			writeWorkbenchError(err)
 			os.Exit(1)
@@ -919,7 +919,8 @@ func runWorkbenchCommand(fs *flag.FlagSet, bb *blackboard.Blackboard) error {
 	environment := sub.String("environment", envOr("COBBLE_ENVIRONMENT", "production"), "production or test")
 	file := sub.String("file", "", "JSON export or bundle path (wb-import/wb-rebuild)")
 	since := sub.Int64("since", 0, "read core domain events after this sequence (wb-events)")
-	limit := sub.Int("limit", 500, "maximum events to read (wb-events)")
+	limit := sub.Int("limit", 500, "maximum events to read (wb-events, wb-candidates)")
+	challenge := sub.String("challenge", "", "challenge id (wb-candidates)")
 	if err := sub.Parse(fs.Args()[1:]); err != nil {
 		return err
 	}
@@ -947,6 +948,13 @@ func runWorkbenchCommand(fs *flag.FlagSet, bb *blackboard.Blackboard) error {
 		return printJSON(map[string]any{
 			"environment": *environment, "events": views, "next": next,
 		})
+
+	case "wb-candidates":
+		ledger, err := service.Candidates(*challenge, *limit)
+		if err != nil {
+			return err
+		}
+		return printJSON(ledger)
 
 	case "wb-apply":
 		if strings.TrimSpace(*file) == "" {
