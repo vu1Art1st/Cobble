@@ -63,9 +63,7 @@ class CoreRunner:
         # the BFF holds as secret references; it travels in the child environment
         # rather than in argv so it never appears in `ps`.
         child_environment = (
-            None
-            if process_environment is None
-            else {**os.environ, **process_environment}
+            None if process_environment is None else {**os.environ, **process_environment}
         )
         try:
             completed = subprocess.run(

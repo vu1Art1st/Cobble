@@ -10,6 +10,7 @@ authoring Project/Challenge facts themselves.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Literal, NoReturn, cast
 
@@ -62,7 +63,10 @@ def _raise_core_error(code: str, message: str) -> NoReturn:
             raise InvalidRequestError(
                 code="candidate.source_required",
                 message=message,
-                hint="Name the fact id the literal was derived from; a candidate without provenance is a guess.",
+                hint=(
+                    "Name the fact id the literal was derived from; "
+                    "a candidate without provenance is a guess."
+                ),
             )
         case "candidate_not_grounded":
             raise ConflictError(code="candidate.not_grounded", message=message)
@@ -75,8 +79,7 @@ def _raise_core_error(code: str, message: str) -> NoReturn:
         case "mcp.unreachable":
             raise DependencyError(
                 code="mcp.unreachable",
-                message=message
-                + " — the MCP server process could not be started",
+                message=message + " — the MCP server process could not be started",
             )
         case "mcp.protocol_incompatible":
             raise DependencyError(
@@ -248,7 +251,7 @@ class CoreProjectChallengeClient(CoreRunner):
         *,
         command: tuple[str, ...],
         tool: str,
-        arguments: dict[str, object],
+        arguments: Mapping[str, object],
         timeout_seconds: float,
         environment_variables: dict[str, str] | None = None,
     ) -> dict[str, object]:

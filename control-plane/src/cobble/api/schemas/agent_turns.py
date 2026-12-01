@@ -60,7 +60,7 @@ class AgentTurnResponse(BaseModel):
     usage_complete: bool
 
     @classmethod
-    def from_result(cls, result: AgentTurnResult) -> "AgentTurnResponse":
+    def from_result(cls, result: AgentTurnResult) -> AgentTurnResponse:
         """Project the coordinator result without Prompt or evidence bodies."""
 
         plan = result.plan
@@ -119,7 +119,7 @@ class TaskCheckpointResponse(BaseModel):
     created_at: str
 
     @classmethod
-    def from_record(cls, record: TaskCheckpointRecord) -> "TaskCheckpointResponse":
+    def from_record(cls, record: TaskCheckpointRecord) -> TaskCheckpointResponse:
         """Project a checkpoint without Prompt or evidence bodies."""
 
         return cls(
@@ -162,7 +162,7 @@ class TaskRecoveryResponse(BaseModel):
         cls,
         task: TaskRecord,
         checkpoint: TaskCheckpointRecord | None,
-    ) -> "TaskRecoveryResponse":
+    ) -> TaskRecoveryResponse:
         """Project a recovered task and optional checkpoint."""
 
         return cls(

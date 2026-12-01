@@ -126,7 +126,9 @@ def release(connection: sqlite3.Connection, *, report_id: str, holder: str) -> b
     return cursor.rowcount == 1
 
 
-def expired(connection: sqlite3.Connection, *, now: str, limit: int = 200) -> tuple[ReportLease, ...]:
+def expired(
+    connection: sqlite3.Connection, *, now: str, limit: int = 200
+) -> tuple[ReportLease, ...]:
     """List leases whose owner is gone, oldest expiry first."""
 
     rows = connection.execute(

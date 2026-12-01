@@ -1,11 +1,12 @@
 """Versioned backend resources for models, MCP servers, and agents."""
 
 import json
+import logging
 import sqlite3
 from dataclasses import dataclass, replace
 from hashlib import sha256
 from time import perf_counter
-from typing import cast
+from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from pydantic import JsonValue
@@ -32,6 +33,11 @@ from cobble.errors import (
 from cobble.storage.database import SqliteDatabase
 from cobble.storage.json_values import JsonObject, decode_json_object, encode_json_object
 from cobble.storage.values import utc_now_text
+
+if TYPE_CHECKING:
+    from cobble.components.audit_log import AuditLog
+
+_LOGGER = logging.getLogger(__name__)
 
 _VERSION_IMMUTABILITY_TRIGGER = """
 CREATE TRIGGER configuration_versions_reject_update
@@ -1032,7 +1038,7 @@ class ConfigurationService:
                 raise ConflictError(
                     code="mcp_tool.revision_mismatch",
                     message="The MCP tool definition changed since it was reviewed",
-                    hint=f'If-Match must equal {actual_etag}',
+                    hint=f"If-Match must equal {actual_etag}",
                 )
             if current.allowlist_status != "pending":
                 if current.allowlist_status == decision:
@@ -1199,12 +1205,12 @@ class ConfigurationService:
         if self._core_secrets is None:
             return {}
         values: dict[str, str] = {}
-        for reference in refs_from_json(server.secret_refs).values():
-            if not reference.startswith("environment."):
+        for path, reference in refs_from_json(server.secret_refs).items():
+            if not path.startswith("environment."):
                 continue
-            name = reference.split(".", 1)[1]
+            name = path.split(".", 1)[1]
             try:
-                values[name] = self._core_secrets.get_secret(reference)
+                values[name] = self._core_secrets.get_secret(reference.name)
             except CairnError:
                 continue
         return values
@@ -1229,9 +1235,7 @@ class ConfigurationService:
         }
         if self._audit is not None:
             try:
-                self._audit.append_global(
-                    kind=f"mcp_tool.{decision}", actor=actor, payload=payload
-                )
+                self._audit.append_global(kind=f"mcp_tool.{decision}", actor=actor, payload=payload)
             except CairnError:
                 _LOGGER.exception(
                     "MCP tool decision could not be audited definition_id=%s",

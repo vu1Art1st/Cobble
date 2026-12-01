@@ -165,7 +165,7 @@ class AuditRepository:
                 return _failed_verification(events, event.seq, "previous_hash_mismatch")
             try:
                 payload_json, payload_sha256 = encode_json_object(event.payload)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 return _failed_verification(events, event.seq, "payload_invalid")
             del payload_json
             if payload_sha256 != event.payload_sha256:
@@ -377,12 +377,10 @@ class GlobalAuditRepository:
             if event.seq != expected_seq:
                 return _failed_global_verification(events, expected_seq, "sequence_gap")
             if event.prev_hash != previous_hash:
-                return _failed_global_verification(
-                    events, event.seq, "previous_hash_mismatch"
-                )
+                return _failed_global_verification(events, event.seq, "previous_hash_mismatch")
             try:
                 _, payload_sha256 = encode_json_object(event.payload)
-            except (TypeError, ValueError):
+            except TypeError, ValueError:
                 return _failed_global_verification(events, event.seq, "payload_invalid")
             if payload_sha256 != event.payload_sha256:
                 return _failed_global_verification(events, event.seq, "payload_hash_mismatch")

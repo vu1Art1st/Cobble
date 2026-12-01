@@ -9,12 +9,10 @@ from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from threading import Lock
 from time import monotonic
-from typing import cast
+from typing import TYPE_CHECKING, cast
 from uuid import uuid4
 
 from pydantic import JsonValue
-
-from typing import TYPE_CHECKING
 
 from cobble.components.configuration import ConfigurationRecord, ConfigurationService
 from cobble.components.reporter import (
@@ -30,8 +28,8 @@ from cobble.errors import (
     ResourceNotFoundError,
     StorageError,
 )
-from cobble.storage.artifacts import ArtifactStore
 from cobble.storage import report_leases
+from cobble.storage.artifacts import ArtifactStore
 from cobble.storage.database import SqliteDatabase
 from cobble.storage.json_values import JsonObject, decode_json_object, encode_json_object
 from cobble.storage.report_leases import ReportLease
@@ -131,9 +129,7 @@ class ReportService:
                     (report_id,),
                 ).fetchone()
                 self._reclaim(connection, report_id, now)
-                reclaimed.append(
-                    (report_id, "", int(attempt["attempt"] or 0), "no_lease")
-                )
+                reclaimed.append((report_id, "", int(attempt["attempt"] or 0), "no_lease"))
             rows = connection.execute(
                 "SELECT id FROM reports WHERE status = 'queued' ORDER BY created_at, id"
             ).fetchall()
@@ -433,8 +429,9 @@ class ReportService:
                 "generation_mode, status, started_at) VALUES (?, '1.0', ?, ?, ?, 'running', ?)",
                 (f"rat_{uuid4().hex}", report_id, attempt_no, self._runner.mode, now),
             )
-            takeover = previous if previous is not None and previous.holder != self._holder else None
-            return _read_report(connection, report_id), attempt_no, takeover
+            taken_over = previous is not None and previous.holder != self._holder
+            displaced = previous if taken_over else None
+            return _read_report(connection, report_id), attempt_no, displaced
 
     def _reclaim(self, connection: sqlite3.Connection, report_id: str, now: str) -> None:
         """Move an unowned report back to queued so it is generated again."""
@@ -445,7 +442,8 @@ class ReportService:
             (now, report_id),
         )
         connection.execute(
-            "UPDATE reports SET status = 'queued', updated_at = ? WHERE id = ? AND status = 'running'",
+            "UPDATE reports SET status = 'queued', updated_at = ? "
+            "WHERE id = ? AND status = 'running'",
             (now, report_id),
         )
 
@@ -478,13 +476,14 @@ class ReportService:
         response_sha256 = sha256(content).hexdigest()
         try:
             with self._database.transaction() as connection:
-                if not report_leases.release(
-                    connection, report_id=report.id, holder=self._holder
-                ):
+                if not report_leases.release(connection, report_id=report.id, holder=self._holder):
                     raise ConflictError(
                         code="report.lease_lost",
                         message="This process no longer owns the report lease",
-                        hint="The report was taken over after the lease expired; the owner will finish it.",
+                        hint=(
+                            "The report was taken over after the lease expired; "
+                            "the new owner will finish it."
+                        ),
                     )
                 connection.execute(
                     "UPDATE reports SET status = 'completed', current_version = ?, "
@@ -542,9 +541,7 @@ class ReportService:
         lost = False
         try:
             with self._database.transaction() as connection:
-                if not report_leases.release(
-                    connection, report_id=report.id, holder=self._holder
-                ):
+                if not report_leases.release(connection, report_id=report.id, holder=self._holder):
                     # Another process owns this report now; leave its state alone
                     # and record that we stopped writing.
                     lost = True
@@ -642,7 +639,7 @@ class ReportService:
                 case_id=case_id,
                 data=payload,
             )
-        except (sqlite3.Error, StorageError):
+        except sqlite3.Error, StorageError:
             _LOGGER.exception("Report lease event could not be published report_id=%s", report_id)
 
     def _validate_inputs(

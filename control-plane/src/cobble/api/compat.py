@@ -140,7 +140,9 @@ def decide(method: str, path: str, *, require_for_legacy: bool) -> IdempotencyDe
     if normalized in {"POST", "PUT", "PATCH", "DELETE"}:
         for pattern in _NATIVE:
             if pattern.match(path):
-                return IdempotencyDecision(required=True, reason="native fact mutation", successor=None)
+                return IdempotencyDecision(
+                    required=True, reason="native fact mutation", successor=None
+                )
     for candidate_method, pattern, reason, successor in _LEGACY:
         if candidate_method != normalized or not pattern.match(path):
             continue

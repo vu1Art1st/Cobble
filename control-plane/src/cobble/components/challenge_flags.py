@@ -124,9 +124,7 @@ class ChallengeFlagService:
         """Ask core's verification path to ground one candidate."""
 
         self._challenges.get_challenge(challenge_id)
-        payload = self._core.candidate_ground(
-            challenge_id=challenge_id, candidate_id=candidate_id
-        )
+        payload = self._core.candidate_ground(challenge_id=challenge_id, candidate_id=candidate_id)
         return CandidateGrounding(
             candidate=_candidate(payload.get("candidate")),
             grounded=_bool(payload, "grounded"),
@@ -144,9 +142,7 @@ class ChallengeFlagService:
         )
         return _candidate(payload.get("candidate"))
 
-    def create_submission(
-        self, challenge_id: str, candidate_id: int, *, flag: str
-    ) -> Submission:
+    def create_submission(self, challenge_id: str, candidate_id: int, *, flag: str) -> Submission:
         """Submit one grounded candidate and return the platform's own outcome."""
 
         self._challenges.get_challenge(challenge_id)

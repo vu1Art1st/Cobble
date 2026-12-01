@@ -4,6 +4,8 @@ from typing import Protocol
 
 from pydantic import BaseModel, ConfigDict
 
+from cobble.storage.audit import GlobalAuditEventRecord
+
 
 class AuditVerificationView(Protocol):
     """Fields required to project a verification result."""
@@ -43,7 +45,7 @@ class AuditVerificationResponse(BaseModel):
     def from_record(
         cls,
         record: AuditVerificationView,
-    ) -> "AuditVerificationResponse":
+    ) -> AuditVerificationResponse:
         """Project a verification result."""
 
         return cls(
@@ -91,7 +93,7 @@ class AuditExportResponse(BaseModel):
     verification: AuditVerificationResponse
 
     @classmethod
-    def from_record(cls, record: AuditExportView) -> "AuditExportResponse":
+    def from_record(cls, record: AuditExportView) -> AuditExportResponse:
         """Project an export result."""
 
         return cls(
@@ -118,15 +120,15 @@ class GlobalAuditEventResponse(BaseModel):
     created_at: str
 
     @classmethod
-    def from_record(cls, record: object) -> "GlobalAuditEventResponse":
+    def from_record(cls, record: GlobalAuditEventRecord) -> GlobalAuditEventResponse:
         return cls(
-            id=str(getattr(record, "id")),
-            seq=int(getattr(record, "seq")),
-            kind=str(getattr(record, "kind")),
-            actor=str(getattr(record, "actor")),
-            payload=dict(getattr(record, "payload")),
-            event_hash=str(getattr(record, "event_hash")),
-            created_at=str(getattr(record, "created_at")),
+            id=record.id,
+            seq=record.seq,
+            kind=record.kind,
+            actor=record.actor,
+            payload=dict(record.payload),
+            event_hash=record.event_hash,
+            created_at=record.created_at,
         )
 
 

@@ -7,6 +7,7 @@ core verb shows up as a broken workbench call rather than a mock mismatch.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import sys
 from pathlib import Path
@@ -21,6 +22,7 @@ from cobble.settings import SettingsStore
 
 def _database_path(settings_store: SettingsStore) -> str:
     return str(settings_store.get_app().storage.sqlite_path)
+
 
 _FIXTURE = Path(__file__).resolve().parent / "fixtures" / "mcp_stdio_server.py"
 _PYTHON = sys.executable
@@ -169,9 +171,7 @@ def test_discovered_tool_is_pending_until_a_reviewer_approves_it(
 
         events = {
             event.event_type
-            for event in app.state.workbench_event_log.list_after(
-                scope_kind="global", after_seq=0
-            )
+            for event in app.state.workbench_event_log.list_after(scope_kind="global", after_seq=0)
         }
         assert "mcp_tool.approved" in events
 
@@ -188,9 +188,7 @@ def test_a_rejected_tool_cannot_execute_and_needs_a_reason(
         definition_id = str(found["definition"]["id"])
         case_id, task_id = _case_and_task(client)
 
-        missing_reason = _decide(
-            client, definition_id, decision="rejected", etag=found["etag"]
-        )
+        missing_reason = _decide(client, definition_id, decision="rejected", etag=found["etag"])
         assert missing_reason.status_code == 400, missing_reason.text
         assert missing_reason.json()["error"]["code"] == "mcp_tool.reason_required"
 
@@ -380,8 +378,13 @@ def test_an_incompatible_protocol_is_reported_as_such(
             connection.execute(
                 "UPDATE configuration_resources SET config_json = ? WHERE id = ?",
                 (
-                    '{"transport":"stdio","command":["%s","%s"],"timeout_seconds":20}'
-                    % (_PYTHON, str(_FIXTURE)),
+                    json.dumps(
+                        {
+                            "transport": "stdio",
+                            "command": [_PYTHON, str(_FIXTURE)],
+                            "timeout_seconds": 20,
+                        }
+                    ),
                     server_id,
                 ),
             )
@@ -390,8 +393,7 @@ def test_an_incompatible_protocol_is_reported_as_such(
         # definition's server command to a wrapper that sets the variable.
         wrapper = work_tmp_path / "old_protocol_server.sh"
         wrapper.write_text(
-            "#!/bin/sh\nexport MCP_FIXTURE_PROTOCOL=1999-01-01\nexec '%s' '%s'\n"
-            % (_PYTHON, str(_FIXTURE)),
+            f"#!/bin/sh\nexport MCP_FIXTURE_PROTOCOL=1999-01-01\nexec '{_PYTHON}' '{_FIXTURE}'\n",
             encoding="utf-8",
         )
         wrapper.chmod(0o755)
@@ -399,7 +401,9 @@ def test_an_incompatible_protocol_is_reported_as_such(
             connection.execute(
                 "UPDATE configuration_resources SET config_json = ? WHERE id = ?",
                 (
-                    '{"transport":"stdio","command":["%s"],"timeout_seconds":20}' % wrapper,
+                    json.dumps(
+                        {"transport": "stdio", "command": [str(wrapper)], "timeout_seconds": 20}
+                    ),
                     server_id,
                 ),
             )
@@ -437,9 +441,12 @@ def test_a_decision_is_recorded_in_the_global_audit_chain(
             json={"decision": "rejected", "reason": "not this one"},
         )
         assert rejected.status_code == 200, rejected.text
-        assert client.get(
-            f"/api/v1/workbench/mcp-tools/{definition_id}"
-        ).json()["definition"]["allowlist_status"] == "approved"
+        assert (
+            client.get(f"/api/v1/workbench/mcp-tools/{definition_id}").json()["definition"][
+                "allowlist_status"
+            ]
+            == "approved"
+        )
         chain = client.get("/api/v1/audit/global")
 
     assert chain.status_code == 200, chain.text

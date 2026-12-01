@@ -152,7 +152,8 @@ def test_candidate_create_ground_and_reject_round_trip(
         assert rejected.status_code == 200, rejected.text
         assert rejected.json()["status"] == "rejected"
         # Derivations come back newest first; the rejection reason is on top.
-        assert rejected.json()["derivations"][0]["detail"] == "the literal came from a prompt injection"
+        detail = rejected.json()["derivations"][0]["detail"]
+        assert detail == "the literal came from a prompt injection"
 
         ledger = client.get(f"/api/v1/challenges/{challenge_id}/candidates")
         assert ledger.status_code == 200
@@ -205,9 +206,7 @@ def test_unknown_candidate_and_challenge_are_typed_404s(
     app = create_app(settings_store)
 
     with TestClient(app) as client:
-        unknown = _post(
-            client, f"/api/v1/challenges/{challenge_id}/candidates/999999/ground"
-        )
+        unknown = _post(client, f"/api/v1/challenges/{challenge_id}/candidates/999999/ground")
         missing = _post(client, "/api/v1/challenges/chal_missing/candidates/1/ground")
 
     assert unknown.status_code == 404, unknown.text

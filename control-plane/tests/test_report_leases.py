@@ -16,7 +16,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 from cobble.app import create_app
-from cobble.components.reporter import DshReporterRunner, ReporterTurnInput, ReporterTurnOutput
+from cobble.components.reporter import ReporterTurnInput, ReporterTurnOutput
 from cobble.errors import ConflictError
 from cobble.settings import SettingsStore
 from cobble.storage import report_leases
@@ -317,8 +317,12 @@ def test_the_claim_is_a_conditional_write_not_a_read_then_write(
             assert acquired is True
             assert previous is not None and previous.holder == "host-a-1"
             # Only the owner may release it.
-            assert report_leases.release(connection, report_id="rpt_lease", holder="host-a-1") is False
-            assert report_leases.release(connection, report_id="rpt_lease", holder="host-b-2") is True
+            assert (
+                report_leases.release(connection, report_id="rpt_lease", holder="host-a-1") is False
+            )
+            assert (
+                report_leases.release(connection, report_id="rpt_lease", holder="host-b-2") is True
+            )
             connection.rollback()
     second.state.report_service.stop()
     first.state.report_service.stop()

@@ -10,6 +10,7 @@ audited like every other tool call.
 from __future__ import annotations
 
 import json
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Protocol, cast
 
@@ -17,9 +18,9 @@ from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 from cobble.components.configuration import ConfigurationService, McpToolTarget
 from cobble.errors import InvalidRequestError, StorageError, ToolExecutionError
+from cobble.storage.json_values import JsonObject
 from cobble.tools.catalog import ToolActionDefinition
 from cobble.tools.contracts import ToolCallRequest, ToolExecutionOutput
-from cobble.storage.json_values import JsonObject
 
 _MAX_ARGUMENT_BYTES = 256 * 1024
 
@@ -70,7 +71,7 @@ class McpCoreGateway(Protocol):
         *,
         command: tuple[str, ...],
         tool: str,
-        arguments: dict[str, object],
+        arguments: Mapping[str, object],
         timeout_seconds: float,
         environment_variables: dict[str, str] | None = None,
     ) -> dict[str, object]: ...
@@ -228,9 +229,7 @@ class McpToolHandler:
         }
         if outcome.structured is not None:
             facts["mcp_structured"] = outcome.structured
-        preview = tuple(
-            line for line in text.splitlines()[:20] if line.strip()
-        )
+        preview = tuple(line for line in text.splitlines()[:20] if line.strip())
         return ToolExecutionOutput(
             summary=(text.strip() or f"MCP tool {target.tool_name} returned no text")[:2000],
             facts=facts,

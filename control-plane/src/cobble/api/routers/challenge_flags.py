@@ -111,7 +111,5 @@ def create_submission(
 ) -> SubmissionResponse:
     """Submit one grounded candidate and return the platform's own verdict."""
 
-    submission = service.create_submission(
-        challenge_id, request.candidate_id, flag=request.flag
-    )
+    submission = service.create_submission(challenge_id, request.candidate_id, flag=request.flag)
     return SubmissionResponse.from_record(submission)

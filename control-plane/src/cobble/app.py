@@ -24,6 +24,7 @@ from cobble.api.routers.evidence import router as evidence_router
 from cobble.api.routers.frida import router as frida_router
 from cobble.api.routers.harness import router as harness_router
 from cobble.api.routers.harness_diagnostics import router as harness_diagnostics_router
+from cobble.api.routers.mcp_tools import router as mcp_tools_router
 from cobble.api.routers.orchestration import router as orchestration_router
 from cobble.api.routers.projects import router as projects_router
 from cobble.api.routers.prompts import router as prompts_router
@@ -32,7 +33,6 @@ from cobble.api.routers.sessions import router as sessions_router
 from cobble.api.routers.tasks import router as tasks_router
 from cobble.api.routers.tool_calls import router as tool_calls_router
 from cobble.api.routers.tool_definitions import router as tool_definitions_router
-from cobble.api.routers.mcp_tools import router as mcp_tools_router
 from cobble.api.routers.tool_readiness import router as tool_readiness_router
 from cobble.api.routers.tool_review import router as tool_review_router
 from cobble.api.routers.turns import router as turns_router
@@ -106,8 +106,8 @@ from cobble.tools.catalog import ToolCatalog
 from cobble.tools.external_process import ExternalProcessRunner
 from cobble.tools.frida_sessions import FridaSessionManager
 from cobble.tools.frida_templates import FridaTemplateRegistry
-from cobble.tools.mcp_tools import McpToolHandler
 from cobble.tools.handlers import default_handlers
+from cobble.tools.mcp_tools import McpToolHandler
 from cobble.tools.readiness import OfflineToolReadiness
 from cobble.tools.web_client import SafeWebClient
 

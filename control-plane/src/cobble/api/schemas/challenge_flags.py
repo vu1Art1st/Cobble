@@ -83,9 +83,7 @@ class CandidateFlagResponse(BaseModel):
             body=record.body,
             status=record.status,
             direct_verified=record.direct_verified,
-            derivations=[
-                FlagDerivationResponse.from_record(item) for item in record.derivations
-            ],
+            derivations=[FlagDerivationResponse.from_record(item) for item in record.derivations],
         )
 
 

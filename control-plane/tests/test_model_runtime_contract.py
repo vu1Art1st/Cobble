@@ -25,7 +25,7 @@ from cobble.settings import SettingsStore
 # them by file so this module works whether pytest is started in control-plane/
 # (the documented gate) or from the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parent))
-from test_agent_turns import AgentFakeHarness, _control, _create_task  # noqa: E402
+from test_agent_turns import AgentFakeHarness, _control, _create_task
 
 
 def _usage_events(
@@ -55,9 +55,7 @@ def _usage_events(
 def _agent_mode_without_a_runtime(settings_store: SettingsStore) -> HarnessControl:
     """Agent mode with the runtime switched off: the supported read-only build."""
 
-    settings = settings_store.get_harness().model_copy(
-        update={"enabled": False, "mode": "agent"}
-    )
+    settings = settings_store.get_harness().model_copy(update={"enabled": False, "mode": "agent"})
     return HarnessControl(settings=settings, adapter=None)
 
 
@@ -153,7 +151,11 @@ def _provider_failure(message: str) -> AgentFakeHarness:
 @pytest.mark.parametrize(
     ("message", "code", "retryable"),
     [
-        ("PI_AI_ERROR: RATE_LIMIT: too many requests (HTTP 429)", "model.provider_rate_limited", True),
+        (
+            "PI_AI_ERROR: RATE_LIMIT: too many requests (HTTP 429)",
+            "model.provider_rate_limited",
+            True,
+        ),
         ("PI_AI_ERROR: request timed out after 600s", "model.provider_timeout", True),
         ("PI_AI_ERROR: QUOTA exhausted for this key", "model.provider_quota_exhausted", False),
         ("PI_AI_ERROR: upstream returned 500", "model.provider_turn_failed", False),
