@@ -253,14 +253,21 @@ def test_a_settings_write_reports_on_the_stream(settings_store: SettingsStore) -
     assert '"retentionDays"' in updated[0]["payload_json"]
 
 
-@pytest.mark.parametrize("family", ["candidate", "submission"])
-def test_families_without_a_write_path_register_no_event(family: str) -> None:
-    """An entity the BFF cannot write must not report a state it never reached.
+@pytest.mark.parametrize(
+    ("family", "expected"),
+    [
+        ("candidate", {"candidate.created", "candidate.grounded", "candidate.rejected"}),
+        ("submission", {"submission.recorded"}),
+    ],
+)
+def test_flag_write_families_register_exactly_the_events_core_emits(
+    family: str, expected: set[str]
+) -> None:
+    """Phase 4A gave Candidate and Submission a core write path.
 
-    Grounding a candidate needs core's replay provider and a submission needs the
-    runtime's verification path, so both stay with the runtime until a core-side
-    verb exists. Registering an event type here would advertise a stream that can
-    never fire.
+    The registered types must match what `internal/workbench/flags.go` emits: a
+    superset would advertise a state core never reaches, a subset would drop a
+    real transition from the stream.
     """
 
-    assert [name for name in _EVENT_TYPES if name.startswith(f"{family}.")] == []
+    assert {name for name in _EVENT_TYPES if name.startswith(f"{family}.")} == expected

@@ -1,9 +1,11 @@
 """Durable asynchronous Markdown reports through a read-only Reporter runner."""
 
 import logging
+import os
 import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from threading import Lock
 from time import monotonic
@@ -27,8 +29,10 @@ from cobble.errors import (
     StorageError,
 )
 from cobble.storage.artifacts import ArtifactStore
+from cobble.storage import report_leases
 from cobble.storage.database import SqliteDatabase
 from cobble.storage.json_values import JsonObject, decode_json_object, encode_json_object
+from cobble.storage.report_leases import ReportLease
 from cobble.storage.values import utc_now_text
 
 _LOGGER = logging.getLogger(__name__)
@@ -76,8 +80,14 @@ class ReportService:
         events: WorkbenchEventLog,
         runner: ReporterRunner,
         fallback_runner: DeterministicReporterRunner | None = None,
+        holder: str | None = None,
+        lease_ttl_seconds: float = 0.0,
     ) -> None:
         self._database = database
+        # A lease is owned by one process; the holder identity is what a takeover
+        # replaces and what every completion checks before writing.
+        self._holder = (holder or _default_holder()).strip()[:128]
+        self._lease_ttl_seconds = max(0.0, lease_ttl_seconds)
         self._configurations = configurations
         self._artifacts = artifacts
         self._events = events
@@ -87,20 +97,54 @@ class ReportService:
         self._executor_lock = Lock()
 
     def start(self) -> None:
+        # Only leases whose owner is gone are reconciled. A report another live
+        # process is generating keeps its lease, so starting a second control
+        # plane no longer interrupts the first one's work.
         now = utc_now_text()
+        reclaimed: list[tuple[str, str, int, str]] = []
+        rows: list[sqlite3.Row] = []
         with self._database.transaction() as connection:
-            connection.execute(
-                "UPDATE report_attempts SET status = 'interrupted', finished_at = ? "
-                "WHERE status = 'running'",
-                (now,),
-            )
-            connection.execute(
-                "UPDATE reports SET status = 'queued', updated_at = ? WHERE status = 'running'",
-                (now,),
-            )
+            for lease in report_leases.expired(connection, now=now):
+                if not report_leases.release(
+                    connection, report_id=lease.report_id, holder=lease.holder
+                ):
+                    continue
+                self._reclaim(connection, lease.report_id, now)
+                reclaimed.append((lease.report_id, lease.holder, lease.attempt_no, "expired"))
+            # A running report without any lease row has no owner: the claim and
+            # the status flip are one transaction, so this is either a database
+            # written before leases existed or a lease that was already released.
+            for row in connection.execute(
+                "SELECT id FROM reports WHERE status = 'running' AND id NOT IN "
+                "(SELECT report_id FROM report_leases)"
+            ).fetchall():
+                report_id = str(row["id"])
+                attempt = connection.execute(
+                    "SELECT MAX(attempt_no) AS attempt FROM report_attempts WHERE report_id = ?",
+                    (report_id,),
+                ).fetchone()
+                self._reclaim(connection, report_id, now)
+                reclaimed.append(
+                    (report_id, "", int(attempt["attempt"] or 0), "no_lease")
+                )
             rows = connection.execute(
                 "SELECT id FROM reports WHERE status = 'queued' ORDER BY created_at, id"
             ).fetchall()
+        for report_id, holder, attempt_no, reason in reclaimed:
+            _LOGGER.warning(
+                "Reclaimed an unowned report report_id=%s holder=%s attempt=%d reason=%s",
+                report_id,
+                holder or "<none>",
+                attempt_no,
+                reason,
+            )
+            self._publish_lease_event(
+                report_id,
+                holder=holder,
+                attempt_no=attempt_no,
+                event_type="report.lease_reclaimed",
+                reason=reason,
+            )
         self._ensure_executor()
         for row in rows:
             self._submit(str(row["id"]))
@@ -249,9 +293,22 @@ class ReportService:
     def _run(self, report_id: str) -> None:
         started_monotonic = monotonic()
         try:
-            report, attempt_no = self._mark_running(report_id)
+            report, attempt_no, takeover = self._mark_running(report_id)
         except CairnError:
             return
+        if takeover is not None:
+            _LOGGER.warning(
+                "Took over an expired report lease report_id=%s previous_holder=%s",
+                report_id,
+                takeover.holder,
+            )
+            self._publish_lease_event(
+                report_id,
+                holder=takeover.holder,
+                attempt_no=takeover.attempt_no,
+                event_type="report.lease_taken_over",
+                reason="expired",
+            )
         self._events.publish(
             event_type="report.started",
             subject_type="report",
@@ -323,24 +380,80 @@ class ReportService:
                 started_monotonic=started_monotonic,
             )
 
-    def _mark_running(self, report_id: str) -> tuple[ReportRecord, int]:
+    def _mark_running(self, report_id: str) -> tuple[ReportRecord, int, ReportLease | None]:
+        """Claim the report's lease and flip it to running in one transaction.
+
+        The claim is the conditional upsert in `report_leases`; a live lease held
+        by another process makes this a `report.in_progress` conflict, never a
+        second generation. An expired lease is taken over and reported back so the
+        caller can record it.
+        """
+
         now = utc_now_text()
         with self._database.transaction() as connection:
             current = _read_report(connection, report_id)
             if current.status != "queued":
                 raise ConflictError(code="report.not_queued", message="Report is not queued")
             attempt_no = current.attempt_count + 1
-            connection.execute(
+            previous, acquired = report_leases.claim(
+                connection,
+                report_id=report_id,
+                holder=self._holder,
+                attempt_no=attempt_no,
+                acquired_at=now,
+                expires_at=_expiry(now, self._lease_ttl(current)),
+            )
+            if not acquired:
+                live = report_leases.read(connection, report_id)
+                raise ConflictError(
+                    code="report.in_progress",
+                    message="Another control-plane process is generating this report",
+                    hint=(
+                        f"lease holder {live.holder} until {live.expires_at}"
+                        if live is not None
+                        else "the report is already claimed"
+                    ),
+                )
+            cursor = connection.execute(
                 "UPDATE reports SET status = 'running', attempt_count = ?, generation_mode = ?, "
                 "updated_at = ? WHERE id = ? AND status = 'queued'",
                 (attempt_no, self._runner.mode, now, report_id),
             )
+            if cursor.rowcount != 1:
+                raise ConflictError(code="report.not_queued", message="Report is not queued")
             connection.execute(
                 "INSERT INTO report_attempts (id, schema_version, report_id, attempt_no, "
                 "generation_mode, status, started_at) VALUES (?, '1.0', ?, ?, ?, 'running', ?)",
                 (f"rat_{uuid4().hex}", report_id, attempt_no, self._runner.mode, now),
             )
-            return _read_report(connection, report_id), attempt_no
+            takeover = previous if previous is not None and previous.holder != self._holder else None
+            return _read_report(connection, report_id), attempt_no, takeover
+
+    def _reclaim(self, connection: sqlite3.Connection, report_id: str, now: str) -> None:
+        """Move an unowned report back to queued so it is generated again."""
+
+        connection.execute(
+            "UPDATE report_attempts SET status = 'interrupted', finished_at = ? "
+            "WHERE report_id = ? AND status = 'running'",
+            (now, report_id),
+        )
+        connection.execute(
+            "UPDATE reports SET status = 'queued', updated_at = ? WHERE id = ? AND status = 'running'",
+            (now, report_id),
+        )
+
+    def _lease_ttl(self, report: ReportRecord) -> float:
+        """How long one generation may hold the lease before it is reclaimable."""
+
+        if self._lease_ttl_seconds > 0:
+            return self._lease_ttl_seconds
+        try:
+            agent = self._configurations.get(report.agent_profile_id)
+        except CairnError:
+            return 1800.0
+        # The reporter call may fall back to the deterministic runner once, so the
+        # budget is two turns plus a margin for artifact writing.
+        return max(300.0, 2 * _timeout(agent) + 120.0)
 
     def _complete(
         self,
@@ -358,6 +471,14 @@ class ReportService:
         response_sha256 = sha256(content).hexdigest()
         try:
             with self._database.transaction() as connection:
+                if not report_leases.release(
+                    connection, report_id=report.id, holder=self._holder
+                ):
+                    raise ConflictError(
+                        code="report.lease_lost",
+                        message="This process no longer owns the report lease",
+                        hint="The report was taken over after the lease expired; the owner will finish it.",
+                    )
                 connection.execute(
                     "UPDATE reports SET status = 'completed', current_version = ?, "
                     "artifact_id = ?, "
@@ -411,20 +532,43 @@ class ReportService:
         failure, _ = encode_json_object(
             {"code": code, "message": message[:2000], "attempt": attempt_no}
         )
+        lost = False
         try:
             with self._database.transaction() as connection:
-                connection.execute(
-                    "UPDATE reports SET status = 'failed', failure_json = ?, updated_at = ? "
-                    "WHERE id = ?",
-                    (failure, now, report.id),
-                )
-                connection.execute(
-                    "UPDATE report_attempts SET status = 'failed', error_code = ?, "
-                    "error_message = ?, finished_at = ? WHERE report_id = ? AND attempt_no = ?",
-                    (code, message[:2000], now, report.id, attempt_no),
-                )
+                if not report_leases.release(
+                    connection, report_id=report.id, holder=self._holder
+                ):
+                    # Another process owns this report now; leave its state alone
+                    # and record that we stopped writing.
+                    lost = True
+                else:
+                    connection.execute(
+                        "UPDATE reports SET status = 'failed', failure_json = ?, updated_at = ? "
+                        "WHERE id = ?",
+                        (failure, now, report.id),
+                    )
+                    connection.execute(
+                        "UPDATE report_attempts SET status = 'failed', error_code = ?, "
+                        "error_message = ?, finished_at = ? WHERE report_id = ? AND attempt_no = ?",
+                        (code, message[:2000], now, report.id, attempt_no),
+                    )
+        except ConflictError:
+            raise
         except sqlite3.Error as exc:
             raise StorageError("Report failure could not be stored") from exc
+        if lost:
+            _LOGGER.warning(
+                "Report lease was taken over before failure was recorded report_id=%s",
+                report.id,
+            )
+            self._publish_lease_event(
+                report.id,
+                holder=self._holder,
+                attempt_no=attempt_no,
+                event_type="report.lease_lost",
+                reason="taken_over",
+            )
+            return
         self._events.publish(
             event_type="report.failed",
             subject_type="report",
@@ -442,6 +586,45 @@ class ReportService:
                 "latency_ms": latency_ms,
             },
         )
+
+    def _publish_lease_event(
+        self,
+        report_id: str,
+        *,
+        holder: str,
+        attempt_no: int,
+        event_type: str,
+        reason: str,
+    ) -> None:
+        """Record a lease transition on the workbench event stream.
+
+        Events are advisory here: a failure to append must not change the lease
+        outcome, so only the log records it.
+        """
+
+        payload: JsonObject = {
+            "report_id": report_id,
+            "holder": holder,
+            "attempt": attempt_no,
+            "reason": reason,
+        }
+        try:
+            with self._database.connect() as connection:
+                row = connection.execute(
+                    "SELECT case_id FROM reports WHERE id = ?", (report_id,)
+                ).fetchone()
+            case_id = None if row is None else str(row["case_id"])
+            self._events.publish(
+                event_type=event_type,
+                subject_type="report",
+                subject_id=report_id,
+                scope_kind="case",
+                project_id=self._project_id(case_id) if case_id is not None else None,
+                case_id=case_id,
+                data=payload,
+            )
+        except sqlite3.Error:
+            _LOGGER.exception("Report lease event could not be published report_id=%s", report_id)
 
     def _validate_inputs(
         self,
@@ -637,6 +820,22 @@ def _timeout(agent: ConfigurationRecord) -> float:
     return (
         float(value) if isinstance(value, (int, float)) and not isinstance(value, bool) else 600.0
     )
+
+
+def _default_holder() -> str:
+    """Identify this process as the report lease holder."""
+
+    host = os.uname().nodename if hasattr(os, "uname") else "local"
+    return f"{host}-{os.getpid()}-{uuid4().hex[:8]}"
+
+
+def _expiry(now: str, ttl_seconds: float) -> str:
+    """Return the ISO timestamp a lease acquired at `now` stops being live."""
+
+    acquired = datetime.fromisoformat(now)
+    if acquired.tzinfo is None:
+        acquired = acquired.replace(tzinfo=UTC)
+    return (acquired + timedelta(seconds=ttl_seconds)).isoformat()
 
 
 def _read_report(connection: sqlite3.Connection, report_id: str) -> ReportRecord:

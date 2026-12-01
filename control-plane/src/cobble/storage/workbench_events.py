@@ -39,6 +39,13 @@ _EVENT_TYPES = frozenset(
         "report.started",
         "report.completed",
         "report.failed",
+        "candidate.created",
+        "candidate.grounded",
+        "candidate.rejected",
+        "submission.recorded",
+        "report.lease_taken_over",
+        "report.lease_reclaimed",
+        "report.lease_lost",
     }
 )
 
