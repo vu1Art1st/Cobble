@@ -1,10 +1,11 @@
-import {Bot,CirclePlus,History,PlugZap,RefreshCw,Save,Server,Trash2,Wrench} from "lucide-react";
+import {Bot,CirclePlus,History,PlugZap,RefreshCw,Save,Server,ThumbsDown,ThumbsUp,Trash2,Wrench} from "lucide-react";
 import {useEffect,useState} from "react";
 import {Button} from "@/components/ui/Button";
 import {Badge,Empty,Field,Notice,PageHeader,Status} from "@/components/workbench/Primitives";
 import {errorText} from "@/lib/workbench-api";import {newIdempotencyKey} from "@/lib/workbench/http";
 import type {AgentProfile,McpServer,ModelProfile,ValidationResult,WorkbenchData} from "@/lib/workbench-types";
-import type {ConfigurationVersionDto,ToolDefinitionDto} from "@/lib/workbench/contracts";
+import {dateLabel,failureText,jsonText} from "@/lib/workbench/contracts";
+import type {ConfigurationVersionDto,GlobalAuditDto,McpToolCallRequest,McpToolDecisionDto,ToolCallResultDto,ToolDefinitionDto} from "@/lib/workbench/contracts";
 type SaveState="idle"|"saving"|"saved"|"error";
 const unavailable=(value:number|null)=>value===null?"Not projected":String(value);
 const probeFailure=(result:ValidationResult)=>result.errors.length?result.errors.join(" | "):"The probe failed without a stable error code.";
@@ -40,21 +41,83 @@ function LifecyclePanel({kind,id,revision,lifecycle}:{kind:string;id:string;revi
  * as reviewable-but-not-executable rather than looking callable, and observed
  * ToolRun counts stay separate from the catalog's declarations.
  */
-export function ToolsView({data,listToolDefinitions}:{data:WorkbenchData;listToolDefinitions:(signal?:AbortSignal)=>Promise<ToolDefinitionDto[]>}){
+export function ToolsView({data,listToolDefinitions,getMcpTool,decideMcpTool,callMcpTool,getGlobalAudit,focusRunId,onClearFocus,onChanged}:{
+ data:WorkbenchData;
+ listToolDefinitions:(signal?:AbortSignal)=>Promise<ToolDefinitionDto[]>;
+ getMcpTool:(definitionId:string,signal?:AbortSignal)=>Promise<McpToolDecisionDto>;
+ decideMcpTool:(definitionId:string,decision:"approved"|"rejected",reason:string,etag:string,idempotencyKey:string)=>Promise<McpToolDecisionDto>;
+ callMcpTool:(request:McpToolCallRequest,idempotencyKey:string)=>Promise<ToolCallResultDto>;
+ getGlobalAudit:(signal?:AbortSignal)=>Promise<GlobalAuditDto>;
+ focusRunId:string;onClearFocus:()=>void;onChanged:()=>Promise<void>;
+}){
  const[definitions,setDefinitions]=useState<ToolDefinitionDto[]|null>(null);const[error,setError]=useState("");const[source,setSource]=useState("all");const[review,setReview]=useState("all");
- useEffect(()=>{const controller=new AbortController();void (async()=>{try{setDefinitions(await listToolDefinitions(controller.signal))}catch(cause){if(!controller.signal.aborted)setError(errorText(cause))}})();return ()=>controller.abort()},[listToolDefinitions]);
+ const[busy,setBusy]=useState("");const[decisionError,setDecisionError]=useState("");const[decisionDone,setDecisionDone]=useState("");const[rejectReason,setRejectReason]=useState("");
+ const[audit,setAudit]=useState<GlobalAuditDto|null>(null);const[auditError,setAuditError]=useState("");
+ const[caseId,setCaseId]=useState(data.cases[0]?.id??"");const[targetId,setTargetId]=useState("");const[argsText,setArgsText]=useState("{}");
+ const[execBusy,setExecBusy]=useState(false);const[execError,setExecError]=useState("");const[execResult,setExecResult]=useState<ToolCallResultDto|null>(null);const[execKey,setExecKey]=useState("");
+ const load=async(signal?:AbortSignal)=>{try{setDefinitions(await listToolDefinitions(signal));setError("")}catch(cause){if(!signal?.aborted)setError(errorText(cause))}};
+ const loadAudit=async(signal?:AbortSignal)=>{try{setAudit(await getGlobalAudit(signal));setAuditError("")}catch(cause){if(!signal?.aborted)setAuditError(errorText(cause))}};
+ useEffect(()=>{const controller=new AbortController();void load(controller.signal);void loadAudit(controller.signal);return()=>controller.abort()},[listToolDefinitions,getGlobalAudit]);
  const catalog=definitions??[];
  const rows=catalog.filter(item=>(source==="all"||item.source===source)&&(review==="all"||item.allowlist_status===review));
  const executable=catalog.filter(item=>item.execution_allowed).length;
  const pending=catalog.filter(item=>item.allowlist_status==="pending").length;
- const observed=data.tools;
- return <div className="page"><PageHeader title="Tools" description="The governed tool catalog, its allowlist state, and the runs Cobble recorded."/>
+ const approved=catalog.filter(item=>item.source==="mcp"&&item.allowlist_status==="approved"&&item.execution_allowed);
+ const target=approved.find(item=>item.id===targetId)??approved[0];
+ const focused=data.toolRuns.find(run=>run.id===focusRunId);
+ /**
+  * A decision reads the definition first and sends its etag verbatim as
+  * `If-Match`: the token pins the decision to the schema the reviewer actually
+  * saw, and a rediscovery that changed it makes the token stale instead of
+  * silently approving different arguments.
+  */
+ const decide=async(item:ToolDefinitionDto,decision:"approved"|"rejected")=>{
+  setDecisionError("");setDecisionDone("");setBusy(`${item.id}:${decision}`);
+  try{
+   if(decision==="rejected"&&!rejectReason.trim())throw new Error("A rejection requires a reason; the backend refuses one without it.");
+   const current=await getMcpTool(item.id);
+   const result=await decideMcpTool(item.id,decision,rejectReason.trim(),current.etag,newIdempotencyKey());
+   setDecisionDone(`Core recorded ${decision} for ${item.name} (changed=${result.changed}, etag ${result.etag}).`);
+   setRejectReason("");
+   await load();await loadAudit();await onChanged();
+  }catch(cause){setDecisionError(errorText(cause))}
+  finally{setBusy("")}
+ };
+ /**
+  * Execution is core's. The page parses the operator's JSON locally only to
+  * refuse a malformed body before sending it; it never invents a result.
+  */
+ const execute=async(item:ToolDefinitionDto)=>{
+  setExecError("");setExecResult(null);
+  if(!caseId){setExecError("Executing a governed tool needs a Case; none is projected for this environment.");return}
+  let parsed:Record<string,unknown>;
+  try{const value=JSON.parse(argsText) as unknown;if(!value||typeof value!=="object"||Array.isArray(value))throw new Error("not an object");parsed=value as Record<string,unknown>}
+  catch{setExecError("Arguments must be a JSON object. Nothing was executed.");return}
+  const key=execKey||newIdempotencyKey();setExecKey(key);setExecBusy(true);
+  try{setExecResult(await callMcpTool({case_id:caseId,definition_id:item.id,tool_name:item.name,arguments:parsed},key));setExecKey("");await onChanged()}
+  catch(cause){setExecError(errorText(cause))}
+  finally{setExecBusy(false)}
+ };
+ return <div className="page"><PageHeader title="Tools" description="The governed tool catalog, its allowlist state machine, and the runs Cobble recorded."/>
  {error&&<Notice tone="error">The tool catalog could not be read: {error}</Notice>}
- <div className="config-summary"><div><strong>{definitions===null?"Loading…":catalog.length}</strong><span>Catalog definitions</span></div><div><strong>{definitions===null?"Loading…":executable}</strong><span>Execution allowed</span></div><div><strong>{definitions===null?"Loading…":pending}</strong><span>Awaiting allowlist review</span></div><div><strong>{data.dashboard?.tool_run_count??observed.length}</strong><span>Observed runs</span></div></div>
- <div className="table-toolbar"><div className="segmented-control">{["all","native","mcp"].map(v=><button className={source===v?"active":""} key={v} onClick={()=>setSource(v)}>{v==="all"?"All sources":v.toUpperCase()}</button>)}</div><select aria-label="Filter allowlist state" value={review} onChange={e=>setReview(e.target.value)}><option value="all">All allowlist states</option>{["pending","approved","rejected"].map(v=><option key={v} value={v}>{v}</option>)}</select><span className="toolbar-count">{rows.length} definitions</span></div>
- <div className="data-table-wrap"><table className="data-table"><thead><tr><th>Tool</th><th>Source</th><th>Namespace</th><th>Risk</th><th>Allowlist</th><th>Execution</th><th>Timeout</th><th>Schema</th></tr></thead><tbody>{rows.map(item=><tr key={item.id}><td><strong>{item.name}</strong><span className="table-secondary">{item.description}</span></td><td><Badge>{item.source}</Badge>{item.server_id&&<span className="table-secondary">{item.server_id}</span>}</td><td>{item.namespace}<span className="table-secondary">{item.category}</span></td><td><Status value={item.risk}/></td><td><Status value={item.allowlist_status}/></td><td>{item.execution_allowed?"Core allows execution":"Not executable"}{item.writer?" · writer":""}{item.idempotent===false?" · not idempotent":""}</td><td>{item.timeout_ms===null?"Not declared":`${item.timeout_ms} ms`}</td><td>{item.schema_sha256?<code>{item.schema_sha256.slice(0,12)}…</code>:"No schema hash"}</td></tr>)}</tbody></table>{definitions!==null&&rows.length===0&&<Empty title="No definitions match" detail="Clear the source or allowlist filter."/>}</div>
- <section className="panel"><h3>Observed runs <Badge>{observed.length}</Badge></h3><p>Catalog entries declare what Cobble may call; these rows are what it actually ran, read from the ToolRun projection.</p>
- {observed.length===0?<Empty title="No observed runs" detail="No governed tool run is projected for the loaded cases."/>:<div className="tool-grid">{observed.map(t=><article className="tool-row" key={t.id}><span className="tool-icon"><Wrench size={18}/></span><div className="tool-description"><div><h2>{t.name}</h2><Badge>{t.category}</Badge><Badge>{t.source}</Badge></div><p>{t.description}</p></div><div className="tool-stat"><strong>{unavailable(t.calls)}</strong><span>calls</span></div><div className="tool-stat"><strong>{t.successRate===null?"Not projected":`${t.successRate}%`}</strong><span>success</span></div><div className="tool-policy"><Status value={t.status}/></div></article>)}</div>}
+ <div className="config-summary"><div><strong>{definitions===null?"Loading…":catalog.length}</strong><span>Catalog definitions</span></div><div><strong>{definitions===null?"Loading…":executable}</strong><span>Execution allowed</span></div><div><strong>{definitions===null?"Loading…":pending}</strong><span>Awaiting allowlist review</span></div><div><strong>{data.toolRuns.length}</strong><span>Observed runs</span></div></div>
+ <Notice>A discovered MCP tool starts <code>pending</code> and is not executable. Approval is a decision bound to the reviewed <code>schema_sha256</code>; only an approved tool runs, and every run is persisted and audited.</Notice>
+ {decisionError&&<Notice tone="error">{decisionError}</Notice>}{decisionDone&&<Notice tone="success">{decisionDone}</Notice>}
+ <div className="table-toolbar"><div className="segmented-control">{["all","native","mcp"].map(v=><button className={source===v?"active":""} key={v} onClick={()=>setSource(v)}>{v==="all"?"All sources":v.toUpperCase()}</button>)}</div><select aria-label="Filter allowlist state" value={review} onChange={e=>setReview(e.target.value)}><option value="all">All allowlist states</option>{["pending","approved","rejected"].map(v=><option key={v} value={v}>{v}</option>)}</select><input aria-label="Reject reason" className="reject-reason" placeholder="Reason (required to reject)" value={rejectReason} onChange={e=>setRejectReason(e.target.value)}/><span className="toolbar-count">{rows.length} definitions</span></div>
+ <div className="data-table-wrap"><table className="data-table"><thead><tr><th>Tool</th><th>Source</th><th>Namespace</th><th>Risk</th><th>Allowlist</th><th>Execution</th><th>Timeout</th><th>Schema</th><th>Review</th></tr></thead><tbody>{rows.map(item=><tr key={item.id}><td><strong>{item.name}</strong><span className="table-secondary">{item.description}</span></td><td><Badge>{item.source}</Badge>{item.server_id&&<span className="table-secondary">{item.server_id}</span>}</td><td>{item.namespace}<span className="table-secondary">{item.category}</span></td><td><Status value={item.risk}/></td><td><Status value={item.allowlist_status}/></td><td>{item.execution_allowed?"Core allows execution":"Not executable"}{item.writer?" · writer":""}{item.idempotent===false?" · not idempotent":""}</td><td>{item.timeout_ms===null?"Not declared":`${item.timeout_ms} ms`}</td><td>{item.schema_sha256?<code>{item.schema_sha256.slice(0,12)}…</code>:"No schema hash"}</td><td className="row-actions">{item.source!=="mcp"?"Native allowlist":item.allowlist_status==="pending"?<><Button size="sm" variant="ghost" disabled={Boolean(busy)} onClick={()=>void decide(item,"approved")}><ThumbsUp size={14}/>Approve</Button><Button size="sm" variant="ghost" disabled={Boolean(busy)} onClick={()=>void decide(item,"rejected")}><ThumbsDown size={14}/>Reject</Button></>:item.allowlist_status==="approved"?<span className="table-secondary">Approved{item.approved_by?` by ${item.approved_by}`:""}; reversing it needs a rediscovery</span>:<span className="table-secondary">Rejected: {item.rejection_reason??"no reason recorded"}; rediscover to review again</span>}</td></tr>)}</tbody></table>{definitions!==null&&rows.length===0&&<Empty title="No definitions match" detail="Clear the source or allowlist filter."/>}</div>
+ <section className="panel"><h3>Execute an approved MCP tool</h3><p>Execution runs through ToolBroker and core as a first-class tool run: persisted, audited and evidence-bearing. A pending or rejected tool is listed above but cannot be called.</p>
+ {approved.length===0?<Empty title="No executable MCP tools" detail="Approve a discovered MCP tool first; approval is a decision, not a formality."/>:<><div className="form-grid"><Field label="Case"><select aria-label="Execution case" value={caseId} onChange={e=>{setCaseId(e.target.value);setExecKey("")}}>{data.cases.map(item=><option key={item.id} value={item.id}>{item.name}</option>)}</select></Field><Field label="Approved tool"><select aria-label="Approved tool" value={target?.id??""} onChange={e=>{setTargetId(e.target.value);setExecKey("")}}>{approved.map(item=><option key={item.id} value={item.id}>{item.name} · {item.server_id??"mcp"}</option>)}</select></Field><div className="full-field"><Field label="Arguments (JSON)" hint="Sent verbatim to the reviewed tool schema; core records the run."><textarea aria-label="Tool arguments" rows={4} value={argsText} onChange={e=>{setArgsText(e.target.value);setExecKey("")}}/></Field></div></div>
+ <div className="panel-actions"><Button disabled={execBusy||!target} onClick={()=>target&&void execute(target)}>{execBusy?"Executing…":"Execute tool"}</Button></div></>}
+ {execError&&<Notice tone="error">{execError}</Notice>}
+ {execResult&&<div className="execution-result"><Notice tone={execResult.ok?"success":"error"}><strong>Core answered: {execResult.status} (ok={String(execResult.ok)}).</strong> Run <code>{execResult.run_id}</code>. {execResult.summary}</Notice>
+ <table className="data-table"><tbody><tr><th>Result size</th><td>{execResult.original_size} bytes</td></tr><tr><th>Truncated</th><td>{execResult.truncated?"Yes: core capped the payload":"No"}</td></tr><tr><th>Preview</th><td>{execResult.preview.length?<pre className="result-preview">{execResult.preview.join("\n")}</pre>:"No preview"}</td></tr><tr><th>Usage</th><td><code>{jsonText(execResult.usage)}</code></td></tr><tr><th>Failure</th><td>{execResult.error?failureText(execResult.error):"None"}</td></tr><tr><th>Arguments</th><td><code>{argsText.length>400?`${argsText.slice(0,400)}…`:argsText}</code></td></tr></tbody></table></div>}
+ </section>
+ <section className="panel"><h3>Global audit chain <Badge>{audit?.verification.event_count??0}</Badge></h3><p>MCP decisions belong to no Case, so core records them in the global append-only chain. The verification below is core's own answer about that chain.</p>
+ {auditError?<Notice tone="error">{auditError}</Notice>:audit?<>{<Notice tone={audit.verification.ok?"success":"error"}>{audit.verification.ok?`Chain verified across ${audit.verification.event_count} event(s); last seq ${audit.verification.last_seq}.`:`Chain verification failed at seq ${audit.verification.first_bad_seq??"unknown"}: ${audit.verification.reason??"no reason reported"}`}</Notice>}{audit.events.length===0?<p>No global event has been recorded yet.</p>:<div className="data-table-wrap"><table className="data-table"><thead><tr><th>Seq</th><th>Kind</th><th>Actor</th><th>Recorded</th><th>Hash</th></tr></thead><tbody>{audit.events.slice(-10).reverse().map(event=><tr key={event.id}><td>{event.seq}</td><td><strong>{event.kind}</strong></td><td>{event.actor}</td><td>{dateLabel(event.created_at)}</td><td><code>{event.event_hash.slice(0,12)}…</code></td></tr>)}</tbody></table></div>}</>:null}
+ </section>
+ <section className="panel"><h3>Observed runs <Badge>{data.toolRuns.length}</Badge></h3><p>Catalog entries declare what Cobble may call; these rows are what it actually ran, read from the ToolRun projection.</p>
+ {focusRunId&&<div className="focused-run"><Notice>{focused?`Showing tool run ${focusRunId} (${focused.tool} · ${focused.status}).`:`Tool run ${focusRunId} is not in the current backend projection; it may predate the loaded cases.`}</Notice><Button size="sm" variant="outline" onClick={onClearFocus}>Show all runs</Button></div>}
+ {data.toolRuns.length===0?<Empty title="No observed runs" detail="No governed tool run is projected for the loaded cases."/>:<div className="data-table-wrap"><table className="data-table"><thead><tr><th>Run</th><th>Tool</th><th>Action</th><th>Status</th><th>Elapsed</th><th>Request</th><th>Summary</th></tr></thead><tbody>{data.toolRuns.filter(run=>!focusRunId||run.id===focusRunId).map(run=><tr key={run.id} className={run.id===focusRunId?"selected":""}><td><code>{run.id}</code></td><td>{run.tool}</td><td>{run.action}</td><td><Status value={run.status}/></td><td>{run.elapsedMs===null?"Not projected":`${run.elapsedMs} ms`}</td><td><code>{run.requestSha.slice(0,12)}…</code></td><td>{run.summary||run.error||"No summary recorded"}{run.truncated?" · truncated":""}</td></tr>)}</tbody></table></div>}
  </section></div>
 }
 export function ModelsView({data,saveModel,testModel,lifecycle}:{data:WorkbenchData;saveModel:(m:ModelProfile,k?:string,requestKey?:string)=>Promise<{id:string}>;testModel:(id:string)=>Promise<ValidationResult>;lifecycle:ConfigLifecycle}){
