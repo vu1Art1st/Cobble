@@ -1460,6 +1460,14 @@ Semantics:
 Events: `report.lease_taken_over`, `report.lease_reclaimed`, `report.lease_lost`,
 in addition to the Phase 2 `report.started|completed|failed`.
 
+A takeover and a reclaim also append to the **case audit chain**
+(`audit_events.kind` = the event type, `actor` = `report_service:<holder>`,
+payload `{report_id, holder, displaced_attempt, reason}`) and not only to the live
+stream: who ran an attempt is a fact about the case, and a live stream is not
+evidence. Both records are best-effort — the lease is already decided by the
+conditional write, so an append failure is logged rather than allowed to change
+the outcome.
+
 ### 15.4 Model runtime: how to enable it, and what happens when it is off (Phase 4D)
 
 Enable path (all three must hold):

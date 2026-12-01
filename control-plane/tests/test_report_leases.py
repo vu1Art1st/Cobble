@@ -6,6 +6,7 @@ control-plane processes look like from the lease's point of view.
 
 from __future__ import annotations
 
+import json
 import sqlite3
 import time
 from threading import Event
@@ -215,6 +216,26 @@ def test_an_expired_lease_is_taken_over_once_and_recorded(
         }
         assert "report.lease_reclaimed" in event_types
         assert "report.completed" in event_types
+
+        # A takeover also lands in the case's tamper-evident audit chain: who ran
+        # the attempt is a fact about the case, not only a live-stream message.
+        with sqlite3.connect(_database_path(settings_store)) as connection:
+            connection.row_factory = sqlite3.Row
+            reclaimed = connection.execute(
+                "SELECT actor, payload_json FROM audit_events "
+                "WHERE case_id = ? AND kind = 'report.lease_reclaimed'",
+                (case_id,),
+            ).fetchall()
+        assert len(reclaimed) == 1
+        payload = json.loads(str(reclaimed[0]["payload_json"]))
+        assert payload["report_id"] == report_id
+        assert payload["displaced_attempt"] == 1
+        assert payload["reason"] in {"expired", "no_lease"}
+        assert str(reclaimed[0]["actor"]).startswith("report_service:")
+        verified = client.get(f"/api/v1/audit/cases/{case_id}/verify")
+        assert verified.status_code == 200, verified.text
+        assert verified.json()["ok"] is True
+        assert verified.json()["event_count"] >= 1
 
         # The abandoned owner finally wakes up: it must not write a second version.
         blocking.release.set()

@@ -14,6 +14,8 @@ from uuid import uuid4
 
 from pydantic import JsonValue
 
+from typing import TYPE_CHECKING
+
 from cobble.components.configuration import ConfigurationRecord, ConfigurationService
 from cobble.components.reporter import (
     DeterministicReporterRunner,
@@ -34,6 +36,9 @@ from cobble.storage.database import SqliteDatabase
 from cobble.storage.json_values import JsonObject, decode_json_object, encode_json_object
 from cobble.storage.report_leases import ReportLease
 from cobble.storage.values import utc_now_text
+
+if TYPE_CHECKING:
+    from cobble.components.audit_log import AuditLog
 
 _LOGGER = logging.getLogger(__name__)
 _MAX_MARKDOWN_BYTES = 1024 * 1024
@@ -78,6 +83,7 @@ class ReportService:
         configurations: ConfigurationService,
         artifacts: ArtifactStore,
         events: WorkbenchEventLog,
+        audit: AuditLog | None = None,
         runner: ReporterRunner,
         fallback_runner: DeterministicReporterRunner | None = None,
         holder: str | None = None,
@@ -91,6 +97,7 @@ class ReportService:
         self._configurations = configurations
         self._artifacts = artifacts
         self._events = events
+        self._audit = audit
         self._runner = runner
         self._fallback_runner = fallback_runner
         self._executor: ThreadPoolExecutor | None = None
@@ -596,16 +603,19 @@ class ReportService:
         event_type: str,
         reason: str,
     ) -> None:
-        """Record a lease transition on the workbench event stream.
+        """Record a lease transition in the event stream and the case audit chain.
 
-        Events are advisory here: a failure to append must not change the lease
-        outcome, so only the log records it.
+        Both records are advisory: the lease is already decided by the conditional
+        write, so a failure to append must not change the outcome. It is logged
+        instead of raised.
         """
 
         payload: JsonObject = {
             "report_id": report_id,
             "holder": holder,
-            "attempt": attempt_no,
+            # The attempt that lost the lease, not the one taking over: the
+            # audit answer to "who was displaced" is the useful one.
+            "displaced_attempt": attempt_no,
             "reason": reason,
         }
         try:
@@ -614,6 +624,15 @@ class ReportService:
                     "SELECT case_id FROM reports WHERE id = ?", (report_id,)
                 ).fetchone()
             case_id = None if row is None else str(row["case_id"])
+            if self._audit is not None and case_id is not None:
+                # A takeover is a fact about who ran what: it belongs in the
+                # case's tamper-evident chain, not only on the live stream.
+                self._audit.append(
+                    case_id=case_id,
+                    kind=event_type,
+                    actor=f"report_service:{holder}",
+                    payload=payload,
+                )
             self._events.publish(
                 event_type=event_type,
                 subject_type="report",
@@ -623,7 +642,7 @@ class ReportService:
                 case_id=case_id,
                 data=payload,
             )
-        except sqlite3.Error:
+        except (sqlite3.Error, StorageError):
             _LOGGER.exception("Report lease event could not be published report_id=%s", report_id)
 
     def _validate_inputs(

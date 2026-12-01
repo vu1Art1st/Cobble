@@ -363,6 +363,7 @@ def create_app(
         configurations=configuration_service,
         artifacts=artifact_store,
         events=workbench_event_log,
+        audit=audit_log,
         runner=report_runner,
         fallback_runner=DeterministicReporterRunner(),
     )

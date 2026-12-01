@@ -13,7 +13,7 @@ achieved says so, including the part that is not.
 | --- | --- | --- | --- |
 | 3A | Flag write path in core + BFF, reusing core's verification | **Done** | 5 routes; 12 Go tests; 8 pytest |
 | 3B | MCP `pending → approved`, execute for real, stable codes | **Done** | 3 routes; 7 Go tests in `internal/mcp`; 7 pytest |
-| 3C | Cross-process report lease | **Done** | migration `0027`, 4 pytest |
+| 3C | Cross-process report lease | **Done** | migration `0027`, 4 pytest (incl. the audit entry a takeover must leave) |
 | 3D | Runtime enable path + degradation contract | **Done except live external provider acceptance** | `start.sh check` line; 6 pytest |
 | 3E | Session creation permanently absent | **Done** | 3 pytest + contract §15.5 |
 
@@ -74,7 +74,9 @@ Implemented: `report_leases` (migration `0027`), one conditional
 `INSERT … ON CONFLICT DO UPDATE … WHERE expires_at <= ?` whose `rowcount` is the
 decision, TTL `2 × timeout + 120s` (floor 300s), renewal, release-on-completion,
 `start()` reconciliation for expired leases **and** for `running` reports with no
-lease row, `report.lease_taken_over|reclaimed|lost` events, and
+lease row, `report.lease_taken_over|reclaimed|lost` events, an audit-chain entry
+for every takeover and reclaim (`kind` = the event type, `actor` =
+`report_service:<holder>`, `displaced_attempt` + `reason` in the payload), and
 `409 report.lease_lost` for a stale owner.
 
 Not claimed: the lease is advisory against cooperating processes. A process that
