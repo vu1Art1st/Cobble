@@ -119,7 +119,7 @@ class ToolCatalog:
         return self._limits
 
     @classmethod
-    def load(cls, settings: ToolsSettings) -> "ToolCatalog":
+    def load(cls, settings: ToolsSettings) -> ToolCatalog:
         """Load and verify the catalog against its lock file."""
 
         catalog_bytes = _read_bytes(settings.catalog_path, "Tool catalog")

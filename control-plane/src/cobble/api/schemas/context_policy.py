@@ -51,7 +51,7 @@ class ContextPolicyResponse(BaseModel):
     created_at: str
 
     @classmethod
-    def from_snapshot(cls, snapshot: ContextPolicySnapshot) -> "ContextPolicyResponse":
+    def from_snapshot(cls, snapshot: ContextPolicySnapshot) -> ContextPolicyResponse:
         """Project a persisted revision with conservative token boundaries."""
 
         policy = snapshot.policy

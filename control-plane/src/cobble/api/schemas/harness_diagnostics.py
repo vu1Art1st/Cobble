@@ -87,7 +87,7 @@ class HarnessDiagnosticsResponse(BaseModel):
     checks: list[HarnessDiagnosticCheckResponse]
 
     @classmethod
-    def from_record(cls, record: HarnessDiagnosticView) -> "HarnessDiagnosticsResponse":
+    def from_record(cls, record: HarnessDiagnosticView) -> HarnessDiagnosticsResponse:
         """Project a diagnostic snapshot without exposing host paths."""
 
         return cls(

@@ -182,7 +182,7 @@ class PromptRegistry:
         *,
         tool_catalog_version: str,
         repository: PromptVersionRepository,
-    ) -> "PromptRegistry":
+    ) -> PromptRegistry:
         """Verify all locked templates and prepare immutable registrations."""
 
         lock = _load_lock(settings.lock_path)

@@ -52,7 +52,7 @@ class EvidenceResponse(BaseModel):
     created_at: str
 
     @classmethod
-    def from_record(cls, record: EvidenceRecordView) -> "EvidenceResponse":
+    def from_record(cls, record: EvidenceRecordView) -> EvidenceResponse:
         """Project a stored evidence reference into the wire contract."""
 
         return cls(

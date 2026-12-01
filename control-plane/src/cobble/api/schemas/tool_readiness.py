@@ -75,7 +75,7 @@ class ToolReadinessResponse(BaseModel):
     tools: list[ToolReadinessEntryResponse]
 
     @classmethod
-    def from_record(cls, record: ToolReadinessView) -> "ToolReadinessResponse":
+    def from_record(cls, record: ToolReadinessView) -> ToolReadinessResponse:
         """Project readiness without host-specific filesystem paths."""
 
         return cls(

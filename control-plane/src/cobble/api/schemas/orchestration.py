@@ -44,7 +44,7 @@ class TaskIntentResponse(BaseModel):
     finished_at: str | None
 
     @classmethod
-    def from_record(cls, record: TaskIntentRecord) -> "TaskIntentResponse":
+    def from_record(cls, record: TaskIntentRecord) -> TaskIntentResponse:
         """Project an intent without duplicating argument bodies."""
 
         error_code = None if record.error is None else str(record.error.get("code"))
@@ -89,7 +89,7 @@ class IntentOutcomeResponse(BaseModel):
     worker_call_id: str | None
 
     @classmethod
-    def from_outcome(cls, outcome: IntentOutcome) -> "IntentOutcomeResponse":
+    def from_outcome(cls, outcome: IntentOutcome) -> IntentOutcomeResponse:
         """Project one execution outcome."""
 
         tool = outcome.tool_result
@@ -117,7 +117,7 @@ class OrchestrationResponse(BaseModel):
     outcomes: list[IntentOutcomeResponse]
 
     @classmethod
-    def from_result(cls, result: OrchestrationResult) -> "OrchestrationResponse":
+    def from_result(cls, result: OrchestrationResult) -> OrchestrationResponse:
         """Project orchestration without raw Planner response bodies."""
 
         planner = result.planner_turn

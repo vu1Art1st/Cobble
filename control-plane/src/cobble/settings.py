@@ -373,7 +373,7 @@ class SettingsStore:
         config_file: Path | None = None,
         *,
         environ: Mapping[str, str] | None = None,
-    ) -> "SettingsStore":
+    ) -> SettingsStore:
         """Load YAML and apply the explicitly supported environment overrides."""
 
         environment = environ if environ is not None else _process_environment()

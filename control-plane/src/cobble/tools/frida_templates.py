@@ -37,7 +37,7 @@ class FridaTemplateRegistry:
         self._templates = templates
 
     @classmethod
-    def load(cls, settings: DeviceSettings) -> "FridaTemplateRegistry":
+    def load(cls, settings: DeviceSettings) -> FridaTemplateRegistry:
         """Load and verify every configured template."""
 
         lock = _load_lock(settings.frida_templates_lock_path)

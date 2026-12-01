@@ -141,7 +141,7 @@ class ContextPolicyCatalog:
         settings: ContextPolicySettings,
         *,
         repository: ContextPolicyRepository,
-    ) -> "ContextPolicyCatalog":
+    ) -> ContextPolicyCatalog:
         """Verify the seed file and lock before creating the catalog."""
 
         lock = _load_lock(settings.lock_path)

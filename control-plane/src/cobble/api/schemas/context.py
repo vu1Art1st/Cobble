@@ -61,7 +61,7 @@ class ContextPlanResponse(BaseModel):
     created_at: str
 
     @classmethod
-    def from_result(cls, result: ContextPlanResult) -> "ContextPlanResponse":
+    def from_result(cls, result: ContextPlanResult) -> ContextPlanResponse:
         """Project in-memory selection metadata and persisted hashes."""
 
         record = result.record
@@ -122,7 +122,7 @@ class ContextSummarySourceResponse(BaseModel):
     ordinal: int
 
     @classmethod
-    def from_record(cls, source: SummarySourceInput) -> "ContextSummarySourceResponse":
+    def from_record(cls, source: SummarySourceInput) -> ContextSummarySourceResponse:
         """Project one source member."""
 
         return cls(
@@ -152,7 +152,7 @@ class ContextSummaryResponse(BaseModel):
     created_at: str
 
     @classmethod
-    def from_record(cls, record: ContextSummaryRecord) -> "ContextSummaryResponse":
+    def from_record(cls, record: ContextSummaryRecord) -> ContextSummaryResponse:
         """Project one summary and its source lineage."""
 
         return cls(
@@ -186,7 +186,7 @@ class ContextCompactionResponse(BaseModel):
     created: list[ContextSummaryResponse]
 
     @classmethod
-    def from_result(cls, result: CompactionResult) -> "ContextCompactionResponse":
+    def from_result(cls, result: CompactionResult) -> ContextCompactionResponse:
         """Project newly created summaries."""
 
         return cls(

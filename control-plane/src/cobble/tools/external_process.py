@@ -131,7 +131,7 @@ class ExternalProcessRunner:
             elapsed_ms=elapsed_ms,
         )
 
-    def start(self, request: ExternalProcessRequest) -> "ManagedExternalProcess":
+    def start(self, request: ExternalProcessRequest) -> ManagedExternalProcess:
         """Start one managed process without waiting for its terminal state."""
 
         executable = self._validate_executable(request.executable)
@@ -209,9 +209,9 @@ class ManagedExternalProcess:
         self,
         *,
         process: subprocess.Popen[bytes],
-        stdout_reader: "_StreamReader",
-        stderr_reader: "_StreamReader",
-        budget: "_OutputBudget",
+        stdout_reader: _StreamReader,
+        stderr_reader: _StreamReader,
+        budget: _OutputBudget,
         started: float,
     ) -> None:
         self._process = process

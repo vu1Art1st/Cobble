@@ -42,7 +42,7 @@ class HarnessControl:
         self._adapter = adapter
 
     @classmethod
-    def from_settings(cls, settings: HarnessSettings) -> "HarnessControl":
+    def from_settings(cls, settings: HarnessSettings) -> HarnessControl:
         """Build a lazy adapter when the harness is enabled."""
 
         if not settings.enabled:

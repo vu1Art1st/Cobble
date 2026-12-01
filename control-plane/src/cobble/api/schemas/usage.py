@@ -36,7 +36,7 @@ class LlmCallResponse(BaseModel):
     elapsed_ms: int | None
 
     @classmethod
-    def from_record(cls, record: LlmCallRecord) -> "LlmCallResponse":
+    def from_record(cls, record: LlmCallRecord) -> LlmCallResponse:
         """Project one call without Prompt or response bodies."""
 
         return cls(
@@ -87,7 +87,7 @@ class UsageSummaryResponse(BaseModel):
     reasoning_tokens: int
 
     @classmethod
-    def from_summary(cls, summary: UsageSummary) -> "UsageSummaryResponse":
+    def from_summary(cls, summary: UsageSummary) -> UsageSummaryResponse:
         """Project one aggregate."""
 
         return cls(

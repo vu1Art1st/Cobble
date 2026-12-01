@@ -68,7 +68,7 @@ class CaseResponse(BaseModel):
     updated_at: str
 
     @classmethod
-    def from_record(cls, record: CaseRecordView) -> "CaseResponse":
+    def from_record(cls, record: CaseRecordView) -> CaseResponse:
         """Project a persisted case into the wire contract."""
 
         return cls(

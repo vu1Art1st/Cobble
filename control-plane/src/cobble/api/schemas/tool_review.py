@@ -84,7 +84,7 @@ class ApprovalResponse(BaseModel):
     consumed_at: str | None
 
     @classmethod
-    def from_record(cls, record: ApprovalRecordView) -> "ApprovalResponse":
+    def from_record(cls, record: ApprovalRecordView) -> ApprovalResponse:
         """Project an approval into the REST contract."""
 
         return cls(
@@ -215,7 +215,7 @@ class ToolRunResponse(BaseModel):
     elapsed_ms: int | None
 
     @classmethod
-    def from_record(cls, record: ToolRunRecordView) -> "ToolRunResponse":
+    def from_record(cls, record: ToolRunRecordView) -> ToolRunResponse:
         """Project a tool run into the REST contract."""
 
         return cls(

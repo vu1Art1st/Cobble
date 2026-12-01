@@ -48,7 +48,7 @@ class ArtifactResponse(BaseModel):
     created_at: str
 
     @classmethod
-    def from_record(cls, record: ArtifactRecordView) -> "ArtifactResponse":
+    def from_record(cls, record: ArtifactRecordView) -> ArtifactResponse:
         """Project an Artifact record into the public contract."""
 
         return cls(

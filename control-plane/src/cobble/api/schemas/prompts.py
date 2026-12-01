@@ -54,7 +54,7 @@ class PromptVersionResponse(BaseModel):
         record: PromptVersionView,
         *,
         stable_prefix_sha256: str | None = None,
-    ) -> "PromptVersionResponse":
+    ) -> PromptVersionResponse:
         """Project a Prompt version into the REST contract."""
 
         return cls(

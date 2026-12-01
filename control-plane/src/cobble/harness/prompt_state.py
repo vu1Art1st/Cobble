@@ -36,7 +36,7 @@ class PromptStateWriter:
         *,
         prompts: PromptRegistry,
         dsh_home: Path,
-    ) -> "PromptStateWriter":
+    ) -> PromptStateWriter:
         """Build the default CairnRE-managed state path under DSH home."""
 
         return cls(

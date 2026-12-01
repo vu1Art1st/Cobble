@@ -17,7 +17,7 @@ class SqliteDatabase:
         self._busy_timeout_ms = busy_timeout_ms
 
     @classmethod
-    def from_settings(cls, settings: StorageSettings) -> "SqliteDatabase":
+    def from_settings(cls, settings: StorageSettings) -> SqliteDatabase:
         """Build a database from validated storage settings."""
 
         return cls(settings.sqlite_path, settings.busy_timeout_ms)

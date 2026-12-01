@@ -54,7 +54,7 @@ class HarnessStatusResponse(BaseModel):
     last_session_id: str | None
 
     @classmethod
-    def from_record(cls, record: HarnessStatusView) -> "HarnessStatusResponse":
+    def from_record(cls, record: HarnessStatusView) -> HarnessStatusResponse:
         """Project runtime status without launch paths or environment."""
 
         return cls(
@@ -100,7 +100,7 @@ class HarnessTurnResponse(BaseModel):
         result: DshTurnResult,
         *,
         mirrored_event_count: int = 0,
-    ) -> "HarnessTurnResponse":
+    ) -> HarnessTurnResponse:
         """Project SDK output without raw Session events."""
 
         return cls(
@@ -164,7 +164,7 @@ class DshSessionResponse(BaseModel):
     last_event_hash: str
 
     @classmethod
-    def from_record(cls, record: DshSessionView) -> "DshSessionResponse":
+    def from_record(cls, record: DshSessionView) -> DshSessionResponse:
         """Project Session metadata without the source path."""
 
         return cls(
@@ -212,7 +212,7 @@ class DshMirrorResponse(BaseModel):
     status: str
 
     @classmethod
-    def from_record(cls, record: DshMirrorResultView) -> "DshMirrorResponse":
+    def from_record(cls, record: DshMirrorResultView) -> DshMirrorResponse:
         """Project a mirror result without source paths."""
 
         return cls(
@@ -279,7 +279,7 @@ class DshMirrorEventResponse(BaseModel):
     mirrored_at: str
 
     @classmethod
-    def from_record(cls, record: DshMirrorEventView) -> "DshMirrorEventResponse":
+    def from_record(cls, record: DshMirrorEventView) -> DshMirrorEventResponse:
         """Project one redacted event."""
 
         return cls(
@@ -343,7 +343,7 @@ class DshSessionVerificationResponse(BaseModel):
     def from_record(
         cls,
         record: DshSessionVerificationView,
-    ) -> "DshSessionVerificationResponse":
+    ) -> DshSessionVerificationResponse:
         """Project verification without source content."""
 
         return cls(

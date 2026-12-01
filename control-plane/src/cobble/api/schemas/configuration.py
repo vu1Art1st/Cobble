@@ -18,7 +18,7 @@ class _ResourceBase(BaseModel):
     environment: Environment = "production"
 
     @model_validator(mode="after")
-    def validate_scope(self) -> "_ResourceBase":
+    def validate_scope(self) -> _ResourceBase:
         if self.scope == "global" and self.project_id is not None:
             raise ValueError("global resources cannot set project_id")
         if self.scope == "project" and not self.project_id:
@@ -100,7 +100,7 @@ class McpServerCreate(_ResourceBase):
     cooldown_seconds: float = Field(default=30, gt=0, le=3600)
 
     @model_validator(mode="after")
-    def validate_transport(self) -> "McpServerCreate":
+    def validate_transport(self) -> McpServerCreate:
         if self.transport == "stdio" and not self.command:
             raise ValueError("stdio MCP servers require command")
         if self.transport in {"http", "sse"} and not self.url:

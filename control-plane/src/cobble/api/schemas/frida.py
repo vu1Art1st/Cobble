@@ -26,7 +26,7 @@ class FridaSessionResponse(BaseModel):
     started_at: str
 
     @classmethod
-    def from_snapshot(cls, snapshot: FridaSessionSnapshot) -> "FridaSessionResponse":
+    def from_snapshot(cls, snapshot: FridaSessionSnapshot) -> FridaSessionResponse:
         """Project a manager snapshot into the API contract."""
 
         return cls(

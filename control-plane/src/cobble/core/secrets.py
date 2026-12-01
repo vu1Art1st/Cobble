@@ -132,9 +132,7 @@ class CoreSecretClient(CoreRunner):
                 code="secret.invalid_input",
                 message="A secret version must be a positive integer",
             )
-        payload = self._run(
-            "secret-rollback", extra=("--name", name, "--version", str(version))
-        )
+        payload = self._run("secret-rollback", extra=("--name", name, "--version", str(version)))
         return _metadata(payload)
 
     def delete_secret(self, name: str, *, force: bool = False) -> None:
