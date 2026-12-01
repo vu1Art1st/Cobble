@@ -1,7 +1,8 @@
 # Cobble Workbench API Contract
 
 > Status: authoritative for the workbench backend
-> Date: 2026-11-29 (Phase 3 delta appended; Phase 1/2 sections unchanged)
+> Date: 2026-12-01 (Phase 4 delta appended in §15; Phase 1/2/3 sections unchanged
+> except where §4.4 corrected a route that never existed)
 > Scope: Cobble core domain services and the migration-period Workbench BFF
 > Related: `ARCHITECTURE_REALIGNMENT.md`, ADR-0029, `PLATFORM_CONTRACT.md`
 

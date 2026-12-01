@@ -17,8 +17,11 @@ achieved says so, including the part that is not.
 | 3D | Runtime enable path + degradation contract | **Done except live external provider acceptance** | `start.sh check` line; 6 pytest |
 | 3E | Session creation permanently absent | **Done** | 3 pytest + contract §15.5 |
 
-Gates: see §6. Working tree clean, three commits on the branch (3A `7dea512`,
-3C `fc827f2`, 3B `ed5c4fd`, 3D + docs last).
+Gates: see §6 — every one of them is green, including the two static gates the task
+book lists (`mypy --strict`, `ruff`) and the three live checks. Commits, in order:
+3A `7dea512`, 3C `fc827f2`, 3B `ed5c4fd`, docs `ab7f608`, 3D `52cd02a`, the audit
+chain `173cb26`, plus three repairs of debt that predates this branch
+(`a42c8ed` gofmt, `388deff` ruff, `0e00f8a` mypy + a real bug it found).
 
 ## 2. 3A — CandidateFlag write path
 
