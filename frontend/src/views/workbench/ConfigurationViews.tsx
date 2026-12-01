@@ -77,9 +77,11 @@ export function ToolsView({data,listToolDefinitions,getMcpTool,decideMcpTool,cal
    if(decision==="rejected"&&!rejectReason.trim())throw new Error("A rejection requires a reason; the backend refuses one without it.");
    const current=await getMcpTool(item.id);
    const result=await decideMcpTool(item.id,decision,rejectReason.trim(),current.etag,newIdempotencyKey());
-   setDecisionDone(`Core recorded ${decision} for ${item.name} (changed=${result.changed}, etag ${result.etag}).`);
    setRejectReason("");
+   // Refresh before announcing the result: the notice means the row on screen
+   // already shows core's new allowlist state, not that a request returned.
    await load();await loadAudit();await onChanged();
+   setDecisionDone(`Core recorded ${decision} for ${item.name} (changed=${result.changed}, etag ${result.etag}).`);
   }catch(cause){setDecisionError(errorText(cause))}
   finally{setBusy("")}
  };
