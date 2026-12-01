@@ -43,9 +43,9 @@ func TestLoadRejectsDuplicates(t *testing.T) {
 func TestLoadRejectsMissingResourceContracts(t *testing.T) {
 	dir := t.TempDir()
 	for name, content := range map[string]string{
-		"missing_output":   `{"tools":[{"name":"x","namespace":"case","command":["/bin/x"],"timeout_s":1,"max_memory_mb":1,"input_schema":{"type":"object","properties":{}}}]}`,
-		"bad_schema":       `{"tools":[{"name":"x","namespace":"case","command":["/bin/x"],"timeout_s":1,"max_memory_mb":1,"max_output_bytes":1,"input_schema":{"type":"array"}}]}`,
-		"missing_parent":   `{"tools":[{"name":"x","namespace":"case","command":["/bin/x"],"timeout_s":1,"max_memory_mb":1,"max_output_bytes":1,"input_schema":{"type":"object","required":["path"],"properties":{}}}]}`,
+		"missing_output":    `{"tools":[{"name":"x","namespace":"case","command":["/bin/x"],"timeout_s":1,"max_memory_mb":1,"input_schema":{"type":"object","properties":{}}}]}`,
+		"bad_schema":        `{"tools":[{"name":"x","namespace":"case","command":["/bin/x"],"timeout_s":1,"max_memory_mb":1,"max_output_bytes":1,"input_schema":{"type":"array"}}]}`,
+		"missing_parent":    `{"tools":[{"name":"x","namespace":"case","command":["/bin/x"],"timeout_s":1,"max_memory_mb":1,"max_output_bytes":1,"input_schema":{"type":"object","required":["path"],"properties":{}}}]}`,
 		"missing_namespace": `{"tools":[{"name":"x","command":["/bin/x"],"timeout_s":1,"max_memory_mb":1,"max_output_bytes":1,"input_schema":{"type":"object","properties":{}}}]}`,
 	} {
 		t.Run(name, func(t *testing.T) {
