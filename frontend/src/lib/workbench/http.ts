@@ -43,9 +43,26 @@ export async function request(path: string, init: RequestInit = {}, options: Req
 }
 export async function getJson<T>(path: string, options?: RequestOptions): Promise<T> { return (await request(path, {}, options)).json() as Promise<T>; }
 export async function getText(path: string, options?: RequestOptions): Promise<string> { return (await request(path, { headers: { Accept: "text/markdown, text/plain" } }, options)).text(); }
-export async function mutateJson<T>(method: "POST" | "PATCH" | "DELETE", path: string, body?: unknown, options?: RequestOptions): Promise<T> {
-  const response = await request(path, { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) }, { idempotencyKey: newIdempotencyKey(), ...options });
-  return response.status === 204 ? undefined as T : response.json() as Promise<T>;
+export async function mutateJson<T>(method: "POST" | "PUT" | "PATCH" | "DELETE", path: string, body?: unknown, options?: RequestOptions): Promise<T> {
+  // The key belongs to the user intent, not to the attempt: it is minted once
+  // here and reused by every retry, so a retried write is replayed rather than
+  // applied twice. Callers that already hold a key (a dialog the operator opened)
+  // pass it in and keep it across their own retries too.
+  const idempotencyKey = options?.idempotencyKey ?? newIdempotencyKey();
+  const init: RequestInit = { method, ...(body === undefined ? {} : { body: JSON.stringify(body) }) };
+  let lastError: unknown;
+  for (let attempt = 0; attempt < 2; attempt += 1) {
+    try {
+      const response = await request(path, init, { ...options, idempotencyKey });
+      return response.status === 204 ? undefined as T : response.json() as Promise<T>;
+    } catch (cause) {
+      lastError = cause;
+      // Only a transport failure is retried; a 4xx/5xx is the backend's answer.
+      const retryable = cause instanceof WorkbenchApiError && (cause.code === "client.network_unavailable" || cause.code === "client.timeout");
+      if (!retryable || attempt === 1) throw cause;
+    }
+  }
+  throw lastError;
 }
 export function query(values: Record<string, string | number | readonly string[] | undefined>): string {
   const params = new URLSearchParams();

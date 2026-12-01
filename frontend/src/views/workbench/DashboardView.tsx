@@ -4,7 +4,7 @@ import {Badge,Empty,formatTokens,Notice,PageHeader,Status} from "@/components/wo
 export function DashboardView({data,navigate}:{data:WorkbenchData;navigate:(r:Route)=>void;selectSession:(id:string)=>void}){
  const summary=data.dashboard;
  return <div className="page"><PageHeader title="Workbench overview" description="Current backend projections and execution state."/>
- {!summary&&<Notice>Dashboard aggregation is unavailable in explicit mock mode.</Notice>}
+ {!summary&&<Notice>The backend did not return a dashboard aggregation for this environment.</Notice>}
  <section className="metric-grid">
  <button className="metric" onClick={()=>navigate("tasks")}><span className="metric-icon blue"><Clock3 size={18}/></span><div><span>Active tasks</span><strong>{summary?.active_task_count??"-"}</strong><small>{summary?.failed_task_count??0} failed</small></div></button>
  <button className="metric" onClick={()=>navigate("conversations")}><span className="metric-icon amber"><ShieldAlert size={18}/></span><div><span>Pending approvals</span><strong>{summary?.pending_approval_count??"-"}</strong><small>Human decision required</small></div></button>
