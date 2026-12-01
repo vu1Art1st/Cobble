@@ -79,7 +79,7 @@ from cobble.settings import SettingsStore
 from cobble.storage.agent_sessions import AgentSessionRepository
 from cobble.storage.approvals import ApprovalRepository
 from cobble.storage.artifacts import ArtifactStore
-from cobble.storage.audit import AuditRepository
+from cobble.storage.audit import AuditRepository, GlobalAuditRepository
 from cobble.storage.cases import CaseRepository
 from cobble.storage.context_policies import ContextPolicyRepository
 from cobble.storage.context_records import ContextPlanRepository, ContextSummaryRepository
@@ -146,6 +146,7 @@ def create_app(
             data_root=storage_settings.data_root,
         ),
         cases=case_repository,
+        global_audit=GlobalAuditRepository(database),
     )
     event_repository = TaskEventRepository(database)
     task_event_log = TaskEventLog(event_repository)
@@ -350,7 +351,10 @@ def create_app(
     )
     core_secret_client = CoreSecretClient.from_environment()
     configuration_service = ConfigurationService(
-        database, events=workbench_event_log, core_secrets=core_secret_client
+        database,
+        events=workbench_event_log,
+        core_secrets=core_secret_client,
+        audit=audit_log,
     )
     # Phase 4B: approved MCP tools execute through the broker and core's stdio
     # client. Wired here because the broker is built before configuration.

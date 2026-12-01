@@ -129,12 +129,14 @@ class ConfigurationService:
         mcp_probe: McpProbe | None = None,
         events: WorkbenchEventLog | None = None,
         core_secrets: CoreSecretClient | None = None,
+        audit: AuditLog | None = None,
     ) -> None:
         self._database = database
         self._model_probe = model_probe or ModelProfileProbe()
         self._mcp_probe = mcp_probe or McpProbe()
         self._events = events
         self._core_secrets = core_secrets
+        self._audit = audit
 
     def create(
         self,
@@ -1210,8 +1212,31 @@ class ConfigurationService:
     def _publish_tool_decision(
         self, definition: McpToolDefinition, *, decision: str, actor: str
     ) -> None:
-        """Publish the decision after the write commits."""
+        """Record the decision after the write commits: global audit chain + stream.
 
+        An MCP tool definition belongs to no case, so the decision goes to the
+        global chain rather than a case chain. Both records are best-effort: the
+        decision is already durable, and a failed append must not undo it.
+        """
+
+        payload: JsonObject = {
+            "definition_id": definition.id,
+            "server_id": definition.server_id,
+            "tool_name": definition.tool_name,
+            "schema_sha256": definition.schema_sha256,
+            "decision": decision,
+            "actor": actor,
+        }
+        if self._audit is not None:
+            try:
+                self._audit.append_global(
+                    kind=f"mcp_tool.{decision}", actor=actor, payload=payload
+                )
+            except CairnError:
+                _LOGGER.exception(
+                    "MCP tool decision could not be audited definition_id=%s",
+                    definition.id,
+                )
         if self._events is None:
             return
         self._events.publish(
@@ -1219,14 +1244,7 @@ class ConfigurationService:
             subject_type="mcp_tool_definition",
             subject_id=definition.id,
             scope_kind="global",
-            data={
-                "definition_id": definition.id,
-                "server_id": definition.server_id,
-                "tool_name": definition.tool_name,
-                "schema_sha256": definition.schema_sha256,
-                "decision": decision,
-                "actor": actor,
-            },
+            data=payload,
         )
 
     def delete(self, resource_id: str, *, expected_revision: int) -> None:

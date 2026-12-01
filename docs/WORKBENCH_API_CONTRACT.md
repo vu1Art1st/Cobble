@@ -1374,6 +1374,20 @@ pending ──approve──▶ approved ──rediscovery with a new schema_sha2
 - A rejected tool is refused with `409 mcp_tool.rejected`; a pending tool with
   `409 mcp_tool.not_approved`. Neither is silently downgraded to "run anyway".
 
+A decision leaves two records, both written after the row commits:
+
+- `workbench_events` → `mcp_tool.approved` / `mcp_tool.rejected` (the SSE stream).
+- the **global audit chain** → `audit_global_events`, same append-only hash
+  construction as the case chain but over the constant scope `global`, because a
+  tool definition belongs to no case and `audit_events.case_id` is NOT NULL.
+  `entry.kind` is the event type, `entry.actor` the reviewer, and the payload
+  carries `definition_id`, `server_id`, `tool_name`, `schema_sha256`, `decision`.
+
+`GET /api/v1/audit/global` reads that chain back with its verification result
+(`events[]` + `verification{ok, event_count, last_seq, last_hash}`). Both records
+are best-effort: the decision is already durable, so an append failure is logged
+and never reported as a failed decision.
+
 Routes:
 
 | Route | Notes |
@@ -1381,6 +1395,7 @@ Routes:
 | `GET /api/v1/workbench/mcp-tools/{definition_id}` | Returns the definition and the `etag` its decision needs |
 | `POST /api/v1/workbench/mcp-tools/{definition_id}/decision` | `Idempotency-Key` + required `If-Match`; returns `ETag` |
 | `POST /api/v1/workbench/mcp-tool-calls` | Executes one approved tool |
+| `GET /api/v1/audit/global` | Reads the global audit chain (tool decisions) and verifies it |
 
 `If-Match` carries `"mtool-" + sha256(id:revision:schema_sha256)[:32]`. Because the
 token is derived from the schema hash, a rediscovery that changes neither keeps a
@@ -1582,13 +1597,15 @@ away from the code.
 | `mcp.unreachable` | `…::test_an_unreachable_peer_is_a_stable_code_not_a_hang` |
 | `mcp.protocol_incompatible` | `…::test_an_incompatible_protocol_is_reported_as_such` |
 | both MCP mutations require `Idempotency-Key` | `…::test_both_mcp_mutations_require_an_idempotency_key` |
+| approval and rejection are audited globally (`GET /audit/global`, chain verifies, append-only) | `…::test_a_decision_is_recorded_in_the_global_audit_chain` |
 | core MCP client error taxonomy | `internal/mcp/client_test.go` (7 tests) |
 | second process cannot run a leased report | `tests/test_report_leases.py::test_a_live_lease_blocks_a_second_process_and_survives_its_start` |
 | expired lease taken over once, stale owner gets `report.lease_lost` | `…::test_an_expired_lease_is_taken_over_once_and_recorded` |
 | claim is one conditional write | `…::test_the_claim_is_a_conditional_write_not_a_read_then_write` |
 | `_complete` on a foreign lease → `report.lease_lost` | `…::test_completing_a_report_another_process_owns_is_refused` |
+| `report.lease_taken_over|reclaimed` also lands in the case audit chain | `…::test_an_expired_lease_is_taken_over_once_and_recorded` |
 | `503 model.runtime_disabled` + turn persisted failed | `tests/test_model_runtime_contract.py::test_a_disabled_runtime_refuses_the_turn_but_still_records_it` |
 | enabled readback: usage/model/finish_reason/tool_run_ids | `…::test_an_enabled_runtime_reads_back_usage_model_and_finish_reason` |
 | provider timeout / 429 / quota codes | `…::test_a_provider_failure_has_a_stable_code_and_retry_hint` |
 | `POST /workbench/sessions` does not exist | `tests/test_session_creation_absent.py` (3 tests) |
-| migrations 0027/0028 apply and roll back | `tests/test_migrations.py::test_latest_migrations_roll_back_and_reapply` |
+| migrations 0027/0028/0029 apply and roll back | `tests/test_migrations.py::test_latest_migrations_roll_back_and_reapply` |

@@ -18,6 +18,10 @@ from fastapi.testclient import TestClient
 from cobble.app import create_app
 from cobble.settings import SettingsStore
 
+
+def _database_path(settings_store: SettingsStore) -> str:
+    return str(settings_store.get_app().storage.sqlite_path)
+
 _FIXTURE = Path(__file__).resolve().parent / "fixtures" / "mcp_stdio_server.py"
 _PYTHON = sys.executable
 
@@ -404,6 +408,55 @@ def test_an_incompatible_protocol_is_reported_as_such(
         assert result["ok"] is False, result
         assert result["error"]["code"] == "mcp.protocol_incompatible"
         assert "protocol" in result["error"]["message"].lower()
+
+
+def test_a_decision_is_recorded_in_the_global_audit_chain(
+    settings_store: SettingsStore, core_binary: Path, core_database: Path
+) -> None:
+    del core_binary, core_database
+    app = create_app(settings_store)
+    with TestClient(app) as client:
+        server_id = _mcp_server(client)
+        _discover(client, server_id)
+        found = _definition(client, server_id)
+        definition_id = str(found["definition"]["id"])
+        approved = client.post(
+            f"/api/v1/workbench/mcp-tools/{definition_id}/decision",
+            headers={"If-Match": str(found["etag"]), "Idempotency-Key": "audit-1"},
+            json={"decision": "approved", "reason": "reviewed the schema"},
+        )
+        assert approved.status_code == 200, approved.text
+        # A second server contributes a second pending definition, so the reject
+        # path is audited too: approval is one-way until the schema changes.
+        other_server = _mcp_server(client)
+        _discover(client, other_server)
+        other = _definition(client, other_server)
+        rejected = client.post(
+            f"/api/v1/workbench/mcp-tools/{other['definition']['id']}/decision",
+            headers={"If-Match": str(other["etag"]), "Idempotency-Key": "audit-2"},
+            json={"decision": "rejected", "reason": "not this one"},
+        )
+        assert rejected.status_code == 200, rejected.text
+        assert client.get(
+            f"/api/v1/workbench/mcp-tools/{definition_id}"
+        ).json()["definition"]["allowlist_status"] == "approved"
+        chain = client.get("/api/v1/audit/global")
+
+    assert chain.status_code == 200, chain.text
+    body = chain.json()
+    assert body["verification"]["ok"] is True
+    kinds = [item["kind"] for item in body["events"]]
+    assert kinds == ["mcp_tool.approved", "mcp_tool.rejected"]
+    first = body["events"][0]
+    assert first["payload"]["definition_id"] == definition_id
+    assert first["payload"]["tool_name"] == "echo"
+    assert first["actor"] == "local_reviewer"
+    # A chain that can be edited is not an audit trail.
+    with sqlite3.connect(_database_path(settings_store)) as connection:
+        with pytest.raises(sqlite3.DatabaseError):
+            connection.execute("UPDATE audit_global_events SET kind = 'tampered'")
+        with pytest.raises(sqlite3.DatabaseError):
+            connection.execute("DELETE FROM audit_global_events")
 
 
 def test_both_mcp_mutations_require_an_idempotency_key(

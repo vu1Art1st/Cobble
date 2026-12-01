@@ -102,3 +102,38 @@ class AuditExportResponse(BaseModel):
             last_hash=record.last_hash,
             verification=AuditVerificationResponse.from_record(record.verification),
         )
+
+
+class GlobalAuditEventResponse(BaseModel):
+    """One event from the chain for acts that belong to no case."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    seq: int
+    kind: str
+    actor: str
+    payload: dict[str, object]
+    event_hash: str
+    created_at: str
+
+    @classmethod
+    def from_record(cls, record: object) -> "GlobalAuditEventResponse":
+        return cls(
+            id=str(getattr(record, "id")),
+            seq=int(getattr(record, "seq")),
+            kind=str(getattr(record, "kind")),
+            actor=str(getattr(record, "actor")),
+            payload=dict(getattr(record, "payload")),
+            event_hash=str(getattr(record, "event_hash")),
+            created_at=str(getattr(record, "created_at")),
+        )
+
+
+class GlobalAuditResponse(BaseModel):
+    """The global chain plus its verification result."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    events: list[GlobalAuditEventResponse]
+    verification: AuditVerificationResponse

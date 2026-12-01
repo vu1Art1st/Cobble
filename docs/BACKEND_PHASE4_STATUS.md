@@ -12,7 +12,7 @@ achieved says so, including the part that is not.
 | Slice | Target | Implemented | Evidence |
 | --- | --- | --- | --- |
 | 3A | Flag write path in core + BFF, reusing core's verification | **Done** | 5 routes; 12 Go tests; 8 pytest |
-| 3B | MCP `pending → approved`, execute for real, stable codes | **Done** | 3 routes; 7 Go tests in `internal/mcp`; 7 pytest |
+| 3B | MCP `pending → approved`, execute for real, stable codes | **Done** | 4 routes (3 workbench + `GET /audit/global`); migrations `0028`/`0029`; 7 Go tests in `internal/mcp`; 9 pytest |
 | 3C | Cross-process report lease | **Done** | migration `0027`, 4 pytest (incl. the audit entry a takeover must leave) |
 | 3D | Runtime enable path + degradation contract | **Done except live external provider acceptance** | `start.sh check` line; 6 pytest |
 | 3E | Session creation permanently absent | **Done** | 3 pytest + contract §15.5 |
@@ -59,6 +59,13 @@ Implemented:
   oversized response and tool error; the discovery probe and the execution client
   share one supported-revision set (`2025-06-18`, `2025-03-26`, `2024-11-05`), so a
   server cannot pass discovery and then fail execution on a version mismatch.
+- A decision leaves two records: `mcp_tool.approved|rejected` on the stream, and an
+  entry in a new **global audit chain** (migration `0029`). The case chain could
+  not hold it — `audit_events.case_id` is NOT NULL — so the global chain is the
+  same append-only hash construction over the constant scope `global`, with its own
+  verification and `GET /api/v1/audit/global` to read it back. Keeping the two
+  constructions separate is deliberate: folding `scope` into the case material
+  would invalidate every stored case chain.
 
 Not claimed:
 
