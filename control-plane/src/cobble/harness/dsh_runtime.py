@@ -330,7 +330,8 @@ def _classify_provider_error(message: str) -> tuple[str, bool]:
     """
 
     upper = message.upper()
-    if "RATE_LIMIT" in upper or "RATE LIMIT" in upper or "HTTP 429" in upper or "429" in upper:
+    rate_limited = ("RATE_LIMIT", "RATE LIMIT", "HTTP 429", "STATUS 429", "(429)")
+    if any(marker in upper for marker in rate_limited):
         return ("model.provider_rate_limited", True)
     if "QUOTA" in upper:
         return ("model.provider_quota_exhausted", False)

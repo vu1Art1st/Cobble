@@ -117,7 +117,7 @@ Run on this branch, in this order, all green unless noted:
 
 | # | Command | Result |
 | --- | --- | --- |
-| 1 | `tools/bin/gofmt -l cmd internal` | clean for every file this phase touched — **two baseline files are unformatted on `main` too** (`internal/selfheal/config.go`, `internal/tools/manifest_test.go`); see §7 |
+| 1 | `tools/bin/gofmt -l cmd internal` | clean. Two files were already unformatted on `main` (`internal/selfheal/config.go`, `internal/tools/manifest_test.go`); they are fixed in a separate whitespace-only commit `a42c8ed` so the gate is genuinely clean instead of conditionally clean |
 | 2 | `./start.sh build` (bash, zsh) | exit 0 |
 | 3 | `tools/bin/go vet ./...` | exit 0 |
 | 4 | `tools/bin/go test -count=1 ./...` | all packages ok |
@@ -149,10 +149,9 @@ by one or handed over. Each item, with the disposition:
 
 ## 8. Known open items
 
-- `gofmt` drift in two files that pre-date this phase and are untouched by it.
-  They are not reformatted here to keep the branch's diff scoped to Phase 4; the
-  fix is a whitespace-only `style:` commit, or fold it into the next maintenance
-  pass.
+- ~~`gofmt` drift~~ **closed**: `a42c8ed` reformats the two files that were
+  already unformatted on `main` (whitespace only), so `tools/bin/gofmt -l cmd
+  internal` is now empty rather than empty-except-two
 - Live external provider acceptance for 3D (see §5).
 - `frontend/` still declares `session.create` as blocked; deleting that declaration
   is frontend work (Phase 4 frontend), and the backend deliberately adds no route
