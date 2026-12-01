@@ -208,7 +208,8 @@ func main() {
 			}
 		}
 
-	case "wb-status", "wb-export", "wb-import", "wb-rebuild", "wb-apply", "wb-events", "wb-candidates":
+	case "wb-status", "wb-export", "wb-import", "wb-rebuild", "wb-apply", "wb-events", "wb-candidates",
+		"wb-candidate-create", "wb-candidate-ground", "wb-candidate-reject", "wb-submission-create":
 		if err := runWorkbenchCommand(fs, bb); err != nil {
 			writeWorkbenchError(err)
 			os.Exit(1)
@@ -920,7 +921,12 @@ func runWorkbenchCommand(fs *flag.FlagSet, bb *blackboard.Blackboard) error {
 	file := sub.String("file", "", "JSON export or bundle path (wb-import/wb-rebuild)")
 	since := sub.Int64("since", 0, "read core domain events after this sequence (wb-events)")
 	limit := sub.Int("limit", 500, "maximum events to read (wb-events, wb-candidates)")
-	challenge := sub.String("challenge", "", "challenge id (wb-candidates)")
+	challenge := sub.String("challenge", "", "challenge id (wb-candidates, flag write verbs)")
+	candidateID := sub.Int64("candidate-id", 0, "flag candidate row id (flag write verbs)")
+	sourceFactID := sub.Int64("source-fact-id", 0, "fact id the candidate literal came from (wb-candidate-create)")
+	literal := sub.String("flag", "", "candidate flag literal (wb-candidate-create, wb-submission-create)")
+	body := sub.String("body", "", "candidate derivation note (wb-candidate-create)")
+	reason := sub.String("reason", "", "rejection reason (wb-candidate-reject)")
 	if err := sub.Parse(fs.Args()[1:]); err != nil {
 		return err
 	}
@@ -955,6 +961,35 @@ func runWorkbenchCommand(fs *flag.FlagSet, bb *blackboard.Blackboard) error {
 			return err
 		}
 		return printJSON(ledger)
+
+	case "wb-candidate-create", "wb-candidate-ground", "wb-candidate-reject", "wb-submission-create":
+		operation := workbench.Operation{
+			ChallengeID: *challenge, CandidateID: *candidateID,
+			SourceFactID: *sourceFactID, Flag: *literal, Body: *body, Reason: *reason,
+		}
+		switch verb {
+		case "wb-candidate-create":
+			operation.Op = "candidate.create"
+		case "wb-candidate-ground":
+			operation.Op = "candidate.ground"
+		case "wb-candidate-reject":
+			operation.Op = "candidate.reject"
+		case "wb-submission-create":
+			operation.Op = "submission.create"
+			if url := strings.TrimSpace(os.Getenv("COBBLE_PLATFORM_URL")); url != "" {
+				client, err := platform.New(platformConfigFromEnv())
+				if err != nil {
+					return fmt.Errorf("platform config: %w", err)
+				}
+				service.SetSubmitter(client)
+			}
+		}
+		service.SetFlagReplayMode(envOr("COBBLE_WORKBENCH_REPLAY_MODE", ""))
+		results, err := service.ApplyOperations(*environment, []workbench.Operation{operation})
+		if err != nil {
+			return err
+		}
+		return printJSON(flagWriteResponse(*challenge, results[0]))
 
 	case "wb-apply":
 		if strings.TrimSpace(*file) == "" {
@@ -1020,6 +1055,29 @@ func runWorkbenchCommand(fs *flag.FlagSet, bb *blackboard.Blackboard) error {
 	return fmt.Errorf("unknown workbench command %q", verb)
 }
 
+// flagWriteResponse projects one flag-write OperationResult into the verb's
+// stdout contract. The candidate row is authoritative; grounded/status exist so
+// the BFF does not have to infer the decision from the row alone.
+func flagWriteResponse(challengeID string, result workbench.OperationResult) map[string]any {
+	response := map[string]any{
+		"challenge_id": challengeID, "op": result.Op, "created": result.Created,
+	}
+	if result.CandidateID != 0 {
+		response["candidate_id"] = result.CandidateID
+	}
+	if result.Candidate != nil {
+		response["candidate"] = result.Candidate
+		response["status"] = result.Candidate.Status
+		if result.Op == "candidate.ground" {
+			response["grounded"] = result.Grounded
+		}
+	}
+	if result.Submission != nil {
+		response["submission"] = result.Submission
+	}
+	return response
+}
+
 func printJSON(value any) error {
 	encoder := json.NewEncoder(os.Stdout)
 	encoder.SetEscapeHTML(false)
@@ -1042,6 +1100,20 @@ func writeWorkbenchError(err error) {
 		code = "unknown_challenge"
 	case errors.Is(err, workbench.ErrInvalidInput):
 		code = "invalid_input"
+	case errors.Is(err, workbench.ErrUnknownCandidate):
+		code = "unknown_candidate"
+	case errors.Is(err, workbench.ErrCandidateSourceRequired):
+		code = "candidate_source_required"
+	case errors.Is(err, workbench.ErrCandidateNotGroundable):
+		code = "candidate_not_grounded"
+	case errors.Is(err, workbench.ErrCandidateRejected):
+		code = "candidate_rejected"
+	case errors.Is(err, workbench.ErrCandidateAlreadyDecided):
+		code = "candidate_already_decided"
+	case errors.Is(err, workbench.ErrSubmissionDuplicate):
+		code = "submission_duplicate"
+	case errors.Is(err, workbench.ErrSubmissionUnavailable):
+		code = "submission_provider_unavailable"
 	}
 	envelope := map[string]any{"error": map[string]string{"code": code, "message": err.Error()}}
 	encoder := json.NewEncoder(os.Stderr)

@@ -1,8 +1,14 @@
-"""Read-only projection of Cobble core's flag ledger for one Challenge.
+"""Projection of Cobble core's flag ledger for one Challenge.
 
 Cobble core owns candidate flags, their grounding derivations and the submission
 ledger. This service reads them through the core CLI and returns them typed; it
 never persists a copy, so there is exactly one writer for these facts.
+
+Phase 4 adds the write half. The BFF still decides nothing: it forwards the
+operator's intent to core and returns core's own verdict, including the score a
+submission received. Grounding in particular is core's verification path
+(``internal/state/flag_verification.go``); there is no second implementation
+here.
 """
 
 from dataclasses import dataclass
@@ -59,6 +65,15 @@ class Submission:
 
 
 @dataclass(frozen=True, slots=True)
+class CandidateGrounding:
+    """One grounding decision core made, with the row it now holds."""
+
+    candidate: CandidateFlag
+    grounded: bool
+    status: str
+
+
+@dataclass(frozen=True, slots=True)
 class FlagLedger:
     """The flag ledger of one Challenge, read from core."""
 
@@ -78,6 +93,67 @@ class ChallengeFlagService:
     ) -> None:
         self._core = core
         self._challenges = challenges
+
+    def create_candidate(
+        self,
+        challenge_id: str,
+        *,
+        source_fact_id: int,
+        flag: str,
+        body: str = "",
+    ) -> tuple[CandidateFlag, bool]:
+        """Record one operator-proposed candidate flag in core.
+
+        Returns the authoritative row and whether this call created it. A repeat
+        of the same literal is core's idempotent replay, not a second fact.
+        """
+
+        self._challenges.get_challenge(challenge_id)
+        payload = self._core.candidate_create(
+            challenge_id=challenge_id,
+            source_fact_id=source_fact_id,
+            flag=flag,
+            body=body,
+        )
+        created = payload.get("created")
+        if not isinstance(created, bool):
+            raise StorageError("Cobble core did not report whether the candidate was created")
+        return _candidate(payload.get("candidate")), created
+
+    def ground_candidate(self, challenge_id: str, candidate_id: int) -> CandidateGrounding:
+        """Ask core's verification path to ground one candidate."""
+
+        self._challenges.get_challenge(challenge_id)
+        payload = self._core.candidate_ground(
+            challenge_id=challenge_id, candidate_id=candidate_id
+        )
+        return CandidateGrounding(
+            candidate=_candidate(payload.get("candidate")),
+            grounded=_bool(payload, "grounded"),
+            status=_text(payload, "status"),
+        )
+
+    def reject_candidate(
+        self, challenge_id: str, candidate_id: int, *, reason: str
+    ) -> CandidateFlag:
+        """Record an operator rejection; the reason is kept in the ledger."""
+
+        self._challenges.get_challenge(challenge_id)
+        payload = self._core.candidate_reject(
+            challenge_id=challenge_id, candidate_id=candidate_id, reason=reason
+        )
+        return _candidate(payload.get("candidate"))
+
+    def create_submission(
+        self, challenge_id: str, candidate_id: int, *, flag: str
+    ) -> Submission:
+        """Submit one grounded candidate and return the platform's own outcome."""
+
+        self._challenges.get_challenge(challenge_id)
+        payload = self._core.submission_create(
+            challenge_id=challenge_id, candidate_id=candidate_id, flag=flag
+        )
+        return _submission(payload.get("submission"))
 
     def ledger(self, challenge_id: str, *, limit: int = DEFAULT_LEDGER_LIMIT) -> FlagLedger:
         """Read core's ledger for one Challenge.

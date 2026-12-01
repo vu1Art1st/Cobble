@@ -55,6 +55,17 @@ FACT_MUTATIONS: Final[tuple[tuple[str, str, str], ...]] = (
     ("PUT", "/api/v1/settings/context-policy", "/api/v1/workbench/settings/context-policy"),
 )
 
+# Native (non-legacy) fact mutations added after the compatibility freeze. They
+# are not legacy routes, so they have no successor and no removal date, but they
+# do create facts and therefore always require an Idempotency-Key, in every
+# deployment mode.
+NATIVE_FACT_MUTATIONS: Final[tuple[str, ...]] = (
+    "/api/v1/challenges/{challenge_id}/candidates",
+    "/api/v1/challenges/{challenge_id}/candidates/{candidate_id}/ground",
+    "/api/v1/challenges/{challenge_id}/candidates/{candidate_id}/reject",
+    "/api/v1/challenges/{challenge_id}/submissions",
+)
+
 # Legacy controls that are idempotent by construction: replaying one converges on
 # the same state instead of producing another fact. They are deliberately exempt,
 # with the reason recorded so the exemption is a decision rather than an omission.
@@ -101,6 +112,10 @@ def _pattern(template: str) -> re.Pattern[str]:
     return re.compile("^" + re.sub(r"\\\{[a-z_]+\\\}", "[^/]+", escaped) + "$")
 
 
+_NATIVE: Final[tuple[re.Pattern[str], ...]] = tuple(
+    _pattern(template) for template in NATIVE_FACT_MUTATIONS
+)
+
 _LEGACY: Final[tuple[tuple[str, re.Pattern[str], str, str | None], ...]] = tuple(
     (method, _pattern(template), "fact mutation", successor)
     for method, template, successor in FACT_MUTATIONS
@@ -122,6 +137,10 @@ def decide(method: str, path: str, *, require_for_legacy: bool) -> IdempotencyDe
     normalized = method.upper()
     if path.startswith(WORKBENCH_PREFIX) and normalized in {"POST", "PUT", "PATCH", "DELETE"}:
         return IdempotencyDecision(required=True, reason="workbench mutation", successor=None)
+    if normalized in {"POST", "PUT", "PATCH", "DELETE"}:
+        for pattern in _NATIVE:
+            if pattern.match(path):
+                return IdempotencyDecision(required=True, reason="native fact mutation", successor=None)
     for candidate_method, pattern, reason, successor in _LEGACY:
         if candidate_method != normalized or not pattern.match(path):
             continue

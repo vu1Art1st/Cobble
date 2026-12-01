@@ -230,6 +230,27 @@ class ModelTurnError(CairnError):
         )
 
 
+class DependencyError(CairnError):
+    """An external dependency the local build needs is not configured/reachable."""
+
+    def __init__(
+        self,
+        *,
+        code: str,
+        message: str,
+        hint: str | None = None,
+        retryable: bool = False,
+    ) -> None:
+        super().__init__(
+            code=code,
+            category=ErrorCategory.storage,
+            message=message,
+            http_status=503,
+            hint=hint,
+            retryable=retryable,
+        )
+
+
 class TurnCancelledError(ConflictError):
     """An operator cancellation stopped the turn before it produced an outcome."""
 

@@ -7,6 +7,7 @@
 package workbench
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -17,6 +18,7 @@ import (
 	"unicode/utf8"
 
 	"cobble/internal/blackboard"
+	"cobble/internal/state"
 )
 
 // Sentinel policy errors. The BFF maps these onto stable API error codes.
@@ -70,6 +72,14 @@ type Store interface {
 
 	ListFlagCandidates(challengeID string, limit int) ([]blackboard.FlagCandidate, error)
 	ListFlagDerivationsByCandidate(candidateID int64, limit int) ([]blackboard.FlagDerivation, error)
+	GetFlagCandidate(challengeID, flag string) (blackboard.FlagCandidate, bool, error)
+	GetFlagCandidateByID(id int64) (blackboard.FlagCandidate, bool, error)
+	AddFlagCandidate(blackboard.FlagCandidate) (int64, error)
+	SetFlagCandidateStatus(id int64, status string, direct bool) error
+	AddFlagDerivation(blackboard.FlagDerivation) (int64, error)
+	WasFlagSubmitted(challengeID, flag string) (bool, error)
+	AddSubmission(challengeID, flag string) (int64, error)
+	UpdateSubmission(id int64, status string, score int) error
 	ListSubmissions(challengeID string, limit int) ([]blackboard.Submission, error)
 
 	AppendDomainEvent(blackboard.DomainEvent) (blackboard.DomainEvent, error)
@@ -80,9 +90,33 @@ type Store interface {
 
 // Service applies Project/Challenge domain policy on top of a Store.
 type Service struct {
-	store Store
-	epoch string
-	now   func() string
+	store      Store
+	epoch      string
+	now        func() string
+	submitter  Submitter
+	replayMode string
+}
+
+// SetFlagReplayMode selects the replay policy the shared grounding decision
+// uses. Empty means core's default fallback mode.
+func (s *Service) SetFlagReplayMode(mode string) {
+	s.replayMode = strings.TrimSpace(mode)
+}
+
+// groundingDeps binds the shared verification path to this service's store.
+// *blackboard.Blackboard is the only Store implementation, and the verification
+// code reads the board directly; this keeps the persistence interface as small
+// as the Project/Challenge policy needs it to be.
+func (s *Service) groundingDeps() state.GroundingDeps {
+	board, _ := s.store.(*blackboard.Blackboard)
+	return state.GroundingDeps{Board: board, ReplayMode: s.replayMode}
+}
+
+// SetSubmitter installs the platform seam the submission operation uses. A
+// nil/absent submitter makes `submission.create` fail closed with
+// ErrSubmissionUnavailable rather than reporting an invented verdict.
+func (s *Service) SetSubmitter(submitter Submitter) {
+	s.submitter = submitter
 }
 
 // New builds a Service emitting events stamped with stream epoch.
@@ -875,6 +909,15 @@ type Operation struct {
 	ExpectedRevision int64           `json:"expected_revision,omitempty"`
 	ProjectPatch     *ProjectPatch   `json:"project_patch,omitempty"`
 	ChallengePatch   *ChallengePatch `json:"challenge_patch,omitempty"`
+
+	// Flag-write operands (candidate.create / candidate.ground /
+	// candidate.reject / submission.create).
+	ChallengeID  string `json:"challenge_id,omitempty"`
+	CandidateID  int64  `json:"candidate_id,omitempty"`
+	SourceFactID int64  `json:"source_fact_id,omitempty"`
+	Flag         string `json:"flag,omitempty"`
+	Body         string `json:"body,omitempty"`
+	Reason       string `json:"reason,omitempty"`
 }
 
 // OperationResult reports the outcome of one operation. The authoritative record
@@ -887,6 +930,10 @@ type OperationResult struct {
 	Created     bool                           `json:"created,omitempty"`
 	Project     *blackboard.Project            `json:"project,omitempty"`
 	Challenge   *blackboard.WorkbenchChallenge `json:"challenge,omitempty"`
+	CandidateID int64                          `json:"candidate_id,omitempty"`
+	Grounded    bool                           `json:"grounded,omitempty"`
+	Candidate   *Candidate                     `json:"candidate,omitempty"`
+	Submission  *blackboard.Submission         `json:"submission,omitempty"`
 }
 
 // ApplyOperations runs the ordered write protocol. Operations apply in order and
@@ -1002,6 +1049,54 @@ func (s *Service) applyOperation(environment string, operation Operation) (Opera
 			return OperationResult{}, err
 		}
 		return OperationResult{Op: operation.Op, Created: report.Created > 0}, nil
+
+	case "candidate.create":
+		candidate, created, err := s.CreateCandidate(operation.ChallengeID, operation.SourceFactID, operation.Flag, operation.Body)
+		if err != nil {
+			return OperationResult{}, err
+		}
+		return OperationResult{
+			Op: operation.Op, ChallengeID: candidate.ChallengeID,
+			CandidateID: candidate.ID, Created: created, Candidate: &candidate,
+		}, nil
+
+	case "candidate.ground":
+		candidate, err := s.GetCandidate(operation.ChallengeID, operation.CandidateID)
+		if err != nil {
+			return OperationResult{}, err
+		}
+		verdict, err := s.groundingDeps().GroundStoredCandidate(context.Background(), operation.ChallengeID, candidate.ID)
+		if err != nil {
+			return OperationResult{}, err
+		}
+		grounded, err := s.RecordGrounding(operation.ChallengeID, candidate.ID, verdict)
+		if err != nil {
+			return OperationResult{}, err
+		}
+		return OperationResult{
+			Op: operation.Op, ChallengeID: grounded.ChallengeID,
+			CandidateID: grounded.ID, Grounded: verdict.Grounded, Candidate: &grounded,
+		}, nil
+
+	case "candidate.reject":
+		candidate, err := s.RejectCandidate(operation.ChallengeID, operation.CandidateID, operation.Reason)
+		if err != nil {
+			return OperationResult{}, err
+		}
+		return OperationResult{
+			Op: operation.Op, ChallengeID: candidate.ChallengeID,
+			CandidateID: candidate.ID, Candidate: &candidate,
+		}, nil
+
+	case "submission.create":
+		submission, err := s.CreateSubmission(context.Background(), operation.ChallengeID, operation.CandidateID, operation.Flag, s.submitter)
+		if err != nil {
+			return OperationResult{}, err
+		}
+		return OperationResult{
+			Op: operation.Op, ChallengeID: submission.ChallengeID,
+			CandidateID: operation.CandidateID, Submission: &submission,
+		}, nil
 	}
 	return OperationResult{}, fmt.Errorf("%w: unknown operation %q", ErrInvalidInput, operation.Op)
 }

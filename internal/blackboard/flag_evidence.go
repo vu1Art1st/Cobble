@@ -133,6 +133,22 @@ func (b *Blackboard) GetFlagCandidate(challengeID, flag string) (FlagCandidate, 
 	return c, err == nil, err
 }
 
+// GetFlagCandidateByID loads one candidate by its durable row id. The Workbench
+// write path addresses candidates by id, while the round machine addresses them
+// by (challenge, literal); both read the same row.
+func (b *Blackboard) GetFlagCandidateByID(id int64) (FlagCandidate, bool, error) {
+	var c FlagCandidate
+	var direct int
+	err := b.db.QueryRow(`SELECT id, challenge_id, source_fact_id, flag, body, status, direct_verified, created_at, updated_at
+		FROM flag_candidates WHERE id=?`, id).Scan(
+		&c.ID, &c.ChallengeID, &c.SourceFactID, &c.Flag, &c.Body, &c.Status, &direct, &c.CreatedAt, &c.UpdatedAt)
+	if err == sql.ErrNoRows {
+		return c, false, nil
+	}
+	c.DirectVerified = direct != 0
+	return c, err == nil, err
+}
+
 func (b *Blackboard) ListFlagCandidates(challengeID string, limit int) ([]FlagCandidate, error) {
 	if limit <= 0 {
 		limit = 100

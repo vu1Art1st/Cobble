@@ -15,6 +15,7 @@ from typing import Literal, NoReturn, cast
 from cobble.core.runner import DEFAULT_BINARY, DEFAULT_DB_PATH, CoreRunner
 from cobble.errors import (
     ConflictError,
+    DependencyError,
     InvalidRequestError,
     ResourceNotFoundError,
     StorageError,
@@ -52,10 +53,30 @@ def _raise_core_error(code: str, message: str) -> NoReturn:
                 message=message,
                 hint="Re-read the resource and retry with its current revision (If-Match).",
             )
-        case "unknown_project" | "unknown_challenge":
+        case "unknown_project" | "unknown_challenge" | "unknown_candidate":
             raise ResourceNotFoundError(code=f"workbench.core.{code}", message=message)
         case "invalid_input":
             raise InvalidRequestError(code="workbench.core.invalid_input", message=message)
+        case "candidate_source_required":
+            raise InvalidRequestError(
+                code="candidate.source_required",
+                message=message,
+                hint="Name the fact id the literal was derived from; a candidate without provenance is a guess.",
+            )
+        case "candidate_not_grounded":
+            raise ConflictError(code="candidate.not_grounded", message=message)
+        case "candidate_rejected":
+            raise ConflictError(code="candidate.rejected", message=message)
+        case "candidate_already_decided":
+            raise ConflictError(code="candidate.already_decided", message=message)
+        case "submission_duplicate":
+            raise ConflictError(code="submission.duplicate", message=message)
+        case "submission_provider_unavailable":
+            raise DependencyError(
+                code="submission.provider_unavailable",
+                message=message,
+                hint="Configure the contest platform; core reports the platform's own verdict.",
+            )
         case _:
             raise StorageError(message, hint=f"cobble core reported {code}")
 
@@ -137,6 +158,67 @@ class CoreProjectChallengeClient(CoreRunner):
         return self._run(
             "wb-candidates",
             extra=("--challenge", challenge_id, "--limit", str(limit)),
+        )
+
+    def candidate_create(
+        self, *, challenge_id: str, source_fact_id: int, flag: str, body: str
+    ) -> dict[str, object]:
+        """Record one operator-proposed candidate flag in core's ledger."""
+
+        return self._run(
+            "wb-candidate-create",
+            extra=(
+                "--challenge",
+                challenge_id,
+                "--source-fact-id",
+                str(source_fact_id),
+                "--flag",
+                flag,
+                "--body",
+                body,
+            ),
+        )
+
+    def candidate_ground(self, *, challenge_id: str, candidate_id: int) -> dict[str, object]:
+        """Ask core's verification path to ground one candidate."""
+
+        return self._run(
+            "wb-candidate-ground",
+            extra=("--challenge", challenge_id, "--candidate-id", str(candidate_id)),
+        )
+
+    def candidate_reject(
+        self, *, challenge_id: str, candidate_id: int, reason: str
+    ) -> dict[str, object]:
+        """Record an operator rejection with its reason."""
+
+        return self._run(
+            "wb-candidate-reject",
+            extra=(
+                "--challenge",
+                challenge_id,
+                "--candidate-id",
+                str(candidate_id),
+                "--reason",
+                reason,
+            ),
+        )
+
+    def submission_create(
+        self, *, challenge_id: str, candidate_id: int, flag: str
+    ) -> dict[str, object]:
+        """Submit one grounded candidate and read back the platform's own verdict."""
+
+        return self._run(
+            "wb-submission-create",
+            extra=(
+                "--challenge",
+                challenge_id,
+                "--candidate-id",
+                str(candidate_id),
+                "--flag",
+                flag,
+            ),
         )
 
     def apply(
