@@ -40,7 +40,7 @@ async function startProvider(){
  });
 }
 
-const results={seeded:{},routes:{},taskControl:false,taskControlGating:false,taskControlPauseResume:false,settings:false,settingsRefusal:false,blockedReported:false,transcript:null,ledger:false,bundleImport:false,overflow:{},consoleErrors:[],failingResponses:[],notes:[]};
+const results={seeded:{},routes:{},taskControl:false,taskControlGating:false,taskControlPauseResume:false,settings:false,settingsRefusal:false,capabilitiesHonest:false,sessionIsTask:false,transcript:null,ledger:false,bundleImport:false,overflow:{},consoleErrors:[],failingResponses:[],notes:[]};
 let browser;
 try{
  const suffix=Date.now().toString(36);
@@ -124,11 +124,15 @@ try{
    const refused=await page.locator("section.panel table tbody tr").filter({hasText:"Refused by the backend"}).count();
    assert(refused>0,"settings did not report any backend-refused field");
    results.settingsRefusal=refused;
+   // Phase 4 deleted every declared blocker: the remaining rows are derived from
+   // real reads, so a stale "Blocked" row is itself the regression.
+   const available=await page.locator("section.panel table tbody tr").filter({hasText:"Available"}).count();
+   assert(available>0,"no served capability was reported on the settings page");
    const blocked=await page.locator("section.panel table tbody tr").filter({hasText:"Blocked"}).count();
-   assert(blocked>0,"no blocked capability was reported on the settings page");
+   assert(blocked===0,`a capability is still declared blocked after Phase 4: ${blocked} row(s)`);
    const capabilityText=await page.locator("section.panel").last().innerText();
-   assert(capabilityText.includes("POST /api/v1/workbench/sessions"),"the blocked session-creation endpoint was not named");
-   results.blockedReported=true;
+   assert(!capabilityText.includes("POST /api/v1/workbench/sessions"),"the deleted session-creation declaration is still rendered");
+   results.capabilitiesHonest=true;
    await page.locator("#setting-retentionDays").fill("9");
    await page.getByRole("button",{name:"Save",exact:true}).click();
    await page.getByText(/Saved as revision \d+\./).waitFor({timeout:20_000});
@@ -143,9 +147,11 @@ try{
    await row.waitFor();
    await row.getByRole("button",{name:"Ledger"}).click();
    await page.getByRole("heading",{name:"Candidates",exact:false}).waitFor({timeout:20_000});
-   const ledgerText=await page.locator("section.panel").last().innerText();
-   assert(ledgerText.includes("Submissions"),"the ledger did not render the submissions section");
-   assert(ledgerText.includes("/api/v1/challenges/{challenge_id}/submissions"),"the ledger did not name the blocked submission route");
+   const ledgerText=await page.locator("section.panel").filter({hasText:"Flag ledger"}).innerText();
+   const ledgerLower=ledgerText.toLowerCase();
+   assert(ledgerLower.includes("submissions"),"the ledger did not render the submissions section");
+   assert(ledgerLower.includes("record candidate"),"the ledger did not expose the Phase 4 candidate write form");
+   assert(!ledgerText.includes("does not serve"),"the ledger still claims the flag writes are not served");
    results.ledger=true;
 
    // Bundle import: a real write through the file picker.
@@ -162,12 +168,16 @@ try{
    results.bundleImport=true;
    await page.screenshot({path:`${out}/desktop-challenge-import.png`,fullPage:true});
 
-   // The declared blocker is reported, and claims nothing was created.
+   // A new conversation is a Task, and the dialog says exactly when the Session
+   // appears instead of pretending an empty one can be created.
    await page.goto(`${WEB}/#conversations`);
    await page.locator('button[aria-label="New conversation"]').last().click();
-   await page.getByText(/No session was created/).waitFor({timeout:15_000});
-   const notice=await page.locator(".notice").first().innerText();
-   assert(notice.includes("POST /api/v1/workbench/sessions"),"the blocked session route was not named in the UI");
+   await page.getByText(/A conversation is a Task inside a Case/).waitFor({timeout:15_000});
+   const dialogText=await page.locator(".dialog").innerText();
+   assert(dialogText.includes("The Session appears with the first turn."),"the dialog did not state when the Session appears");
+   assert(dialogText.includes("Case"),"the new-conversation dialog did not ask for a Case");
+   results.sessionIsTask=true;
+   await page.locator(".dialog").getByRole("button",{name:"Cancel",exact:true}).click();
   }
   // Conversation transcript: submit one turn and prove it survives a reload.
   if(name==="desktop"){
@@ -190,7 +200,9 @@ try{
     const afterSubmit=(await page.locator(".message-scroll").innerText());
     results.transcriptSubmit=afterSubmit.includes(reply)?"rendered after submission":results.turn.code==="model.runtime_disabled"?"refused by the disabled model runtime, which the page reports":"not rendered after submission";
     await page.reload();
-    await page.waitForTimeout(5000);
+    // The hash carries the open Session, so the transcript is restored rather
+    // than falling back to whichever Session happens to be first.
+    await page.locator(".turn").first().waitFor({timeout:30_000}).catch(()=>{});
     const afterReload=(await page.locator(".message-scroll").innerText()).trim();
     // A refused submission is not persisted by design, so persistence is asserted
     // on the turn the backend did store.
