@@ -131,8 +131,14 @@ Run on this branch, in this order, all green unless noted:
 | 3 | `tools/bin/go vet ./...` | exit 0 |
 | 4 | `tools/bin/go test -count=1 ./...` | all packages ok |
 | 5 | `tools/bin/python -m compileall -q worker` | exit 0 |
-| 6 | `cd control-plane && .venv/bin/python -m pytest -q` | all pass |
+| 6 | `cd control-plane && .venv/bin/python -m pytest -q` | **351 passed** (Phase 3 baseline was 321; no test was removed or weakened) |
+| 6a | `cd control-plane && .venv/bin/mypy --strict src` | `Success: no issues found in 157 source files` |
+| 6b | `cd control-plane && .venv/bin/ruff check .` | `All checks passed!` — the 44 findings that already existed on `main` are cleared in `388deff` (mechanical, no logic change) |
+| 6c | `cd control-plane && .venv/bin/ruff format --check .` | `212 files already formatted` |
 | 7 | `tools/cobble-toolcheck` (bash, zsh) | `toolcheck: OK` |
+| 7a | `./start.sh workbench --no-build` then `GET /api/v1/tasks/{id}` | `can_pause/can_resume/can_cancel/can_retry` present (live) |
+| 7b | `POST /api/v1/tasks/{id}/turns` with the runtime disabled (live) | `503 model.runtime_disabled`, `retryable:false`; `GET /tasks/{id}/turns` returns one `failed` turn bound to `session-…` |
+| 7c | `POST /api/v1/workbench/sessions` (live) | `405 http.request_failed` — the route does not exist |
 | 8 | `scripts/m0_test.sh` … `m6_harness_test.sh` | `M*_OK` (fixture-dependent cases skip with a reason) |
 | 9 | `cd frontend && pnpm run build` | `frontend/dist/` produced (reference only; no frontend source touched) |
 | 10 | `GET /api/v1/health` on a running control plane | `{"status":"ok","service":"cobble"}` |
