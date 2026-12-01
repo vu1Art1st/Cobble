@@ -359,6 +359,11 @@ which needs the frontend running against this BFF.
 
 ### Not yet done in 3C
 
+> Disposition (Phase 4, 2026-12-01): items 1, 2 and 5 below are closed — see
+> [`BACKEND_PHASE4_STATUS.md`](BACKEND_PHASE4_STATUS.md) §7 for the row-by-row
+> discharge. Item 1 is closed as a **decision** (permanently absent), not as an
+> implementation.
+
 1. `POST /sessions` (explicit Session creation). The runtime binds a Session only
    when it has a Context Plan and a Turn, so an operator-created empty Session
    would be a fact with no execution behind it - that needs a decision, not just
@@ -390,6 +395,12 @@ which needs the frontend running against this BFF.
    under `/api/v1/workbench/`, DELETE included.)
 
 ### Not yet done in 3B
+
+> Disposition (Phase 4, 2026-12-01): item 2 is closed (the release is in
+> `ConfigurationService.delete` and is asserted by the event-coverage test). Item 1
+> is carried over: `restore_plaintext_secrets()` is migration `0023`'s documented
+> down path, so dropping the column is a release-cycle decision, not a code change
+> — see [`BACKEND_PHASE4_STATUS.md`](BACKEND_PHASE4_STATUS.md) §7.
 
 1. Drop `secret_json` from both tables once no field database needs the rollback
    target (migration 0023, down path = `restore_plaintext_secrets()`).
