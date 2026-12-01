@@ -50,6 +50,8 @@ class AgentTurnResult:
     mirrored_event_count: int
     llm_call_id: str
     usage: TokenUsageValues
+    provider: str | None = None
+    model: str | None = None
 
 
 class AgentTurnCoordinator:
@@ -285,6 +287,7 @@ class AgentTurnCoordinator:
                 raise ModelTurnError(
                     dsh_result.error_message or "Provider turn failed",
                     code=dsh_result.error_code,
+                    retryable=dsh_result.error_retryable,
                 )
             usage_finalized = True
             self._usage.finish_attempt(
@@ -358,7 +361,11 @@ class AgentTurnCoordinator:
                 turn_id=turn.id,
                 status="completed",
                 finish_reason=dsh_result.finish_reason,
-                usage=_usage_payload(usage_values),
+                usage=_usage_payload(
+                    usage_values,
+                    provider=control_status.provider,
+                    model=control_status.model,
+                ),
                 llm_call_id=llm_call.id,
                 tool_run_ids=_tool_run_ids(dsh_result.events),
             )
@@ -376,6 +383,8 @@ class AgentTurnCoordinator:
                 mirrored_event_count=mirrored_count,
                 llm_call_id=llm_call.id,
                 usage=usage_values,
+                provider=control_status.provider,
+                model=control_status.model,
             )
         except TurnCancelledError:
             # A cancellation is an operator decision, not a failure: settle it
@@ -696,10 +705,21 @@ class AgentTurnCoordinator:
             )
 
 
-def _usage_payload(usage: TokenUsageValues) -> JsonObject:
-    """Project turn usage into its stored JSON object."""
+def _usage_payload(
+    usage: TokenUsageValues,
+    *,
+    provider: str | None = None,
+    model: str | None = None,
+) -> JsonObject:
+    """Project turn usage into its stored JSON object.
+
+    The provider and model are part of the usage a caller reads back: a token
+    count without the model that produced it cannot be priced or compared.
+    """
 
     return {
+        "provider": provider,
+        "model": model,
         "input_tokens": usage.input_tokens,
         "output_tokens": usage.output_tokens,
         "total_tokens": usage.total_tokens,

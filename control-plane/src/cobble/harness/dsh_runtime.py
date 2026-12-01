@@ -96,6 +96,7 @@ class DshTurnResult:
     usage: DshTokenUsage
     error_code: str | None
     error_message: str | None
+    error_retryable: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -300,6 +301,13 @@ def _project_result(value: object) -> DshTurnResult:
     )
     result_finish_reason = None if finish_reason is None else str(finish_reason)
     turn_error = _extract_turn_error(projected_events, result_finish_reason)
+    # Only a provider failure is classified further; a rejected builtin tool call
+    # already carries its own code and must not be relabelled as a provider fault.
+    classified = (
+        _classify_provider_error(turn_error[1])
+        if turn_error is not None and turn_error[0] == "model.provider_turn_failed"
+        else None
+    )
     return DshTurnResult(
         session_id=session_id,
         final_response=final_response,
@@ -307,9 +315,32 @@ def _project_result(value: object) -> DshTurnResult:
         events=projected_events,
         notification_count=len(notifications),
         usage=_extract_usage(projected_events),
-        error_code=None if turn_error is None else turn_error[0],
+        error_code=(classified or turn_error)[0] if turn_error is not None else None,
         error_message=None if turn_error is None else turn_error[1],
+        error_retryable=False if classified is None else classified[1],
     )
+
+
+def _classify_provider_error(message: str) -> tuple[str, bool]:
+    """Name the provider failure class, and whether retrying can help.
+
+    The harness reports the provider's own words; a caller needs a stable code to
+    branch on. Rate limiting and a timeout are transient, an exhausted quota is
+    the operator's decision to make.
+    """
+
+    upper = message.upper()
+    if "RATE_LIMIT" in upper or "RATE LIMIT" in upper or "HTTP 429" in upper or "429" in upper:
+        return ("model.provider_rate_limited", True)
+    if "QUOTA" in upper:
+        return ("model.provider_quota_exhausted", False)
+    if "TIMEOUT" in upper or "TIMED OUT" in upper or "ETIMEDOUT" in upper:
+        return ("model.provider_timeout", True)
+    if "MISSING_CREDENTIAL" in upper or "INVALID_CREDENTIAL" in upper:
+        return ("model.provider_credential_missing", False)
+    if "UNKNOWN_MODEL" in upper:
+        return ("model.provider_model_unknown", False)
+    return ("model.provider_turn_failed", False)
 
 
 def _extract_usage(events: tuple[dict[str, object], ...]) -> DshTokenUsage:

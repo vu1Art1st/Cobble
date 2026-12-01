@@ -10,6 +10,7 @@ from fastapi.testclient import TestClient
 from cobble.api.compat import (
     FACT_MUTATIONS,
     IDEMPOTENT_CONTROLS,
+    NATIVE_FACT_MUTATIONS,
     SUNSET_DATE,
     SUNSET_RELEASE,
     decide,
@@ -132,6 +133,12 @@ def test_the_policy_matches_the_routes_that_are_actually_served(
         if (method, template) not in served
     ]
     assert missing == []
+    # Native Workbench mutations live in their own list; a typo there would
+    # silently exempt a fact write from the key requirement.
+    native_missing = [
+        template for template in NATIVE_FACT_MUTATIONS if ("POST", template) not in served
+    ]
+    assert native_missing == []
 
 
 def test_production_refuses_a_legacy_fact_mutation_without_a_key(

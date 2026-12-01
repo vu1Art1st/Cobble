@@ -708,6 +708,84 @@ run_workbench_foreground() {
   exec "${CP_CMD[@]}"
 }
 
+# Model runtime availability: a product-level WARN, never a FAIL. A deployment
+# without the model runtime is a supported read-only workbench, so this reports
+# what a turn would answer instead of blocking the bring-up.
+runtime_check() {
+  local _py="$CP_DIR/.venv/bin/python"
+  if [ ! -x "$_py" ]; then
+    echo "模型运行时: 未知（缺少 $CP_DIR/.venv，跳过）" >&2
+    return 0
+  fi
+  local _report
+  _report="$("$_py" - "$CP_DIR/config/app.yaml" <<'PY'
+import os
+import socket
+import sys
+from pathlib import Path
+from urllib.parse import urlparse
+
+try:
+    from cobble.settings import SettingsStore
+
+    store = SettingsStore.load(Path(sys.argv[1]))
+    harness = store.get_harness()
+except Exception as error:  # configuration is invalid; say so and move on
+    print(f"WARN 模型运行时: 配置无法解析 — {type(error).__name__}: {error}")
+    raise SystemExit(0)
+
+if not harness.enabled:
+    print(
+        "模型运行时: 未启用（harness.enabled=false）—"
+        " POST /api/v1/tasks/{task_id}/turns 将返回 503 model.runtime_disabled，"
+        "工作台保持只读"
+    )
+    raise SystemExit(0)
+
+missing = [
+    str(path)
+    for path in (harness.dsh_home, harness.workspace)
+    if not Path(path).is_dir()
+]
+missing += [str(path) for path in harness.effective_patches if not Path(path).is_file()]
+detail = f"profile={harness.profile} provider={harness.provider} model={harness.model} mode={harness.mode}"
+if missing:
+    print(f"WARN 模型运行时: 已启用但缺少 {', '.join(missing)}（{detail}）")
+    raise SystemExit(0)
+
+# The mock provider is a loopback HTTP endpoint: probe it, because a turn would
+# otherwise start the runtime only to fail on the first request.
+base_url = None
+for patch in harness.effective_patches:
+    text = Path(patch).read_text(encoding="utf-8", errors="replace")
+    if "CAIRN_MOCK_BASE_URL" in text:
+        base_url = os.environ.get("CAIRN_MOCK_BASE_URL", "http://127.0.0.1:18082")
+        break
+if base_url is not None:
+    parsed = urlparse(base_url)
+    target = (parsed.hostname or "127.0.0.1", parsed.port or 80)
+    try:
+        with socket.create_connection(target, timeout=0.5):
+            pass
+    except OSError:
+        print(
+            f"WARN 模型运行时: 已启用但 mock provider {base_url} 不可达"
+            f"（{detail}）— 起 mock 或改用真实 provider"
+        )
+        raise SystemExit(0)
+print(f"模型运行时: 就绪（{detail}）")
+PY
+)" && [ -n "$_report" ] || {
+    echo "模型运行时: 检查未产出结果" >&2
+    return 0
+  }
+  case "$_report" in
+    WARN*) echo "${_report#WARN }" >&2 ;;
+    *) echo "$_report" ;;
+  esac
+  return 0
+}
+
 workbench_check() {
   local _missing=""
   if [ -x "$CP_DIR/.venv/bin/cobble-api" ] || [ -x "$CP_DIR/.venv/bin/python" ]; then
@@ -976,6 +1054,8 @@ case "$ACTION" in
     "$BIN" "${BIN_ARGS[@]}" platform-check
     echo "检查工作台..."
     workbench_check
+    echo "检查模型运行时..."
+    runtime_check
     echo "检查通过: $ENV_FILE"
     ;;
   workbench)

@@ -51,6 +51,8 @@ class AgentTurnResponse(BaseModel):
     notification_count: int
     mirrored_event_count: int
     llm_call_id: str
+    provider: str | None
+    model: str | None
     input_tokens: int
     output_tokens: int
     total_tokens: int
@@ -87,6 +89,8 @@ class AgentTurnResponse(BaseModel):
             notification_count=result.notification_count,
             mirrored_event_count=result.mirrored_event_count,
             llm_call_id=result.llm_call_id,
+            provider=result.provider,
+            model=result.model,
             input_tokens=result.usage.input_tokens,
             output_tokens=result.usage.output_tokens,
             total_tokens=result.usage.total_tokens,

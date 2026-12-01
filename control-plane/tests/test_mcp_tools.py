@@ -404,3 +404,39 @@ def test_an_incompatible_protocol_is_reported_as_such(
         assert result["ok"] is False, result
         assert result["error"]["code"] == "mcp.protocol_incompatible"
         assert "protocol" in result["error"]["message"].lower()
+
+
+def test_both_mcp_mutations_require_an_idempotency_key(
+    settings_store: SettingsStore, core_binary: Path, core_database: Path
+) -> None:
+    del core_binary, core_database
+    app = create_app(settings_store)
+    with TestClient(app) as client:
+        server_id = _mcp_server(client)
+        _discover(client, server_id)
+        found = _definition(client, server_id)
+        definition_id = str(found["definition"]["id"])
+        case_id, task_id = _case_and_task(client)
+
+        undecided = client.post(
+            f"/api/v1/workbench/mcp-tools/{definition_id}/decision",
+            headers={"If-Match": str(found["etag"])},
+            json={"decision": "approved"},
+        )
+        uncalled = client.post(
+            "/api/v1/workbench/mcp-tool-calls",
+            json={
+                "case_id": case_id,
+                "task_id": task_id,
+                "definition_id": definition_id,
+                "tool_name": "echo",
+                "arguments": {"text": "hello"},
+            },
+        )
+        # Nothing was written by either refusal.
+        still_pending = _definition(client, server_id)["definition"]
+
+    for response in (undecided, uncalled):
+        assert response.status_code == 400, response.text
+        assert response.json()["error"]["code"] == "idempotency.key_required"
+    assert still_pending["allowlist_status"] == "pending"
