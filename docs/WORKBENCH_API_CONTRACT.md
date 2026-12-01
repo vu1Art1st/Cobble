@@ -227,20 +227,29 @@ Fields: `project_id`, `challenge_id`, `name`, `scope`, `status`
 ### 4.4 Session and Conversation
 
 Fields: `case_id`, `task_id`, `title`, `status`
-(`active|running|waiting_approval|completed|failed|cancelled|interrupted`),
-`agent_profile_id`, `model_profile_id`, `turn_count`, `last_turn_id`,
-`error`, `usage_summary`.
+(`running|completed|failed|interrupted`, plus `active|waiting_approval|cancelled`
+for rows written before the Phase 3 turn model), `agent_profile_id`,
+`model_profile_id`, `turn_count`, `last_turn_id`, `error`, `usage_summary`.
 
-- `GET /sessions`
-- `POST /sessions`
-- `GET /sessions/{session_id}`
-- `PATCH /sessions/{session_id}`
-- `POST /sessions/{session_id}/turns`
-- `GET /sessions/{session_id}/turns`
-- `GET /turns/{turn_id}`
-- `GET /turns/{turn_id}/messages`
-- `POST /turns/{turn_id}/cancel`
-- `GET /sessions/{session_id}/events` (SSE)
+Served routes (Phase 4):
+
+- `GET /api/v1/workbench/sessions` — list
+- `GET /api/v1/sessions/{session_id}`
+- `PATCH /api/v1/sessions/{session_id}` — `title` only
+- `GET /api/v1/sessions/{session_id}/turns`
+- `GET /api/v1/workbench/sessions/{session_id}/events` (SSE)
+- `GET /api/v1/turns/{turn_id}`
+- `GET /api/v1/turns/{turn_id}/messages`
+- `POST /api/v1/turns/{turn_id}/cancel`
+- `POST /api/v1/tasks/{task_id}/turns` — run a turn (see 4.6)
+
+**Session creation is permanently absent.** There is no
+`POST /api/v1/workbench/sessions` and none will be added; see §15.5 for the
+decision, the structural reasons and the regression test that pins it. In the
+product, "new conversation" means **new Task** (`POST /api/v1/cases/{case_id}/tasks`
+or the workbench equivalent), and the Session appears with the first turn when the
+runtime binds it. The only operator-editable Session field is `title`
+(1..200 characters, migration `0024`).
 
 Session completion requires a terminal successful Turn. A failed Turn makes the
 affected Session and Task terminal state failed unless a later explicit retry or
@@ -1272,9 +1281,306 @@ a stream reader cannot mistake a request for an outcome. And a secret reference
 event carries the field `paths` and the binding hash, never a value: a stream that
 carried a secret would make every future log, screenshot and export a leak.
 
-**CandidateFlag and Submission have no event type, deliberately.** The BFF has no
-write path for either - grounding a candidate needs core's replay provider and a
-submission needs the orchestrator's verification path - so an event type here
-would advertise a stream that can never fire. Those state changes stay with the
-runtime until a core-side verb exists that performs the verification and reports
-its real outcome.
+**CandidateFlag and Submission had no event type in Phase 3, deliberately.** The
+BFF had no write path for either - grounding a candidate needs core's replay
+provider and a submission needs the orchestrator's verification path - so an event
+type would have advertised a stream that could never fire. Phase 4A closed that
+gap with core-side verbs (`wb-candidate-*`, `wb-submission-create`) that perform
+the verification and report its real outcome; §15.1 lists the four event types
+that now fire and the tests that prove they do.
+
+## 15. Phase 4 backend implementation delta
+
+Phase 4 turned four "read-only by construction" surfaces into real write and
+execution paths, and pinned one decision as permanent. No Phase 1–3 DTO, field or
+error code changed.
+
+| Section | What becomes real |
+| --- | --- |
+| 15.1 | CandidateFlag write path and grounding move into Cobble core |
+| 15.2 | MCP tools go `pending → approved` and execute for real |
+| 15.3 | One report attempt has one owner across processes |
+| 15.4 | Model runtime enable path and the degradation contract |
+| 15.5 | Session creation is permanently absent |
+| 15.6 | Acceptance-test index: route and error code → test name |
+
+### 15.1 CandidateFlag write path lands in core (Phase 4A)
+
+The BFF now writes flags, but it still does not **author** them: every mutation is
+one `cobble wb-*` invocation, and core's own `internal/state/flag_verification.go`
+decides whether a candidate is grounded. There is no second grounding
+implementation in Python.
+
+Routes (all mutations require `Idempotency-Key`):
+
+| Route | Effect |
+| --- | --- |
+| `GET /api/v1/challenges/{challenge_id}/candidates` | Read the ledger (candidates, derivations, submissions) |
+| `POST /api/v1/challenges/{challenge_id}/candidates` | Record an operator-proposed candidate → `201` |
+| `POST /api/v1/challenges/{challenge_id}/candidates/{candidate_id}/ground` | Ask core to ground it |
+| `POST /api/v1/challenges/{challenge_id}/candidates/{candidate_id}/reject` | Reject with a reason |
+| `POST /api/v1/challenges/{challenge_id}/submissions` | Submit a grounded candidate → `201` |
+
+A candidate requires `source_fact_id > 0`: the evidence fact is the provenance
+gate, and it is the same fact id the round machine's verification path takes, which
+is why grounding here is reuse rather than a parallel implementation. Grounding
+modes are `off`, `fallback` (default) and `strict`
+(`COBBLE_FLAG_REPLAY_MODE`, `COBBLE_FLAG_REPLAY_TIMEOUT`).
+
+Error codes:
+
+| Code | HTTP | Meaning |
+| --- | --- | --- |
+| `workbench.core.unknown_candidate` | 404 | No candidate with that id on this challenge |
+| `candidate.source_required` | 400 | `source_fact_id` missing or zero |
+| `candidate.not_grounded` | 409 | Submission of a candidate that is not grounded |
+| `candidate.rejected` | 409 | Submission of a rejected candidate |
+| `candidate.already_decided` | 409 | Second decision on a settled candidate |
+| `submission.duplicate` | 409 | The same flag was already submitted for this challenge |
+| `submission.provider_unavailable` | 503 | The competition platform refused or was unreachable |
+
+Grounding verdicts: `grounded_direct`, `verified_replay`, `grounded_literal`,
+`rejected`, and `accepted` once the platform accepts the submission. A submission
+is only possible for a grounded verdict, and the outcome is the platform's own
+(`accepted` / `rejected` / error) — never the BFF's opinion.
+
+Events: `candidate.created`, `candidate.grounded`, `candidate.rejected`,
+`submission.recorded`. Their payloads carry `flag_sha256`, never the flag literal,
+so a stream subscriber cannot turn a flag into a log line.
+
+### 15.2 MCP tools: approval is a decision, execution is real (Phase 4B)
+
+Discovery previously wrote every tool with `allowlist_status = 'pending'` and
+`execution_allowed = 0` hard-coded, and nothing could ever approve one. Migration
+`0028` removes that constraint, adds `approved_by` / `approved_at` /
+`rejection_reason`, and enforces the coherence rule in the schema:
+`allowlist_status = 'approved'` implies `execution_allowed = 1` **and** an
+approver with a timestamp; any other status implies `execution_allowed = 0`.
+
+State machine (`pending` is the only entry state):
+
+```
+pending ──approve──▶ approved ──rediscovery with a new schema_sha256──▶ pending
+   │                                                                      
+   └──reject(reason required)──▶ rejected ──rediscovery with a new schema──▶ pending
+```
+
+- Approval is bound to `schema_sha256`. A rediscovery that produces the same hash
+  preserves the decision; a changed hash resets the row to `pending`, clears the
+  approver and the rejection reason. Swapping a tool's schema can never inherit an
+  approval.
+- Repeating the same decision is an idempotent no-op (`changed: false`). Reversing
+  a settled decision is `409 mcp_tool.already_decided`.
+- A rejected tool is refused with `409 mcp_tool.rejected`; a pending tool with
+  `409 mcp_tool.not_approved`. Neither is silently downgraded to "run anyway".
+
+Routes:
+
+| Route | Notes |
+| --- | --- |
+| `GET /api/v1/workbench/mcp-tools/{definition_id}` | Returns the definition and the `etag` its decision needs |
+| `POST /api/v1/workbench/mcp-tools/{definition_id}/decision` | `Idempotency-Key` + required `If-Match`; returns `ETag` |
+| `POST /api/v1/workbench/mcp-tool-calls` | Executes one approved tool |
+
+`If-Match` carries `"mtool-" + sha256(id:revision:schema_sha256)[:32]`. Because the
+token is derived from the schema hash, a rediscovery that changes neither keeps a
+reviewer's token valid, and one that changes the schema rotates it — so a stale
+approval cannot land.
+
+Execution goes through core's `internal/mcp` client (`cobble mcp-call`): the
+broker resolves the approved target, validates the arguments against the reviewed
+schema, and only then asks core to spawn the server and call the tool. The result
+is an ordinary tool run — persisted, audited, evidence-bearing — so an MCP call is
+visible exactly like a native tool call. The server command travels as a JSON argv
+array and its environment travels in the child process environment, never in argv.
+
+Supported revisions: `2025-06-18` (requested), `2025-03-26`, `2024-11-05`. The
+discovery probe and the execution client share this set, so a server cannot pass
+discovery and then fail execution on a revision mismatch.
+
+Error codes:
+
+| Code | HTTP | Meaning |
+| --- | --- | --- |
+| `mcp_tool.if_match_required` | 400 | Decision sent without `If-Match` |
+| `mcp_tool.reason_required` | 400 | Rejection without a reason |
+| `mcp_tool.revision_mismatch` | 409 | `If-Match` does not match the current schema token |
+| `mcp_tool.already_decided` | 409 | Reversing a settled decision |
+| `mcp_tool.not_approved` | 409 | Execution of a pending tool |
+| `mcp_tool.rejected` | 409 | Execution of a rejected tool |
+| `mcp_tool.ambiguous` | 400 | Tool name exists on more than one server; pass `server_id` |
+| `mcp_tool.transport_unsupported` | 400 | `http`/`sse` servers cannot be executed by this build |
+| `mcp_tool.arguments_invalid` | 400 / 502 | Arguments do not satisfy the reviewed schema (400 at the review edge, 502 when the run fails) |
+| `mcp_tool.identity_mismatch` | 502 | The call names a tool that is not the approved definition's |
+| `mcp.unreachable` | 502 (run) / 503 (direct) | The server process could not be started or never answered |
+| `mcp.protocol_incompatible` | 502 / 503 | The peer does not speak a supported MCP revision |
+| `mcp.timeout` | 502 / 503 | No answer within the server's timeout |
+| `mcp.response_too_large` | 502 / 503 | Response exceeded 4 MiB |
+| `mcp.tool_failed` | 502 | The tool itself reported `isError` |
+
+A refused *decision* is an HTTP error (the decision did not happen). A failed
+*execution* is a persisted, failed tool run reported in the response body with
+`ok: false` and one of these codes, because the run exists and must stay
+auditable.
+
+Events: `mcp_tool.approved`, `mcp_tool.rejected`.
+
+### 15.3 Report leases (Phase 4C)
+
+Two control-plane processes could run the same report twice. Migration `0027` adds
+`report_leases` (`report_id` primary key, `holder`, `attempt_no`, `acquired_at`,
+`renewed_at`, `expires_at`), and ownership is decided by **one conditional
+write**, never by a read followed by a write:
+
+```sql
+INSERT INTO report_leases (...) VALUES (...)
+ON CONFLICT(report_id) DO UPDATE SET holder = excluded.holder, ...
+WHERE report_leases.expires_at <= excluded.renewed_at
+```
+
+The decision is `cursor.rowcount`: 1 means this process owns the attempt, 0 means
+another live owner exists. The read inside the same `BEGIN IMMEDIATE` transaction
+exists only to record *who* was displaced, never to decide whether to displace
+them.
+
+Semantics:
+
+- Lease TTL is `2 × report timeout + 120s`, floor 300s, fallback 1800s. The owner
+  renews on claim and releases on completion or failure.
+- `start()` reconciles: an expired lease is taken over and the report re-run; a
+  report stuck at `status = 'running'` with **no** lease row is reclaimed too,
+  because claim and status flip are one transaction, so a running report without a
+  lease is genuinely ownerless.
+- A stale owner that finishes after losing its lease gets
+  `409 report.lease_lost` and cannot complete or fail the report; only one
+  revision is written.
+- `holder` defaults to `<hostname>-<pid>-<uuid4[:8]>`, so two processes on the same
+  host are distinguishable.
+
+Events: `report.lease_taken_over`, `report.lease_reclaimed`, `report.lease_lost`,
+in addition to the Phase 2 `report.started|completed|failed`.
+
+### 15.4 Model runtime: how to enable it, and what happens when it is off (Phase 4D)
+
+Enable path (all three must hold):
+
+1. `harness.enabled = true` in `control-plane/config/app.yaml`, or
+   `CAIRNRE_HARNESS_ENABLED=1`.
+2. `harness.mode = "agent"` (a `diagnostic` harness refuses task turns with
+   `400 harness.mode_agent_required`).
+3. A reachable provider: `harness.provider` / `harness.model` must name a provider
+   whose route resolves to a credential, and the endpoint must answer. The default
+   `cairn-mock` route points at `CAIRN_MOCK_BASE_URL`
+   (default `http://127.0.0.1:18082`) with `apiKeyEnv: CAIRN_MOCK_API_KEY`.
+
+`./start.sh check` reports this as a WARN line, never a FAIL — a build without the
+model runtime is a supported read-only workbench:
+
+- `模型运行时: 未启用（harness.enabled=false）…` — turns will answer 503.
+- `WARN 模型运行时: 已启用但缺少 <paths>` — the harness cannot start.
+- `WARN 模型运行时: 已启用但 mock provider <url> 不可达` — start the mock or move to
+  a real provider.
+- `模型运行时: 就绪（profile=… provider=… model=… mode=…）`.
+
+**Degradation contract (fixed):** with the runtime off,
+`POST /api/v1/tasks/{task_id}/turns` answers
+
+```
+503 {"error": {"code": "model.runtime_disabled", "retryable": false, ...}}
+```
+
+and the turn **is still persisted** as `failed`, bound to its Session, with
+`error.code = "model.runtime_disabled"`, an `llm_call` in the usage ledger, and
+`failed_calls = 1`. It is never "silently not stored": the operator must be able to
+see the attempt in the timeline and count it in usage. Retrying cannot help, so
+`retryable` is `false` — retrying is what an operator does after enabling the
+runtime.
+
+**Enabled readback** (`GET /api/v1/turns/{turn_id}`): `usage.total_tokens`,
+`usage.model`, `usage.provider`, `finish_reason`, `tool_run_ids`,
+`cancel_requested_at`. `POST /api/v1/tasks/{task_id}/turns` also returns
+`provider` / `model` / `total_tokens` / `finish_reason`. Cancellation writes
+`cancel_requested_at` immediately and the runtime decides the terminal state
+(`cancelled` turn, `interrupted` task); a settled turn is not re-verdict-ed.
+
+**Provider failure codes** are stable, mapped from the provider's own words:
+
+| Provider condition | Code | Retryable |
+| --- | --- | --- |
+| Rate limited (HTTP 429 / `RATE_LIMIT`) | `model.provider_rate_limited` | true |
+| Request timeout | `model.provider_timeout` | true |
+| Quota exhausted | `model.provider_quota_exhausted` | false |
+| Missing / invalid credential | `model.provider_credential_missing` | false |
+| Unknown model | `model.provider_model_unknown` | false |
+| Anything else | `model.provider_turn_failed` | false |
+
+All are HTTP `502`, and each fails the turn and the Session while leaving the
+usage ledger with the accounted attempt.
+
+### 15.5 Session creation is permanently absent (Phase 4E)
+
+Decision (2026-12-01): **Sessions are bound by the runtime.** No
+`POST /api/v1/workbench/sessions` exists, and none will be added.
+
+The reasons are structural, not stylistic:
+
+- `agent_sessions.case_id` / `task_id` are `NOT NULL` with foreign keys to
+  `cases` / `tasks` (migration `0009`), so an "empty Session" would have to hang off
+  some Task anyway; it cannot deliver "start a conversation without a task".
+- `status` allows only `running|completed|failed|interrupted`. There is no draft
+  state, and writing `running` on a Session that is not running would be a lie.
+- The id is minted by the turn path (`session-<uuid4hex>`). Pre-seeding it would
+  introduce an operator-vs-runtime ownership invariant plus takeover, role
+  disagreement and empty-row GC.
+- `dsh_sessions` (`0006`) mirrors the runtime's session log by source path, size,
+  sha256 and cursor. An empty Session has no log to mirror.
+
+Therefore "new conversation" in the UI means **new Task**
+(`POST /api/v1/cases/{case_id}/tasks`), and the Session appears on the first turn
+together with its Context Plan. The frontend's `session.create` declaration is
+deleted on the frontend side; the backend adds no route for it.
+
+Regression test: `control-plane/tests/test_session_creation_absent.py` asserts
+
+- `GET /api/v1/workbench/sessions` is the only method on that path (`POST` → 405),
+- no `*/sessions` route accepts a mutating verb,
+- `POST /api/v1/workbench/sessions` with a valid `Idempotency-Key` still refuses,
+- the Task creation route exists and `PATCH /api/v1/sessions/{session_id}` is the
+  only Session mutation.
+
+### 15.6 Acceptance-test index
+
+Every route and error code below is pinned by a test, so the contract cannot drift
+away from the code.
+
+| Route / code | Test |
+| --- | --- |
+| `POST /challenges/{id}/candidates` (201, idempotent replay) | `tests/test_flag_write_api.py::test_candidate_create_ground_and_reject_round_trip` |
+| `POST …/candidates` without `source_fact_id` → 400 `candidate.source_required` | `…::test_a_candidate_without_a_source_fact_is_refused` |
+| `POST …/candidates/{cid}/ground` | `internal/workbench/flags_test.go` (`TestGroundCandidateUsesTheSharedVerificationPath`) |
+| `POST …/candidates/{cid}/reject` → 409 `candidate.already_decided` | `internal/workbench/flags_test.go` (`TestRejectCandidateBlocksSubmissionAndKeepsItsReason`) |
+| `POST …/submissions` (201, real platform verdict, score) | `…::test_a_grounded_candidate_is_submitted_and_the_platform_verdict_is_recorded` |
+| `POST …/submissions` ungrounded → 409 `candidate.not_grounded` | `…::test_an_ungrounded_candidate_cannot_be_submitted` |
+| `POST …/submissions` duplicate → 409 `submission.duplicate` | `tests/test_flag_write_api.py::test_a_grounded_candidate_is_submitted_and_the_platform_verdict_is_recorded` |
+| `candidate.*` / `submission.recorded` events carry `flag_sha256` | `internal/workbench/flags_test.go` (`TestFlagWriteEventsCarryTheHashNotTheLiteral`) |
+| Candidate write ordering and verb naming | `internal/workbench/flags_test.go` (`TestFlagWriteOperationsRunInOrderThroughApplyOperations`) |
+| `POST /workbench/mcp-tools/{id}/decision` pending → approved | `tests/test_mcp_tools.py::test_discovered_tool_is_pending_until_a_reviewer_approves_it` |
+| pending tool call → 409 `mcp_tool.not_approved` | same test |
+| `POST /workbench/mcp-tool-calls` executes through core | same test (`summary == "echo:hello"`, run `completed`) |
+| reject requires a reason, then `409 mcp_tool.rejected` | `…::test_a_rejected_tool_cannot_execute_and_needs_a_reason` |
+| `If-Match` missing / stale / reversal | `…::test_the_decision_is_bound_to_the_schema_by_if_match` |
+| schema drift resets to pending | `…::test_a_changed_schema_sends_the_tool_back_to_pending` |
+| argument + identity binding | `…::test_arguments_and_tool_identity_are_bound_to_the_approved_schema` |
+| `mcp.unreachable` | `…::test_an_unreachable_peer_is_a_stable_code_not_a_hang` |
+| `mcp.protocol_incompatible` | `…::test_an_incompatible_protocol_is_reported_as_such` |
+| both MCP mutations require `Idempotency-Key` | `…::test_both_mcp_mutations_require_an_idempotency_key` |
+| core MCP client error taxonomy | `internal/mcp/client_test.go` (7 tests) |
+| second process cannot run a leased report | `tests/test_report_leases.py::test_a_live_lease_blocks_a_second_process_and_survives_its_start` |
+| expired lease taken over once, stale owner gets `report.lease_lost` | `…::test_an_expired_lease_is_taken_over_once_and_recorded` |
+| claim is one conditional write | `…::test_the_claim_is_a_conditional_write_not_a_read_then_write` |
+| `_complete` on a foreign lease → `report.lease_lost` | `…::test_completing_a_report_another_process_owns_is_refused` |
+| `503 model.runtime_disabled` + turn persisted failed | `tests/test_model_runtime_contract.py::test_a_disabled_runtime_refuses_the_turn_but_still_records_it` |
+| enabled readback: usage/model/finish_reason/tool_run_ids | `…::test_an_enabled_runtime_reads_back_usage_model_and_finish_reason` |
+| provider timeout / 429 / quota codes | `…::test_a_provider_failure_has_a_stable_code_and_retry_hint` |
+| `POST /workbench/sessions` does not exist | `tests/test_session_creation_absent.py` (3 tests) |
+| migrations 0027/0028 apply and roll back | `tests/test_migrations.py::test_latest_migrations_roll_back_and_reapply` |

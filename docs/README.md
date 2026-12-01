@@ -14,6 +14,8 @@
 - `docs/ARCHITECTURE_REALIGNMENT.md`：Cobble core、DSH、control-plane 与工作台的职责和迁移顺序。
 - `docs/WORKBENCH_UX_SPEC.md`：仪表盘、对话、任务、题目、报告、LLM、MCP、Agent 和设置的产品规格。
 - `docs/WORKBENCH_FRONTEND.md`：前端工作台的本地验证步骤与已验收结论。
+- `docs/WORKBENCH_API_CONTRACT.md`：工作台 HTTP/SSE 契约（含 Phase 2/3/4 增量与验收测试索引）。
+- `docs/BACKEND_PHASE4_STATUS.md`：Phase 4 后端实现状态与目标状态的分别标注、门禁结果与未达成项。
 - `README.md`：项目安装、运行和使用说明。
 - `docs/NEXT_ITERATION_PLAN.md`：当前功能基线、后续任务和验收标准。
 - `docs/PLATFORM_CONTRACT.md`：Cobble 与比赛平台之间的稳定契约。
