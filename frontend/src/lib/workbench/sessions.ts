@@ -16,15 +16,16 @@ export const listTurnMessages = (turnId: string, signal?: AbortSignal): Promise<
 /**
  * Submit one operator message. The runtime binds a Session to a Task, so a
  * message is a turn on the session's task; this is the real conversation path.
+ * Passing the open Session id continues that conversation instead of starting a
+ * second Session for the same task on every message.
  */
-export const sendMessage = (taskId: string, userRequest: string, options?: RequestOptions): Promise<TurnDto> =>
-  mutateJson("POST", `${COMPATIBILITY_PATH}/tasks/${taskId}/turns`, { role: "planner", user_request: userRequest }, options);
+export const sendMessage = (taskId: string, userRequest: string, sessionId?: string | null, options?: RequestOptions): Promise<TurnDto> =>
+  mutateJson("POST", `${COMPATIBILITY_PATH}/tasks/${taskId}/turns`, { role: "planner", user_request: userRequest, ...(sessionId ? { session_id: sessionId } : {}) }, options);
 /** Ask the runtime to stop the running turn. Settlement is the runtime's call. */
 export const cancelTurn = (turnId: string, options?: RequestOptions): Promise<TurnDto> =>
   mutateJson("POST", `${COMPATIBILITY_PATH}/turns/${turnId}/cancel`, undefined, options);
 /**
- * Session creation has no backend route: the runtime binds a Session only when it
- * has a Context Plan and a Turn, so an operator-created empty Session would be a
- * fact with no execution behind it. Reported as a capability, never faked.
+ * There is deliberately no Session write here. A Session is bound by the runtime
+ * on the first turn (contract §15.5): `POST /api/v1/workbench/sessions` does not
+ * exist and is not expected to. "New conversation" creates a Task instead.
  */
-export const createSessionUnsupported = "POST /api/v1/workbench/sessions";

@@ -20,7 +20,7 @@ export interface TurnMessageDto{id:string;turn_id:string;seq:number;role:string;
 export interface SettingsFieldDto{field:string;writable:boolean;value:string|null;reason:string;owner:string}
 export interface WorkspaceSettingsDto{environment:string;revision:number;values:Record<string,number>;fields:SettingsFieldDto[];updated_at:string}
 export interface WorkspaceSettingsVersionDto{id:string;settings_id:string;revision:number;values:Record<string,number>;actor:string;created_at:string}
-export interface ToolDefinitionDto{id:string;source:string;name:string;namespace:string;category:string;risk:string;lane:string|null;writer:boolean|null;idempotent:boolean|null;arguments_model:string|null;timeout_ms:number|null;description:string;schema_sha256:string|null;allowlist_status:string;execution_allowed:boolean;server_id:string|null;revision:number|null;updated_at:string|null}
+export interface ToolDefinitionDto{id:string;source:string;name:string;namespace:string;category:string;risk:string;lane:string|null;writer:boolean|null;idempotent:boolean|null;arguments_model:string|null;timeout_ms:number|null;description:string;schema_sha256:string|null;allowlist_status:string;execution_allowed:boolean;server_id:string|null;revision:number|null;approved_by:string|null;approved_at:string|null;rejection_reason:string|null;updated_at:string|null}
 export interface ConfigurationVersionDto{resource_id:string;kind:string;revision:number;validation:Record<string,unknown>;created_at:string}
 export const dateLabel=(value:string):string=>new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"}).format(new Date(value));
 export const statusLabel=(value:string):string=>value.replaceAll("_"," ");
@@ -38,6 +38,18 @@ export interface FlagDerivationDto{source_fact_id:number;relation:string;confide
 export interface CandidateFlagDto{id:number;challenge_id:string;source_fact_id:number;flag:string;body:string;status:string;direct_verified:boolean;derivations:FlagDerivationDto[]}
 export interface FlagSubmissionDto{id:number;challenge_id:string;flag:string;status:string;score:number}
 export interface FlagLedgerDto{challenge_id:string;candidates:CandidateFlagDto[];submissions:FlagSubmissionDto[]}
+/** Phase 4A write requests: the operator proposes, core decides. */
+export interface CandidateCreateRequest{source_fact_id:number;flag:string;body:string}
+export interface CandidateGroundingDto{grounded:boolean;status:string;candidate:CandidateFlagDto}
+/** Phase 4B: a reviewer decision is bound to the reviewed schema by its etag. */
+export interface McpToolDecisionDto{definition:ToolDefinitionDto;etag:string;changed:boolean}
+export interface McpToolCallRequest{case_id:string;task_id?:string;definition_id:string;tool_name:string;arguments:Record<string,unknown>;timeout_ms?:number}
+/** The uniform tool-result envelope core returns for one governed call. */
+export interface ToolCallResultDto{schema_version:string;ok:boolean;run_id:string;status:string;tool:string;action:string;summary:string;facts:Record<string,unknown>;artifacts:Array<Record<string,unknown>>;preview:string[];truncated:boolean;original_size:number;warnings:string[];next:string[];usage:Record<string,unknown>;error:Record<string,unknown>|null;approval_id:string|null}
+/** The global (case-less) audit chain, where MCP tool decisions are recorded. */
+export interface GlobalAuditEventDto{id:string;seq:number;kind:string;actor:string;payload:Record<string,unknown>;event_hash:string;created_at:string}
+export interface AuditVerificationDto{ok:boolean;event_count:number;last_seq:number;last_hash:string|null;first_bad_seq:number|null;reason:string|null}
+export interface GlobalAuditDto{events:GlobalAuditEventDto[];verification:AuditVerificationDto}
 export interface BundleFileRequest{filename:string;mime_type:string;content_base64:string}
 export interface ChallengeImportRequest{project_id:string;case_name:string;source_id?:string;title:string;category?:string;description?:string;score?:number;flag_format?:string;files?:BundleFileRequest[]}
 export interface ChallengeImportResponseDto{challenge:ChallengeDto;case_id:string;attachment_ids:string[];import_status:string}

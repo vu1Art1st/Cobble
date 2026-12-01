@@ -1,6 +1,10 @@
 import { request, WORKBENCH_ENVIRONMENT, WORKBENCH_PATH } from "./http";
 export type StreamState="polling"|"connecting"|"live"|"reconnecting";
-export interface StreamEvent{event_id:string;stream_epoch:string;seq:number;type:string}
+export interface StreamEvent{event_id:string;stream_epoch:string;seq:number;type:string;
+ /** The event's persisted payload; present when the frame carries it. */
+ data?:Record<string,unknown>;
+ /** What the event is about (report / tool run / task ...). */
+ subject?:{type:string;id:string}}
 export interface StreamScope{kind:"global"|"project"|"case"|"session"|"task";id?:string}
 interface EventFrame{id:string;event:string;data:string}
 export function parseEventFrame(frame:string):EventFrame|null{
@@ -20,7 +24,12 @@ export function parseWorkbenchEvent(frame:string):StreamEvent|null{
     if(typeof payload.stream_epoch!=="string"||typeof payload.seq!=="number"||typeof payload.type!=="string")return null;
     const eventId=parsed.id||`${payload.stream_epoch}:${payload.seq}`;
     if(!/^[^:\s]+:\d+$/.test(eventId))return null;
-    return{event_id:eventId,stream_epoch:payload.stream_epoch,seq:payload.seq,type:payload.type};
+    // The payload and subject are carried through when the frame has them: a
+    // lease event names its holder there, and dropping it would force the page to
+    // guess who owns a report.
+    const data=payload.data&&typeof payload.data==="object"?payload.data as Record<string,unknown>:undefined;
+    const subject=payload.subject&&typeof payload.subject==="object"?payload.subject:undefined;
+    return{event_id:eventId,stream_epoch:payload.stream_epoch,seq:payload.seq,type:payload.type,...(data?{data}:{}),...(subject?{subject}:{})};
   }catch{return null}
 }
 const eventPath=(scope?:StreamScope)=>{
@@ -28,7 +37,7 @@ const eventPath=(scope?:StreamScope)=>{
   if(scope?.id)parameters.set(`${kind}_id`,scope.id);
   return`${WORKBENCH_PATH}/events?${parameters.toString()}`;
 };
-export function subscribeWorkbench(onChange:()=>void,onState:(state:StreamState)=>void,signal:AbortSignal,scope?:StreamScope):()=>void{
+export function subscribeWorkbench(onChange:()=>void,onState:(state:StreamState)=>void,signal:AbortSignal,scope?:StreamScope,onEvent?:(event:StreamEvent)=>void):()=>void{
   let stopped=false;let reader:ReadableStreamDefaultReader<Uint8Array>|undefined;let poll:ReturnType<typeof setInterval>|undefined;let retry:ReturnType<typeof setTimeout>|undefined;let controller:AbortController|undefined;let lastEventId="";
   const seen=new Set<string>();
   const fallback=()=>{onState("polling");poll??=setInterval(onChange,15_000)};
@@ -46,7 +55,7 @@ export function subscribeWorkbench(onChange:()=>void,onState:(state:StreamState)
         for(const frame of frames){
           const event=parseWorkbenchEvent(frame);if(!event)continue;
           lastEventId=event.event_id;
-          if(!seen.has(event.event_id)){seen.add(event.event_id);onChange()}
+          if(!seen.has(event.event_id)){seen.add(event.event_id);onEvent?.(event);onChange()}
         }
       }
     }catch{/* Missing or disconnected streams use honest polling. */}
@@ -54,5 +63,5 @@ export function subscribeWorkbench(onChange:()=>void,onState:(state:StreamState)
     if(!stopped){fallback();retry=setTimeout(()=>{void connect()},30_000)}
   };
   void connect();
-  return()=>{stopped=true;controller?.abort();void reader?.cancel();if(poll)clearInterval(poll);if(retry)clearTimeout(retry)};
+  return()=>{stopped=true;controller?.abort();const pending=reader?.cancel();if(pending)void pending.catch(()=>{});if(poll)clearInterval(poll);if(retry)clearTimeout(retry)};
 }

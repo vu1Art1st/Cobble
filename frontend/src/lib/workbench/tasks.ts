@@ -7,3 +7,10 @@ export type TaskControl = "pause" | "resume" | "cancel" | "retry";
 /** A control transition. The backend answers with the task's new state and flags. */
 export const controlTask = (taskId: string, action: TaskControl, options?: RequestOptions): Promise<TaskDetailDto> =>
   mutateJson("POST", `${COMPATIBILITY_PATH}/tasks/${taskId}/${action}`, undefined, options);
+/**
+ * "New conversation" is a new Task: the runtime binds a Session only when it has a
+ * Context Plan and a first Turn, so there is no empty-Session route to call. The
+ * Session appears with that first turn.
+ */
+export const createTask = (caseId: string, goal: string, options?: RequestOptions): Promise<TaskDetailDto> =>
+  mutateJson("POST", `${COMPATIBILITY_PATH}/cases/${caseId}/tasks`, { goal }, options);

@@ -56,29 +56,18 @@ export function deriveCapabilities(observations: readonly Observation[]): Capabi
 
 /**
  * Surfaces this backend does not serve at all. They are declared rather than
- * derived, because there is no route to call: an operator-created Session and a
- * CandidateFlag/Submission write both need a core-side verb that does not exist
- * yet. Keeping them in one list means the moment a route appears, the declaration
- * is deleted instead of quietly going stale.
+ * derived, because there is no route to call.
+ *
+ * Phase 4 emptied this list, and that is the point of keeping it: the three
+ * declarations it held were discharged, not hidden.
+ *
+ * - `session.create` was **deleted as a decision**, not implemented. A Session is
+ *   bound by the runtime on the first turn (contract §15.5), so "new conversation"
+ *   creates a Task and no `POST /api/v1/workbench/sessions` will ever exist.
+ * - `flag.candidate_write` and `flag.submission` were **deleted because the routes
+ *   now exist** (contract §15.1) and the page calls them.
+ *
+ * The invariant stands: a surface is declared here only while no route serves it,
+ * and an entry is deleted the moment one appears.
  */
-export const DECLARED_BLOCKED: readonly { key: string; label: string; endpoint: string; reason: string }[] = [
-  {
-    key: "session.create",
-    label: "Create a Session",
-    endpoint: "POST /api/v1/workbench/sessions",
-    reason:
-      "the runtime binds a Session only when it has a Context Plan and a Turn, so an operator-created empty Session would be a fact with no execution behind it",
-  },
-  {
-    key: "flag.candidate_write",
-    label: "Confirm, ground or reject a CandidateFlag",
-    endpoint: "POST /api/v1/challenges/{challenge_id}/candidates",
-    reason: "grounding requires core's replay provider and the orchestrator verification path",
-  },
-  {
-    key: "flag.submission",
-    label: "Submit a flag",
-    endpoint: "POST /api/v1/challenges/{challenge_id}/submissions",
-    reason: "verification stays with the runtime until a core-side verb reports the real outcome",
-  },
-];
+export const DECLARED_BLOCKED: readonly { key: string; label: string; endpoint: string; reason: string }[] = [];

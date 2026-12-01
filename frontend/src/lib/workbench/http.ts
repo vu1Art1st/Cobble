@@ -3,7 +3,12 @@ export const WORKBENCH_PATH = `${baseUrl}/api/v1/workbench`;
 export const WORKBENCH_ENVIRONMENT = import.meta.env.VITE_WORKBENCH_ENVIRONMENT === "test" ? "test" : "production";
 export const COMPATIBILITY_PATH = `${baseUrl}/api/v1`;
 export interface Collection<T> { items: T[]; next_cursor: string | null; has_more: boolean }
-export interface RequestOptions { signal?: AbortSignal; timeoutMs?: number; idempotencyKey?: string; revision?: number }
+/**
+ * `revision` is the numeric concurrency token configuration resources use.
+ * `ifMatch` carries a token the caller already holds verbatim (an MCP tool's
+ * schema-bound etag, which is compared byte for byte and is not a number).
+ */
+export interface RequestOptions { signal?: AbortSignal; timeoutMs?: number; idempotencyKey?: string; revision?: number; ifMatch?: string }
 interface ErrorEnvelope { error?: { code?: unknown; message?: unknown; hint?: unknown; request_id?: unknown }; detail?: unknown }
 export class WorkbenchApiError extends Error {
   constructor(message: string, readonly status: number, readonly code: string, readonly requestId: string, readonly hint?: string) {
@@ -23,7 +28,7 @@ export async function request(path: string, init: RequestInit = {}, options: Req
     const response = await fetch(path, { ...init, headers: {
       Accept: "application/json", ...(init.body ? { "Content-Type": "application/json" } : {}),
       ...(options.idempotencyKey ? { "Idempotency-Key": options.idempotencyKey } : {}),
-      ...(options.revision !== undefined ? { "If-Match": `"${options.revision}"` } : {}), ...init.headers,
+      ...(options.ifMatch ? { "If-Match": options.ifMatch } : options.revision !== undefined ? { "If-Match": `"${options.revision}"` } : {}), ...init.headers,
     }, signal: options.signal ? (timed ? AbortSignal.any([options.signal, timeout.signal]) : options.signal) : timeout.signal });
     if (response.ok) return response;
     let envelope: ErrorEnvelope = {};
