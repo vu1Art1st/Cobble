@@ -46,6 +46,7 @@ class CoreRunner:
         environment: str | None = None,
         source: Path | None = None,
         extra: tuple[str, ...] = (),
+        process_environment: dict[str, str] | None = None,
     ) -> dict[str, object]:
         if not self.binary.exists():
             raise StorageError(
@@ -58,6 +59,14 @@ class CoreRunner:
         if source is not None:
             command += ["--file", str(source)]
         command += list(extra)
+        # A verb that spawns a peer (MCP) needs the peer's own environment, which
+        # the BFF holds as secret references; it travels in the child environment
+        # rather than in argv so it never appears in `ps`.
+        child_environment = (
+            None
+            if process_environment is None
+            else {**os.environ, **process_environment}
+        )
         try:
             completed = subprocess.run(
                 command,
@@ -65,6 +74,7 @@ class CoreRunner:
                 text=True,
                 timeout=self.timeout_seconds,
                 check=False,
+                env=child_environment,
             )
         except subprocess.TimeoutExpired as exc:
             raise StorageError(
@@ -92,6 +102,7 @@ class CoreRunner:
         *,
         environment: str | None = None,
         extra: tuple[str, ...] = (),
+        process_environment: dict[str, str] | None = None,
     ) -> dict[str, object]:
         handle = tempfile.NamedTemporaryFile(  # noqa: SIM115 - closed in finally
             "w", suffix=".json", prefix="cobble-core-", delete=False, encoding="utf-8"
@@ -100,7 +111,13 @@ class CoreRunner:
         try:
             with handle:
                 json.dump(payload, handle, ensure_ascii=False)
-            return self._run(verb, environment=environment, source=path, extra=extra)
+            return self._run(
+                verb,
+                environment=environment,
+                source=path,
+                extra=extra,
+                process_environment=process_environment,
+            )
         finally:
             path.unlink(missing_ok=True)
 

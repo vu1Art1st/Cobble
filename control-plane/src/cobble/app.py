@@ -32,6 +32,7 @@ from cobble.api.routers.sessions import router as sessions_router
 from cobble.api.routers.tasks import router as tasks_router
 from cobble.api.routers.tool_calls import router as tool_calls_router
 from cobble.api.routers.tool_definitions import router as tool_definitions_router
+from cobble.api.routers.mcp_tools import router as mcp_tools_router
 from cobble.api.routers.tool_readiness import router as tool_readiness_router
 from cobble.api.routers.tool_review import router as tool_review_router
 from cobble.api.routers.turns import router as turns_router
@@ -105,6 +106,7 @@ from cobble.tools.catalog import ToolCatalog
 from cobble.tools.external_process import ExternalProcessRunner
 from cobble.tools.frida_sessions import FridaSessionManager
 from cobble.tools.frida_templates import FridaTemplateRegistry
+from cobble.tools.mcp_tools import McpToolHandler
 from cobble.tools.handlers import default_handlers
 from cobble.tools.readiness import OfflineToolReadiness
 from cobble.tools.web_client import SafeWebClient
@@ -350,6 +352,11 @@ def create_app(
     configuration_service = ConfigurationService(
         database, events=workbench_event_log, core_secrets=core_secret_client
     )
+    # Phase 4B: approved MCP tools execute through the broker and core's stdio
+    # client. Wired here because the broker is built before configuration.
+    tool_broker.set_mcp_handler(
+        McpToolHandler(configuration=configuration_service, core=core_client)
+    )
     report_runner = report_runner_override or DshReporterRunner(store.get_harness())
     report_service = ReportService(
         database,
@@ -499,6 +506,7 @@ def create_app(
     application.include_router(projects_router)
     application.include_router(events_router)
     application.include_router(configuration_router)
+    application.include_router(mcp_tools_router)
     application.include_router(workspace_settings_router)
     application.include_router(reports_router)
 

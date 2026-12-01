@@ -64,6 +64,15 @@ class McpToolDefinitionView(Protocol):
     def execution_allowed(self) -> bool: ...
 
     @property
+    def approved_by(self) -> str | None: ...
+
+    @property
+    def approved_at(self) -> str | None: ...
+
+    @property
+    def rejection_reason(self) -> str | None: ...
+
+    @property
     def updated_at(self) -> str: ...
 
 
@@ -71,8 +80,9 @@ class ToolDefinitionResponse(BaseModel):
     """One executable tool definition.
 
     Native actions come from the checksum-locked Cobble catalog; they are already
-    allowlisted, so `execution_allowed` is true. Discovered MCP tools are listed
-    for review and never carry execution authority.
+    allowlisted, so `execution_allowed` is true. A discovered MCP tool carries
+    execution authority only after a reviewer approved the schema identified by
+    `schema_sha256`.
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -94,6 +104,9 @@ class ToolDefinitionResponse(BaseModel):
     execution_allowed: bool
     server_id: str | None = None
     revision: int | None = None
+    approved_by: str | None = None
+    approved_at: str | None = None
+    rejection_reason: str | None = None
     updated_at: str | None = None
 
     @classmethod
@@ -146,6 +159,9 @@ class ToolDefinitionResponse(BaseModel):
             execution_allowed=record.execution_allowed,
             server_id=record.server_id,
             revision=record.revision,
+            approved_by=record.approved_by,
+            approved_at=record.approved_at,
+            rejection_reason=record.rejection_reason,
             updated_at=record.updated_at,
         )
 

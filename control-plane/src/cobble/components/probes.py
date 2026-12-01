@@ -15,7 +15,10 @@ from cobble.storage.json_values import JsonObject
 
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024
 _MAX_STDIO_BYTES = 4 * 1024 * 1024
-_MCP_PROTOCOL_VERSIONS = {"2024-11-05", "2025-03-26"}
+# Discovery and execution must agree on the revisions Cobble supports, or a
+# server that answers one path would be approved and then fail on the other.
+_MCP_PROTOCOL_VERSIONS = {"2025-06-18", "2025-03-26", "2024-11-05"}
+_MCP_REQUESTED_PROTOCOL = "2025-06-18"
 _TOOL_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_.-]{0,127}$")
 
 
@@ -258,7 +261,7 @@ class McpProbe:
                     1,
                     "initialize",
                     {
-                        "protocolVersion": "2024-11-05",
+                        "protocolVersion": _MCP_REQUESTED_PROTOCOL,
                         "capabilities": {},
                         "clientInfo": {"name": "cobble-control-plane", "version": "0.1.0"},
                     },
@@ -309,7 +312,7 @@ class McpProbe:
                 1,
                 "initialize",
                 {
-                    "protocolVersion": "2024-11-05",
+                    "protocolVersion": _MCP_REQUESTED_PROTOCOL,
                     "capabilities": {},
                     "clientInfo": {"name": "cobble-control-plane", "version": "0.1.0"},
                 },

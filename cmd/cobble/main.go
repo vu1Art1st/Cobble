@@ -43,6 +43,10 @@ type options struct {
 	once        bool
 }
 
+// errInvalidInput marks a caller mistake (bad flag value, missing required
+// operand) so the CLI can report it separately from an execution failure.
+var errInvalidInput = errors.New("invalid input")
+
 func main() {
 	// Internal self-shim mode: set rlimits, then exec the real worker command.
 	if len(os.Args) > 1 && os.Args[1] == "__shim" {
@@ -140,48 +144,10 @@ func main() {
 		}
 
 	case "mcp-list", "mcp-call":
-		command := strings.Fields(os.Getenv("COBBLE_MCP_COMMAND"))
-		if len(command) == 0 {
-			fmt.Fprintln(os.Stderr, "COBBLE_MCP_COMMAND is required")
-			os.Exit(2)
-		}
-		client, err := mcp.Start(context.Background(), command, 15*time.Second)
-		if err != nil {
-			logger.Error("mcp start", "err", err)
+		if err := runMcpCommand(fs); err != nil {
+			writeMcpError(err)
 			os.Exit(1)
 		}
-		defer client.Close()
-		ctx := context.Background()
-		if err := client.Initialize(ctx); err != nil {
-			logger.Error("mcp initialize", "err", err)
-			os.Exit(1)
-		}
-		if fs.Arg(0) == "mcp-list" {
-			tools, err := client.ListTools(ctx)
-			if err != nil {
-				logger.Error("mcp list", "err", err)
-				os.Exit(1)
-			}
-			_ = json.NewEncoder(os.Stdout).Encode(tools)
-			break
-		}
-		if fs.NArg() < 2 {
-			fmt.Fprintln(os.Stderr, "usage: cobble mcp-call <tool> [json-args]")
-			os.Exit(2)
-		}
-		args := map[string]any{}
-		if fs.NArg() >= 3 {
-			if err := json.Unmarshal([]byte(fs.Arg(2)), &args); err != nil {
-				fmt.Fprintln(os.Stderr, "invalid json args")
-				os.Exit(2)
-			}
-		}
-		result, err := client.CallTool(ctx, fs.Arg(1), args)
-		if err != nil {
-			logger.Error("mcp call", "err", err)
-			os.Exit(1)
-		}
-		fmt.Println(string(result))
 
 	case "metrics":
 		summary, err := bb.MetricsSummary()
@@ -1076,6 +1042,112 @@ func flagWriteResponse(challengeID string, result workbench.OperationResult) map
 		response["submission"] = result.Submission
 	}
 	return response
+}
+
+// runMcpCommand serves the Workbench BFF's MCP execution path. The server
+// command travels as a JSON argv array (or COBBLE_MCP_COMMAND) because the BFF
+// owns the server configuration; the protocol work stays in internal/mcp.
+func runMcpCommand(fs *flag.FlagSet) error {
+	verb := fs.Arg(0)
+	sub := flag.NewFlagSet("cobble "+verb, flag.ContinueOnError)
+	commandJSON := sub.String("command-json", "", `server argv as a JSON array, e.g. ["npx","-y","server"]`)
+	tool := sub.String("tool", "", "MCP tool name to call")
+	argumentsJSON := sub.String("arguments", "{}", "MCP tool arguments as a JSON object")
+	timeoutMS := sub.Int("timeout-ms", 20000, "handshake and call timeout in milliseconds")
+	if err := sub.Parse(fs.Args()[1:]); err != nil {
+		return err
+	}
+
+	var command []string
+	if raw := strings.TrimSpace(*commandJSON); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &command); err != nil {
+			return fmt.Errorf("%w: --command-json must be a JSON string array: %v", errInvalidInput, err)
+		}
+	} else {
+		command = strings.Fields(os.Getenv("COBBLE_MCP_COMMAND"))
+	}
+	if len(command) == 0 {
+		return fmt.Errorf("%w: an MCP server command is required (--command-json or COBBLE_MCP_COMMAND)", errInvalidInput)
+	}
+	timeout := time.Duration(*timeoutMS) * time.Millisecond
+	if timeout <= 0 {
+		timeout = 20 * time.Second
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), timeout+5*time.Second)
+	defer cancel()
+
+	if verb == "mcp-list" {
+		client, err := mcp.Start(ctx, command, timeout)
+		if err != nil {
+			return err
+		}
+		defer client.Close()
+		if err := client.Initialize(ctx); err != nil {
+			return err
+		}
+		tools, err := client.ListTools(ctx)
+		if err != nil {
+			return err
+		}
+		return printJSON(map[string]any{"tools": tools})
+	}
+
+	name := strings.TrimSpace(*tool)
+	if name == "" && sub.NArg() >= 1 {
+		// Legacy positional form: mcp-call <tool> [json-args].
+		name = sub.Arg(0)
+		if sub.NArg() >= 2 && *argumentsJSON == "{}" {
+			*argumentsJSON = sub.Arg(1)
+		}
+	}
+	if name == "" {
+		return fmt.Errorf("%w: --tool is required", errInvalidInput)
+	}
+	arguments := map[string]any{}
+	if raw := strings.TrimSpace(*argumentsJSON); raw != "" {
+		if err := json.Unmarshal([]byte(raw), &arguments); err != nil {
+			return fmt.Errorf("%w: --arguments must be a JSON object: %v", errInvalidInput, err)
+		}
+	}
+	outcome, err := mcp.Call(ctx, mcp.Options{
+		Command: command, Tool: name, Arguments: arguments, Timeout: timeout,
+	})
+	if err != nil {
+		return err
+	}
+	response := map[string]any{
+		"tool": outcome.Tool, "is_error": outcome.Result.IsError,
+		"content": outcome.Result.Content, "elapsed_ms": outcome.ElapsedMS,
+	}
+	if len(outcome.Result.Structured) > 0 {
+		response["structured"] = json.RawMessage(outcome.Result.Structured)
+	}
+	return printJSON(response)
+}
+
+// writeMcpError maps the MCP failure classes onto stable codes.
+func writeMcpError(err error) {
+	code := "mcp.call_failed"
+	switch {
+	case errors.Is(err, errInvalidInput):
+		code = "mcp.invalid_arguments"
+	case errors.Is(err, mcp.ErrUnreachable):
+		code = "mcp.unreachable"
+	case errors.Is(err, mcp.ErrProtocol):
+		code = "mcp.protocol_incompatible"
+	case errors.Is(err, mcp.ErrTimeout):
+		code = "mcp.timeout"
+	case errors.Is(err, mcp.ErrResponseTooLarge):
+		code = "mcp.response_too_large"
+	}
+	var toolErr *mcp.ToolError
+	if errors.As(err, &toolErr) {
+		code = "mcp.tool_failed"
+	}
+	envelope := map[string]any{"error": map[string]string{"code": code, "message": err.Error()}}
+	encoder := json.NewEncoder(os.Stderr)
+	encoder.SetEscapeHTML(false)
+	_ = encoder.Encode(envelope)
 }
 
 func printJSON(value any) error {

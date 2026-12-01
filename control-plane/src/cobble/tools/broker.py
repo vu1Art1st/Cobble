@@ -27,6 +27,7 @@ from cobble.storage.tool_runs import ToolRunRecord, ToolRunRepository
 from cobble.tools.catalog import ToolActionDefinition, ToolCatalog, ToolLimits
 from cobble.tools.contracts import (
     RiskLevel,
+    ToolLane,
     ToolArtifactReference,
     ToolCallRequest,
     ToolCallResult,
@@ -37,6 +38,7 @@ from cobble.tools.contracts import (
     ToolUsage,
 )
 from cobble.tools.handlers import ToolHandler
+from cobble.tools.mcp_tools import McpToolArguments
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -58,6 +60,7 @@ class ToolBroker:
         handlers: Mapping[tuple[ToolName, str], ToolHandler],
         events: TaskEventLog | None = None,
         audit: AuditLog | None = None,
+        mcp_handler: ToolHandler | None = None,
     ) -> None:
         self._catalog = catalog
         self._limits = catalog.limits
@@ -71,10 +74,23 @@ class ToolBroker:
         self._handlers = dict(handlers)
         self._events = events
         self._audit = audit
+        self._mcp_handler = mcp_handler
+
+    def set_mcp_handler(self, handler: ToolHandler) -> None:
+        """Attach the MCP execution path.
+
+        The app builds the broker before the configuration service (which owns
+        the MCP server definitions) exists, so the handler is wired immediately
+        afterwards and before any route can be served.
+        """
+
+        self._mcp_handler = handler
 
     def execute(self, request: ToolCallRequest) -> ToolCallResult:
         """Execute one tool call or return its prior/awaiting state."""
 
+        if request.tool is ToolName.mcp:
+            return self._execute_mcp(request)
         self._cases.get(request.case_id)
         self._validate_task(request)
         definition = self._catalog.resolve(request.tool, request.action)
@@ -143,6 +159,90 @@ class ToolBroker:
             arguments=arguments,
             run=run,
             created=created,
+        )
+
+    def _execute_mcp(self, request: ToolCallRequest) -> ToolCallResult:
+        """Execute one MCP tool whose server schema a reviewer approved.
+
+        Approval happens at the server schema, not per run, so there is no pending
+        run to resume: an unapproved tool is refused here as a request error and
+        never reaches a handler.
+        """
+
+        if self._mcp_handler is None:
+            raise InvalidRequestError(
+                code="mcp_tool.unavailable",
+                message="This control plane has no MCP execution path configured",
+            )
+        self._cases.get(request.case_id)
+        self._validate_task(request)
+        envelope = McpToolArguments.model_validate(request.arguments)
+        target = self._mcp_handler.target(envelope.definition_id)  # type: ignore[attr-defined]
+        definition = ToolActionDefinition(
+            tool=ToolName.mcp,
+            action=request.action,
+            risk=RiskLevel.r2,
+            lane=ToolLane.process,
+            writer=False,
+            idempotent=True,
+            arguments_model=McpToolArguments,
+            timeout_ms=int(target.timeout_seconds * 1000),
+        )
+        arguments = McpToolArguments.model_validate(request.arguments)
+        normalized_request = cast(
+            JsonObject,
+            {
+                **request.model_dump(mode="json"),
+                "arguments": arguments.model_dump(mode="json"),
+            },
+        )
+        request_json, request_sha256 = encode_json_object(normalized_request)
+        del request_json
+        run, created = self._runs.create(
+            case_id=request.case_id,
+            task_id=request.task_id,
+            tool=request.tool.value,
+            action=request.action,
+            risk=definition.risk.value,
+            status=ToolRunStatus.running.value,
+            requester=request.requester,
+            role=request.role.value,
+            idempotency_key=request.idempotency_key,
+            request=normalized_request,
+        )
+        if run.request_sha256 != request_sha256:
+            raise InvalidRequestError(
+                code="tool.idempotency_conflict",
+                message="Idempotency key was reused with different request data",
+            )
+        if created:
+            self._audit_event(
+                case_id=request.case_id,
+                kind="tool_run.requested",
+                actor=request.requester,
+                payload={
+                    "run_id": run.id,
+                    "tool": request.tool.value,
+                    "action": request.action,
+                    "mcp_definition_id": target.definition_id,
+                    "mcp_server_id": target.server_id,
+                    "risk": definition.risk.value,
+                },
+            )
+        terminal = self._terminal_result(run)
+        if terminal is not None:
+            return terminal
+        if not created:
+            raise InvalidRequestError(
+                code="tool.run_in_progress",
+                message="Tool run is already in progress",
+            )
+        return self._execute_run(
+            request=request,
+            definition=definition,
+            arguments=arguments,
+            run=run,
+            emit_start=True,
         )
 
     def _resume_awaiting_run(
@@ -251,6 +351,8 @@ class ToolBroker:
                     },
                 )
             handler = self._handlers.get((request.tool, request.action))
+            if handler is None and request.tool is ToolName.mcp:
+                handler = self._mcp_handler
             if handler is None:
                 return self._finish_failed(
                     request=request,

@@ -18,6 +18,10 @@ class ToolName(StrEnum):
     shell = "shell"
     web = "web"
     subagent = "subagent"
+    # Approved MCP server tools. The namespace is separate from the native
+    # catalog: an MCP action is only executable after a reviewer approved that
+    # server's schema for it.
+    mcp = "mcp"
 
 
 class RiskLevel(StrEnum):

@@ -39,6 +39,8 @@ _EVENT_TYPES = frozenset(
         "report.started",
         "report.completed",
         "report.failed",
+        "mcp_tool.approved",
+        "mcp_tool.rejected",
         "candidate.created",
         "candidate.grounded",
         "candidate.rejected",

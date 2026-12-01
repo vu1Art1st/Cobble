@@ -9,6 +9,7 @@ authoring Project/Challenge facts themselves.
 
 from __future__ import annotations
 
+import json
 from dataclasses import dataclass
 from typing import Literal, NoReturn, cast
 
@@ -71,6 +72,27 @@ def _raise_core_error(code: str, message: str) -> NoReturn:
             raise ConflictError(code="candidate.already_decided", message=message)
         case "submission_duplicate":
             raise ConflictError(code="submission.duplicate", message=message)
+        case "mcp.unreachable":
+            raise DependencyError(
+                code="mcp.unreachable",
+                message=message
+                + " — the MCP server process could not be started",
+            )
+        case "mcp.protocol_incompatible":
+            raise DependencyError(
+                code="mcp.protocol_incompatible",
+                message=message + " — the peer does not speak the MCP revision core implements",
+            )
+        case "mcp.timeout":
+            raise DependencyError(code="mcp.timeout", message=message)
+        case "mcp.response_too_large":
+            raise DependencyError(code="mcp.response_too_large", message=message)
+        case "mcp.tool_failed":
+            raise DependencyError(code="mcp.tool_failed", message=message)
+        case "mcp.invalid_arguments":
+            raise InvalidRequestError(code="mcp_tool.arguments_invalid", message=message)
+        case "mcp.call_failed":
+            raise StorageError(message, hint="cobble core reported mcp.call_failed")
         case "submission_provider_unavailable":
             raise DependencyError(
                 code="submission.provider_unavailable",
@@ -219,6 +241,37 @@ class CoreProjectChallengeClient(CoreRunner):
                 "--flag",
                 flag,
             ),
+        )
+
+    def mcp_call(
+        self,
+        *,
+        command: tuple[str, ...],
+        tool: str,
+        arguments: dict[str, object],
+        timeout_seconds: float,
+        environment_variables: dict[str, str] | None = None,
+    ) -> dict[str, object]:
+        """Execute one approved MCP tool through core's stdio client.
+
+        Core owns the protocol work (`internal/mcp`); the BFF only supplies the
+        command and the arguments. The server environment travels in the child
+        process environment, never in argv.
+        """
+
+        return self._run(
+            "mcp-call",
+            extra=(
+                "--command-json",
+                json.dumps(list(command)),
+                "--tool",
+                tool,
+                "--arguments",
+                json.dumps(arguments, ensure_ascii=False),
+                "--timeout-ms",
+                str(max(1000, int(timeout_seconds * 1000))),
+            ),
+            process_environment=environment_variables,
         )
 
     def apply(
