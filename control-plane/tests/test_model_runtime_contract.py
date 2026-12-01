@@ -11,19 +11,21 @@ Two behaviours are pinned here because both are easy to break silently:
 
 from __future__ import annotations
 
+import sys
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 import pytest
 from fastapi.testclient import TestClient
 
 from cobble.app import create_app
 from cobble.components.harness_control import HarnessControl
+from cobble.settings import SettingsStore
 
-if TYPE_CHECKING:
-    from cobble.settings import SettingsStore
-
-from tests.test_agent_turns import AgentFakeHarness, _control, _create_task
+# The fake harness and its small builders live with the Agent-turn tests. Import
+# them by file so this module works whether pytest is started in control-plane/
+# (the documented gate) or from the repository root.
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_agent_turns import AgentFakeHarness, _control, _create_task  # noqa: E402
 
 
 def _usage_events(
