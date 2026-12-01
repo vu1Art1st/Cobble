@@ -69,7 +69,7 @@ class OfflineToolReadiness:
 
         try:
             manifest = _load_manifest(self._manifest_path)
-        except OSError, UnicodeError, ValueError, ValidationError:
+        except (OSError, UnicodeError, ValueError, ValidationError):
             return ToolReadinessSnapshot(
                 state="degraded",
                 available=False,

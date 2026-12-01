@@ -639,7 +639,7 @@ class ReportService:
                 case_id=case_id,
                 data=payload,
             )
-        except sqlite3.Error, StorageError:
+        except (sqlite3.Error, StorageError):
             _LOGGER.exception("Report lease event could not be published report_id=%s", report_id)
 
     def _validate_inputs(
