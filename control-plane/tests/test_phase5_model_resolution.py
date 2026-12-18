@@ -94,7 +94,7 @@ def test_reporter_receives_explicit_resolved_fields_after_profile_update(
             runtime_factory=lambda config: _CapturingRuntime(config),
         )
         model = configurations.with_resolved_secrets(configurations.get(profile_id))
-        runner._runtime_config(  # noqa: SLF001 - contract test on the boundary
+        runner._runtime_config(
             ReporterTurnInput(
                 model=model,
                 agent=agent,
@@ -220,7 +220,7 @@ def test_probe_uses_format_not_provider_name_for_wire_shape() -> None:
             captured.update(url=url, headers=headers, body=body)
             return {"content": [{"type": "text", "text": "OK"}]}
 
-    reply = _Probe()._probe_chat(  # noqa: SLF001 - transport contract
+    reply = _Probe()._probe_chat(
         SimpleNamespace(
             config={**record.config, "format": "anthropic"},
             secrets=record.secrets,

@@ -153,14 +153,11 @@ def test_legacy_cairnre_env_names_still_work_with_a_warning(
     config_file = _write_config(work_tmp_path)
 
     with caplog.at_level(logging.WARNING):
-        store = SettingsStore.load(
-            config_file, environ={"CAIRNRE_SERVER_PORT": "9876"}
-        )
+        store = SettingsStore.load(config_file, environ={"CAIRNRE_SERVER_PORT": "9876"})
 
     assert store.get_server().port == 9876
     assert any(
-        "CAIRNRE_SERVER_PORT" in record.getMessage()
-        and "deprecated" in record.getMessage()
+        "CAIRNRE_SERVER_PORT" in record.getMessage() and "deprecated" in record.getMessage()
         for record in caplog.records
     )
 
@@ -200,7 +197,9 @@ def test_new_database_name_falls_back_to_legacy_file_until_migrated(
 
     current = data_root / "cobble.sqlite3"
     current.write_bytes(b"current")
-    assert SettingsStore.load(config_file, environ={}).get_storage().sqlite_path == current.resolve()
+    assert (
+        SettingsStore.load(config_file, environ={}).get_storage().sqlite_path == current.resolve()
+    )
 
 
 def test_settings_rejects_non_loopback_host(work_tmp_path: Path) -> None:

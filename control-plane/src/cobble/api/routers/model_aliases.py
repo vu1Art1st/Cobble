@@ -75,9 +75,7 @@ def get_model_health(
     health = service.health(profile_id)
     return ConfigurationHealthResponse(
         resource_id=profile_id,
-        status=cast(
-            "Literal['unknown', 'healthy', 'degraded', 'failing']", health.status
-        ),
+        status=cast("Literal['unknown', 'healthy', 'degraded', 'failing']", health.status),
         last_error=health.last_error,
         latency_ms=health.latency_ms,
         checked_at=health.checked_at,

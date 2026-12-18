@@ -15,17 +15,13 @@ def test_prompt_state_prefers_cobble_and_falls_back_to_legacy(
     legacy.parent.mkdir(parents=True)
     legacy.write_text("{}", encoding="utf-8")
 
-    writer = PromptStateWriter.from_runtime(
-        prompts=cast(Any, object()), dsh_home=dsh_home
-    )
+    writer = PromptStateWriter.from_runtime(prompts=cast(Any, object()), dsh_home=dsh_home)
     assert writer._state_path == legacy.resolve()
 
     current = dsh_home / "cobble-prompt" / "state.json"
     current.parent.mkdir(parents=True)
     current.write_text("{}", encoding="utf-8")
-    writer = PromptStateWriter.from_runtime(
-        prompts=cast(Any, object()), dsh_home=dsh_home
-    )
+    writer = PromptStateWriter.from_runtime(prompts=cast(Any, object()), dsh_home=dsh_home)
     assert writer._state_path == current.resolve()
 
 

@@ -319,7 +319,8 @@ class ConfigurationService:
                         connection.execute(
                             """
                             UPDATE configuration_resources SET is_default = 0
-                            WHERE kind = 'model_profile' AND environment = ? AND id <> ? AND is_default = 1
+                            WHERE kind = 'model_profile' AND environment = ?
+                              AND id <> ? AND is_default = 1
                             """,
                             (current.environment, resource_id),
                         )
@@ -327,7 +328,8 @@ class ConfigurationService:
                         other = connection.execute(
                             """
                             SELECT 1 FROM configuration_resources
-                            WHERE kind = 'model_profile' AND environment = ? AND is_default = 1 AND id <> ?
+                            WHERE kind = 'model_profile' AND environment = ?
+                              AND is_default = 1 AND id <> ?
                             LIMIT 1
                             """,
                             (current.environment, resource_id),
@@ -335,7 +337,10 @@ class ConfigurationService:
                         if other is None:
                             raise ConflictError(
                                 code="model.default_required",
-                                message="At least one ModelProfile should remain the environment default",
+                                message=(
+                                    "At least one ModelProfile should remain the "
+                                    "environment default"
+                                ),
                                 hint="Set another ModelProfile as default before clearing this one",
                             )
                 config_json, _ = encode_json_object(merged)

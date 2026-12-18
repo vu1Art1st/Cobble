@@ -1669,3 +1669,223 @@ and `internal/state/orchestrator_test.go::TestHintsAndGraphContextAreInjectedInt
   (`profile_id` or bounded `base_url` + `provider` + `api_key`),
   `GET /api/v1/models/{id}/models`, `GET /api/v1/models/{id}/health` and
   `POST /api/v1/models/{id}/test`.
+
+## 17. Phase 5 backend implementation delta (2A–2E)
+
+> Implementation date: 2026-12-18. This section appends the backend delta that
+> closes the remaining Phase 5 gaps. Core remains the only writer of graph
+> facts and the only owner of Challenge state (ADR-0029/0031/0033); the BFF
+> projects core responses verbatim and never authors graph rows.
+
+### 17.1 Generic graph asset and anchor extraction (2A)
+
+Core automatically derives challenge-scoped assets from persisted tool
+results, artifact metadata and fact/evidence text. The BFF and worker never
+write `challenge_assets` or `asset_anchors` directly.
+
+- Asset kinds and program-computed identities (`UNIQUE(challenge_id, kind,
+  identity_key)`; identities are never accepted from an agent/model):
+  - `file` / `binary`: `sha256:<64 hex>` from the artifact's existing hash.
+    A binary needs executable/container magic (ELF/PE/Mach-O) recorded in the
+    artifact metadata; unknown bytes remain a plain `file`.
+  - `endpoint`: normalized `scheme://host[:port]/path` (lower-case scheme/host,
+    default ports dropped, path kept, query and fragment dropped).
+  - `service`: `host:port/proto` from explicit `service=<host>:<port>/<proto>`
+    markers or structured metadata (`services`); protocols are a fixed
+    allowlist.
+  - `credential`: `credential:<kind>/<account>`; payload stores only `kind`,
+    `account`, optional `ref` and `mask`. Secret-bearing keys (`secret`,
+    `value`, `password`, `token`, `api_key`) are ignored and a credential value
+    is never stored, logged, emitted or returned. Credentials come from
+    explicit `credential(kind=...,account=...,ref=...,mask=...)` markers or
+    structured metadata only.
+- Existing `UpsertAsset` semantics are preserved and tightened: repeated
+  upserts keep one row, update `last_seen`, overwrite the label only when the
+  new label is non-empty, and merge payload objects recursively with array
+  unions (for example `tags`). Assets are strictly per challenge; the same
+  hash or URL in two challenges yields two rows.
+- Automatic anchors validate the node through the same `nodeExists` scope check
+  (including `challenge_id`/external-id scope) before writing. Extraction is
+  transactional: an invalid anchor or payload leaves no partial asset/anchor.
+- Core entry points: `ExtractFactGraphAssets` (called after
+  `Executor.recordFact`), `ExtractArtifactGraphAssets` and the existing
+  `LinkFactToArtifacts` flow. Extraction failures are logged and never block
+  intent completion; `evidence_edges` remains a separate axis and is not
+  merged into `graph_edges`.
+
+Tests: `internal/blackboard/graph_extract_test.go`
+(`TestGraphExtractFactAssetsDeduplicatesAndMergesPayload`,
+`TestGraphExtractIsolatesChallengesAndArtifacts`,
+`TestGraphAnchorRejectsMissingNodeWithoutPartialWrite`,
+`TestGraphExtractParsersAreConservativeOnBadInput`).
+
+### 17.2 Explicit challenge reopen (2B)
+
+A solved challenge can only return to `active` through the explicit feedback
+path; ordinary `MarkChallenge` still rejects `solved -> active`.
+
+- Core: `Blackboard.ReopenChallenge(challengeID, reason, source)` (and the
+  workbench write protocol operation `challenge.reopen`) requires a non-empty
+  reason and appends one fact with `source = reopen:<source>` whose content
+  names the source, UTC time and reason. It then moves the runtime challenge
+  (when mapped) and the Workbench challenge projection to `active`, bumping the
+  Workbench revision. Old candidates, submissions and facts are never edited
+  or deleted.
+- Repeat calls while already `active` are idempotent: they return the existing
+  reopen feedback fact with `reopened = false` and append no duplicate fact.
+- BFF route: `POST /api/v1/workbench/challenges/{challenge_id}/reopen`
+  - requires `Idempotency-Key` (standard mutation middleware) and `If-Match:
+    <revision>` (`400 resource.if_match_required` / `resource.if_match_invalid`);
+  - body `{ "reason": string(1..2000), "source"?: string(1..128, default
+    "operator") }` with `extra="forbid"`;
+  - returns `{ challenge: ChallengeResponse, reopened: bool,
+    feedback_fact_id: int, feedback_fact_source: string,
+    feedback_fact_content: string }`;
+  - the feedback fact is readable from `GET /api/v1/workbench/graph` as a
+    `fact` node.
+- Stable error codes:
+  - `404 challenge.not_found` — unknown challenge;
+  - `409 challenge.not_solved` — challenge is not solved and has no reopen
+    feedback fact;
+  - `409 challenge.archived` — archived challenges cannot be reopened;
+  - `409 resource.revision_conflict` — stale `If-Match`;
+  - `400 challenge.reopen_reason_required` / `challenge.reopen_source_invalid`
+    — invalid input (also enforced by the request schema).
+
+Tests: `internal/blackboard/reopen_test.go`
+(`TestReopenRequiresReasonAndKeepsMarkChallengeStrict`,
+`TestReopenAppendsFeedbackFactAndIsIdempotent`,
+`TestReopenRejectsArchivedUnknownAndPlainActive`,
+`TestReopenWorksForRuntimeOnlyChallenge`),
+`control-plane/tests/test_phase5_reopen.py`
+(`test_reopen_requires_if_match_feedback_reason_and_makes_fact_readable`,
+`test_reopen_rejects_archived_unknown_and_stale_revision`).
+
+### 17.3 Graph read pagination (2C)
+
+- `GET /api/v1/workbench/graph?challenge_id=<id>&environment=<production|test>&limit=<1..500>&cursor=<opaque>`
+  keeps the no-parameter response backward compatible. With `limit`, each
+  collection (`nodes`, `edges`, `assets`, `anchors`) is paged independently;
+  concatenating pages in cursor order reproduces the unpaginated projection.
+- Response adds `next_cursor` (null on the last page) and `has_more`.
+  `revision` remains `sha256:` over the **whole** projection (not a page), so
+  all pages in one revision share the same value. Ordering is stable: nodes by
+  `(kind, node_id)` (numeric-aware ids), edges and assets by id, anchors by
+  `(asset_id, node_kind, node_id)`.
+- A cursor is bound to the challenge and full revision. Malformed cursors are
+  `400 graph.invalid_cursor`; a cursor issued for another revision is
+  `409 graph.cursor_stale`; the BFF validates `limit` in `1..500` (`422`).
+  Core CLI equivalents: `cobble wb-graph --limit/--cursor` and
+  `cobble graph export --limit/--cursor`.
+- Environment filtering and `404 graph.challenge_not_found` semantics are
+  unchanged; reads write nothing.
+
+Tests: `internal/blackboard/graph_test.go`
+(`TestGraphPaginationIsStableAndCoversFullSnapshot`,
+`TestGraphLimitOnePagingBoundary`),
+`control-plane/tests/test_phase5_graph_paging.py`
+(`test_graph_limit_and_cursor_reassemble_the_full_snapshot`,
+`test_graph_paging_rejects_bad_and_stale_cursors_and_limit`).
+
+### 17.4 Model format mapping and layered resolution (2D)
+
+**Format mapping.** `ModelProfile.format` is resolved once into an explicit
+model document and transport mapping by
+`components/model_resolution.py::resolve_profile`. Both execution paths consume
+that resolved shape:
+
+| format | DSH provider alias / api | DSH provider env | Core gateway path / auth |
+| --- | --- | --- | --- |
+| `openai` | `cobble-openai` / `openai-completions` | `COBBLE_MODEL_BASE_URL`, `COBBLE_MODEL_API_KEY` | `/chat/completions`, `Authorization: Bearer` |
+| `anthropic` | `cobble-anthropic` / `anthropic-messages` | same | `/messages`, `x-api-key` + `anthropic-version: 2023-06-01` |
+| `openai-responses` | `cobble-openai-responses` / `openai-responses` | same | `/responses`, `Authorization: Bearer` |
+
+- Reporter execution (`DshReporterRunner`) passes `provider`, `model`,
+  `reasoning_effort`, `max_tokens`, `api_format`, `base_url`, `api_key`, env
+  and timeouts explicitly into `DshRuntimeConfig`; it no longer derives them
+  from harness defaults per field. `thinking_type=disabled` forces
+  `reasoning_effort=null` on the wire. The shipped DSH patches provide the
+  three format provider aliases.
+- Model probes (`ModelProfileProbe`) choose endpoint, headers, request body
+  and response parsing from `format`, not the provider label.
+- Core gateway reads `COBBLE_MODEL_FORMAT` (`openai` default; `start.sh`
+  exports the default) and implements the same three formats for request,
+  headers, non-stream JSON and SSE parsing. Unknown formats fail in
+  `Config.Validate` with `gateway: unsupported model format`; there is no
+  silent fallback to another provider shape.
+- **Known integration boundary:** the core gateway is a separate `cobble run`
+  process configured through env, not spawned by the BFF. The resolution API
+  exposes the `mapping` block for operators/frontends; automatic injection of
+  BFF ModelProfile config into an already-running core process is not part of
+  this phase (see `docs/PHASE5_STATUS.md`).
+
+**Layered resolution.** Precedence is
+`session override > task override > Agent > project default > global default`.
+Each task/session layer stores only the fields it overrides; absent fields fall
+back to the next layer. Profile references (`model_profile_id`) and field
+overrides are resolved once per execution (report generation uses the
+resolved model supplied by `ReportService`).
+
+- Migration `0031_model_scope_overrides` adds `model_scope_overrides
+  (scope_type IN ('session','task'), scope_id, overrides_json, created_at,
+  updated_at)` with `PRAGMA user_version = 31`; the `.down.sql` drops the table
+  and restores `user_version = 30`. Rollback/reapply is covered by
+  `tests/test_migrations.py`.
+- `GET /api/v1/workbench/model-resolution` (query: optional `environment`,
+  `project_id`, `task_id`, `session_id`, `agent_profile_id`) returns one
+  resolved document:
+  `{ environment, project_id, task_id, session_id, agent_profile_id,
+  profile_id, profile_source, effective, source, mapping, layers }`.
+  `effective` contains the resolved model fields (never `api_key`); `source`
+  maps each field to `session_override | task_override | agent_override |
+  agent_profile | project_default | global_default` (profile base fields use
+  the profile source layer); `mapping` is the format transport table above.
+- `PUT /api/v1/workbench/tasks/{task_id}/model-override` and
+  `PUT /api/v1/workbench/sessions/{session_id}/model-override` replace that
+  layer's partial document. Body is `ModelOverrideRequest` (`extra="forbid"`,
+  all fields optional, at least one required): `model_profile_id`, `provider`,
+  `format`, `base_url`, `model`, `context_window`, `max_tokens`,
+  `reasoning_effort`, `thinking_type`, `request_timeout_seconds`,
+  `idle_timeout_seconds`, `max_retries`, `rate_limit_per_minute`,
+  `rate_per_second`, `proxy`. Secrets are not accepted in overrides.
+  `DELETE` on the same paths clears the layer (`204`, idempotent).
+- Stable resolution error codes: `404 model.default_missing` (no selected
+  profile and no global default), `404 model.project_default_missing`,
+  `model.global_default_missing`, `model.agent_model_missing`,
+  `model.override_model_missing`, `404 model.agent_profile_missing`, `409
+  model.profile_disabled`, `409 model.agent_profile_disabled`, `400
+  model.profile_invalid`, `model.provider_required`, `model.base_url_required`,
+  `model.model_required`, `model.format_unsupported`,
+  `model.thinking_type_invalid`, `model.environment_mismatch`,
+  `model.resolution_scope_mismatch`, `404 model.override_not_found`, `400
+  model.override_empty`.
+- Existing `is_default` uniqueness and delete/default protection are unchanged;
+  old `projects.default_model_id` semantics feed the new project layer.
+
+Tests: `internal/gateway/formats_test.go`
+(`TestGatewayRejectsUnsupportedFormat`,
+`TestGatewayAnthropicFormatRequestAndResponse`,
+`TestGatewayOpenAIResponsesFormatRequestAndResponse`,
+`TestGatewayAnthropicAndResponsesStreaming`),
+`control-plane/tests/test_phase5_model_resolution.py`
+(`test_reporter_receives_explicit_resolved_fields_after_profile_update`,
+`test_resolution_rejects_unknown_format_and_maps_transport`,
+`test_probe_uses_format_not_provider_name_for_wire_shape`),
+`control-plane/tests/test_phase5_model_resolution_api.py`
+(`test_four_layer_precedence_and_per_field_fallback`,
+`test_resolution_stable_errors_and_override_validation`).
+
+### 17.5 Tool Schema metadata (2D)
+
+`GET /api/v1/tool-definitions` now returns `input_schema` for both sources in
+addition to the existing metadata:
+
+- native actions: JSON Schema generated from the resolved Pydantic
+  `arguments_model` (properties, types, defaults, enums and required fields);
+- discovered MCP tools: the stored `input_schema` JSON verbatim.
+
+The response stays metadata-only (no credential values, no execution
+authority). A frontend can render a JSON Schema to parameter table from this
+field without any new execution path.
+
+Test: `control-plane/tests/test_tool_definitions_api.py::test_tool_definitions_expose_json_schema_for_schema_to_table_rendering`.

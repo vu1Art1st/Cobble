@@ -89,9 +89,7 @@ class ModelProfileProbe:
                 "effective": {
                     "model": _config_text(record, "model"),
                     "max_tokens": 1,
-                    "reasoning_effort": _optional_text(
-                        record.config.get("reasoning_effort")
-                    ),
+                    "reasoning_effort": _optional_text(record.config.get("reasoning_effort")),
                 },
             },
         )

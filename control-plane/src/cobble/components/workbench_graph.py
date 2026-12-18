@@ -99,9 +99,7 @@ class WorkbenchGraphService:
     ) -> GraphSnapshot:
         """Read one challenge's graph from core, optionally checking its environment."""
 
-        snapshot = _snapshot_from_core(
-            self._core.graph(challenge_id, limit=limit, cursor=cursor)
-        )
+        snapshot = _snapshot_from_core(self._core.graph(challenge_id, limit=limit, cursor=cursor))
         if environment is not None and snapshot.environment != environment:
             raise ResourceNotFoundError(
                 code="graph.challenge_not_found",
@@ -109,9 +107,7 @@ class WorkbenchGraphService:
             )
         return snapshot
 
-    def add_hint(
-        self, challenge_id: str, content: str, author: str = "operator"
-    ) -> HintRecord:
+    def add_hint(self, challenge_id: str, content: str, author: str = "operator") -> HintRecord:
         """Append one hint through core; this is the graph API's only write."""
 
         return _hint_from_core(

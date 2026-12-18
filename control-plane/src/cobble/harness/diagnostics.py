@@ -6,10 +6,10 @@ from pathlib import Path
 from typing import Literal
 
 from cobble.harness.dsh_runtime import (
-    effective_profile_name,
     dsh_import_available,
     dsh_runtime_version,
     dsh_sdk_version,
+    effective_profile_name,
 )
 from cobble.settings import HarnessSettings
 
@@ -170,9 +170,7 @@ def _profile_check(profile: str, dsh_home: Path) -> HarnessDiagnosticCheck:
         return HarnessDiagnosticCheck(
             id="profile",
             status="warning",
-            message=(
-                f"Profile {profile} is missing; legacy profile {legacy} will be used"
-            ),
+            message=(f"Profile {profile} is missing; legacy profile {legacy} will be used"),
             hint=(
                 "Copy harness/profiles/cobble-sdk to $DSH_HOME/profiles/cobble-sdk "
                 "(or run pnpm install there), then restart"

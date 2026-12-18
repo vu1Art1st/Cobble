@@ -96,7 +96,11 @@ def test_graph_api_reads_core_and_hint_is_the_only_write(
         created = client.post(
             "/api/v1/workbench/hints",
             headers=_headers(),
-            json={"challenge_id": challenge_id, "content": "look at the footer", "author": "operator"},
+            json={
+                "challenge_id": challenge_id,
+                "content": "look at the footer",
+                "author": "operator",
+            },
         )
         assert created.status_code == 201, created.text
         hint = created.json()

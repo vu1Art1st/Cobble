@@ -49,9 +49,7 @@ class ModelOverrideRepository:
             updated_at=str(row["updated_at"]),
         )
 
-    def upsert(
-        self, scope_type: str, scope_id: str, overrides: JsonObject
-    ) -> ModelOverrideRecord:
+    def upsert(self, scope_type: str, scope_id: str, overrides: JsonObject) -> ModelOverrideRecord:
         self._require_scope(scope_type)
         encoded, _ = encode_json_object(overrides)
         now = utc_now_text()

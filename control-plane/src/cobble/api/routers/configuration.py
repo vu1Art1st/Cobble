@@ -9,8 +9,8 @@ from cobble.api.schemas.configuration import (
     AgentProfileCreate,
     AgentProfileResponse,
     AgentProfileUpdate,
-    ConfigurationRollbackRequest,
     ConfigurationHealthResponse,
+    ConfigurationRollbackRequest,
     ConfigurationValidationResponse,
     ConfigurationVersionListResponse,
     ConfigurationVersionResponse,
@@ -63,7 +63,12 @@ def create_model_profile(
             request.model_dump(
                 mode="json",
                 exclude={
-                    "api_key", "name", "enabled", "scope", "project_id", "environment",
+                    "api_key",
+                    "name",
+                    "enabled",
+                    "scope",
+                    "project_id",
+                    "environment",
                     "is_default",
                 },
             )
@@ -95,9 +100,7 @@ def update_model_profile(
 ) -> ModelProfileResponse:
     # SecretStr dumps as "**********", so the value must be read off the field
     # itself; sending the mask through would replace a working credential.
-    payload = request.model_dump(
-        mode="json", exclude_none=True, exclude={"api_key", "is_default"}
-    )
+    payload = request.model_dump(mode="json", exclude_none=True, exclude={"api_key", "is_default"})
     secrets: JsonObject = {}
     if request.api_key is not None:
         secrets["api_key"] = request.api_key.get_secret_value()
@@ -496,7 +499,9 @@ def _model_response(
         context_window=_integer(config, "context_window", 32768),
         max_tokens=_integer(config, "max_tokens", 4096),
         reasoning_effort=_optional_text(config, "reasoning_effort"),
-        thinking_type=_text(config, "thinking_type") if isinstance(config.get("thinking_type"), str) else "enabled",
+        thinking_type=_text(config, "thinking_type")
+        if isinstance(config.get("thinking_type"), str)
+        else "enabled",
         request_timeout_seconds=_number(config, "request_timeout_seconds", 600),
         idle_timeout_seconds=_number(config, "idle_timeout_seconds", 60),
         max_retries=_integer(config, "max_retries", 0),
@@ -509,9 +514,7 @@ def _model_response(
         project_id=record.project_id,
         environment=record.environment,
         revision=record.revision,
-        status=cast(
-            "Literal['unknown', 'healthy', 'degraded', 'failing']", health.status
-        ),
+        status=cast("Literal['unknown', 'healthy', 'degraded', 'failing']", health.status),
         last_error=health.last_error,
         checked_at=health.checked_at,
         latency_ms=health.latency_ms,
@@ -547,9 +550,7 @@ def _mcp_response(record: ConfigurationRecord, service: ConfigurationService) ->
         project_id=record.project_id,
         environment=record.environment,
         revision=record.revision,
-        status=cast(
-            "Literal['unknown', 'healthy', 'degraded', 'failing']", health.status
-        ),
+        status=cast("Literal['unknown', 'healthy', 'degraded', 'failing']", health.status),
         last_error=health.last_error,
         checked_at=health.checked_at,
         latency_ms=health.latency_ms,
