@@ -18,6 +18,8 @@ var (
 	ErrGraphInvalidEdge      = errors.New("blackboard: invalid graph edge")
 	ErrGraphNodeMissing      = errors.New("blackboard: graph node does not exist")
 	ErrGraphInvalidAsset     = errors.New("blackboard: invalid challenge asset")
+	ErrGraphInvalidCursor    = errors.New("blackboard: invalid graph cursor")
+	ErrGraphCursorStale      = errors.New("blackboard: graph cursor is stale")
 )
 
 var graphNodeKinds = map[string]bool{
@@ -474,23 +476,7 @@ func (b *Blackboard) UpsertAsset(challengeID, kind, identityKey, label, payloadJ
 	if !json.Valid([]byte(payloadJSON)) {
 		return ChallengeAsset{}, fmt.Errorf("%w: payload_json is not valid JSON", ErrGraphInvalidAsset)
 	}
-	now := time.Now().Unix()
-	_, err = b.db.Exec(`INSERT INTO challenge_assets
-		(challenge_id, kind, identity_key, label, payload_json, first_seen, last_seen)
-		VALUES (?,?,?,?,?,?,?)
-		ON CONFLICT(challenge_id, kind, identity_key) DO UPDATE SET
-			label=CASE WHEN excluded.label<>'' THEN excluded.label ELSE challenge_assets.label END,
-			payload_json=CASE WHEN excluded.payload_json<>'{}' THEN excluded.payload_json ELSE challenge_assets.payload_json END,
-			last_seen=excluded.last_seen`,
-		challenge.ID, kind, identityKey, label, payloadJSON, now, now)
-	if err != nil {
-		return ChallengeAsset{}, err
-	}
-	var asset ChallengeAsset
-	err = b.db.QueryRow(`SELECT id, challenge_id, kind, identity_key, label, payload_json, first_seen, last_seen
-		FROM challenge_assets WHERE challenge_id=? AND kind=? AND identity_key=?`, challenge.ID, kind, identityKey).
-		Scan(&asset.ID, &asset.ChallengeID, &asset.Kind, &asset.IdentityKey, &asset.Label, &asset.PayloadJSON, &asset.FirstSeen, &asset.LastSeen)
-	return asset, err
+	return b.upsertAssetRecord(challenge, kind, identityKey, label, payloadJSON)
 }
 
 // AnchorAsset attaches a graph node to an existing challenge asset.

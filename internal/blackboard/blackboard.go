@@ -1571,7 +1571,7 @@ func (b *Blackboard) LinkFactToArtifacts(challengeID string, factID, intentID in
 			VALUES(?, ?, ?, 0, 'produced', ?)`, challengeID, factID, artifactID, now); err != nil {
 			return err
 		}
-		if _, found, findErr := b.findWorkbenchChallenge(b.db, challengeID); findErr == nil && found {
+		if challenge, found, findErr := b.findWorkbenchChallenge(b.db, challengeID); findErr == nil && found {
 			artifact, artifactErr := b.GetArtifact(artifactID)
 			if artifactErr == nil {
 				identity := strings.TrimSpace(artifact.SHA256)
@@ -1583,6 +1583,9 @@ func (b *Blackboard) LinkFactToArtifacts(challengeID string, factID, intentID in
 				})
 				if asset, assetErr := b.UpsertAsset(challengeID, "artifact", identity, artifact.ArtifactID, string(payload)); assetErr == nil {
 					_ = b.AnchorAsset(asset.ID, "fact", fmt.Sprint(factID))
+				}
+				if extractErr := b.extractArtifactAssetsForChallenge(challenge, artifact, factID); extractErr != nil {
+					return extractErr
 				}
 			}
 		}

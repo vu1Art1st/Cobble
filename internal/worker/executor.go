@@ -588,6 +588,9 @@ func (e *Executor) recordFact(it blackboard.Intent, res RunResult) {
 	if err := e.Board.LinkFactToArtifacts(it.ChallengeID, factID, it.ID); err != nil {
 		e.Logger.Warn("link fact evidence", "id", it.ID, "fact_id", factID, "err", err)
 	}
+	if err := e.Board.ExtractFactGraphAssets(it.ChallengeID, factID, content); err != nil {
+		e.Logger.Warn("extract fact graph assets", "id", it.ID, "fact_id", factID, "err", err)
+	}
 	if e.Session != nil {
 		_ = e.Session.Append("fact/recorded", it.ChallengeID, map[string]any{
 			"intent_id": it.ID, "fact_id": factID, "source": fmt.Sprintf("intent#%d", it.ID),
@@ -744,14 +747,19 @@ func (e *Executor) indexFile(it blackboard.Intent, stream, toolName, path string
 	if _, err := e.Board.GetArtifact(artifactID); err == nil {
 		return
 	}
-	meta, _ := json.Marshal(map[string]any{
+	binaryFormat := sniffBinaryFormat(preview)
+	meta := map[string]any{
 		"tool": toolName, "stream": stream, "preview_bytes": len(preview),
-		"total_bytes": stat.Size(),
-	})
+		"total_bytes": stat.Size(), "binary": binaryFormat != "",
+	}
+	if binaryFormat != "" {
+		meta["binary_format"] = binaryFormat
+	}
+	metaJSON, _ := json.Marshal(meta)
 	if _, err := e.Board.AddArtifact(blackboard.Artifact{
 		ArtifactID: artifactID, ChallengeID: it.ChallengeID, IntentID: it.ID,
 		Kind: "tool_" + stream, Path: path, SHA256: hex.EncodeToString(sum),
-		Bytes: stat.Size(), Metadata: string(meta),
+		Bytes: stat.Size(), Metadata: string(metaJSON),
 	}); err != nil {
 		e.Logger.Warn("index artifact insert failed", "id", it.ID, "err", err)
 		return
@@ -770,6 +778,21 @@ func (e *Executor) indexFile(it blackboard.Intent, stream, toolName, path string
 			"indexed_bytes": len(preview),
 		})
 	}
+}
+
+// sniffBinaryFormat recognises executable/container magic so graph extraction
+// can classify a tool-produced file as a binary asset. It is intentionally
+// narrow: unknown bytes stay a plain file.
+func sniffBinaryFormat(preview []byte) string {
+	switch {
+	case len(preview) >= 4 && preview[0] == 0x7f && preview[1] == 'E' && preview[2] == 'L' && preview[3] == 'F':
+		return "elf"
+	case len(preview) >= 2 && preview[0] == 'M' && preview[1] == 'Z':
+		return "pe"
+	case len(preview) >= 4 && (string(preview[:4]) == "\xcf\xfa\xed\xfe" || string(preview[:4]) == "\xfe\xed\xfa\xcf" || string(preview[:4]) == "\xca\xfe\xba\xbe"):
+		return "macho"
+	}
+	return ""
 }
 
 type textChunk struct {

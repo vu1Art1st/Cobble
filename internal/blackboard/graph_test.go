@@ -189,11 +189,21 @@ func TestGraphAutoCreatesArtifactAssetAndAnchor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(snapshot.Assets) != 1 || snapshot.Assets[0].Kind != "artifact" || snapshot.Assets[0].IdentityKey != strings.Repeat("c", 64) {
+	assetsByKind := map[string]ChallengeAsset{}
+	for _, asset := range snapshot.Assets {
+		assetsByKind[asset.Kind] = asset
+	}
+	if len(snapshot.Assets) != 2 || assetsByKind["artifact"].IdentityKey != strings.Repeat("c", 64) ||
+		assetsByKind["file"].IdentityKey != "sha256:"+strings.Repeat("c", 64) {
 		t.Fatalf("unexpected assets: %+v", snapshot.Assets)
 	}
-	if len(snapshot.Anchors) != 1 || snapshot.Anchors[0].NodeKind != "fact" || snapshot.Anchors[0].NodeID != fmt.Sprint(factID) {
+	if len(snapshot.Anchors) != 2 {
 		t.Fatalf("unexpected anchors: %+v", snapshot.Anchors)
+	}
+	for _, anchor := range snapshot.Anchors {
+		if anchor.NodeKind != "fact" || anchor.NodeID != fmt.Sprint(factID) {
+			t.Fatalf("unexpected anchor: %+v", anchor)
+		}
 	}
 }
 
