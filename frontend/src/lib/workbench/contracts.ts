@@ -20,7 +20,7 @@ export interface TurnMessageDto{id:string;turn_id:string;seq:number;role:string;
 export interface SettingsFieldDto{field:string;writable:boolean;value:string|null;reason:string;owner:string}
 export interface WorkspaceSettingsDto{environment:string;revision:number;values:Record<string,number>;fields:SettingsFieldDto[];updated_at:string}
 export interface WorkspaceSettingsVersionDto{id:string;settings_id:string;revision:number;values:Record<string,number>;actor:string;created_at:string}
-export interface ToolDefinitionDto{id:string;source:string;name:string;namespace:string;category:string;risk:string;lane:string|null;writer:boolean|null;idempotent:boolean|null;arguments_model:string|null;timeout_ms:number|null;description:string;schema_sha256:string|null;allowlist_status:string;execution_allowed:boolean;server_id:string|null;revision:number|null;approved_by:string|null;approved_at:string|null;rejection_reason:string|null;updated_at:string|null}
+export interface ToolDefinitionDto{id:string;source:string;name:string;namespace:string;category:string;risk:string;lane:string|null;writer:boolean|null;idempotent:boolean|null;arguments_model:string|null;timeout_ms:number|null;description:string;input_schema?:Record<string,unknown>|null;schema_sha256:string|null;allowlist_status:string;execution_allowed:boolean;server_id:string|null;revision:number|null;approved_by:string|null;approved_at:string|null;rejection_reason:string|null;updated_at:string|null}
 export interface ConfigurationVersionDto{resource_id:string;kind:string;revision:number;validation:Record<string,unknown>;created_at:string}
 import { enumLabel, formatDateTime, t } from "@/i18n";
 export const dateLabel=(value:string):string=>formatDateTime(value);
@@ -54,3 +54,7 @@ export interface GlobalAuditDto{events:GlobalAuditEventDto[];verification:AuditV
 export interface BundleFileRequest{filename:string;mime_type:string;content_base64:string}
 export interface ChallengeImportRequest{project_id:string;case_name:string;source_id?:string;title:string;category?:string;description?:string;score?:number;flag_format?:string;files?:BundleFileRequest[]}
 export interface ChallengeImportResponseDto{challenge:ChallengeDto;case_id:string;attachment_ids:string[];import_status:string}
+
+/** Phase 5 2B: explicit reopen appends one external feedback fact in core. */
+export interface ChallengeReopenRequest{reason:string;source?:string}
+export interface ChallengeReopenResponse{challenge:ChallengeDto;reopened:boolean;feedback_fact_id:number;feedback_fact_source:string;feedback_fact_content:string}

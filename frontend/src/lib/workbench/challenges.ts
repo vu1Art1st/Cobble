@@ -5,6 +5,7 @@ import type {
   ChallengeDto,
   ChallengeImportRequest,
   ChallengeImportResponseDto,
+  ChallengeReopenResponse,
   FlagLedgerDto,
   FlagSubmissionDto,
   ProjectDto,
@@ -36,3 +37,10 @@ export const rejectCandidate = (challengeId: string, candidateId: number, reason
 /** The response carries the platform's verdict (`status` / `score`), never ours. */
 export const submitFlag = (challengeId: string, candidateId: number, options?: RequestOptions): Promise<FlagSubmissionDto> =>
   mutateJson("POST", `${COMPATIBILITY_PATH}/challenges/${challengeId}/submissions`, { candidate_id: candidateId }, options);
+
+/**
+ * Reopen a solved Challenge through core's explicit feedback path. The caller
+ * supplies one Idempotency-Key per operator intent and the revision it read.
+ */
+export const reopenChallenge = (challengeId: string, reason: string, source: string, expectedRevision: number, options?: RequestOptions): Promise<ChallengeReopenResponse> =>
+  mutateJson("POST", `${WORKBENCH_PATH}/challenges/${challengeId}/reopen`, { reason, ...(source.trim() ? { source: source.trim() } : {}) }, { revision: expectedRevision, ...options });

@@ -12,7 +12,11 @@ import {fileURLToPath} from "node:url";
  * against a fixture, and a blocked surface is asserted to be *reported* as
  * blocked rather than to appear to work.
  *
- * Usage: ./start.sh workbench --no-build && node frontend/playwright-phase3-integration.mjs
+ * Usage: C3_API=http://127.0.0.1:18766 node frontend/playwright-phase3-integration.mjs
+ * Requirements: Chrome at /opt/google/chrome/chrome, harness/scripts/mock-provider.mjs
+ * (started by this script on 18082 when absent). A control-plane without the DSH
+ * harness is accepted: the turn is then asserted as the persisted runtime-disabled
+ * attempt instead of a success.
  */
 const API=process.env.C3_API??"http://127.0.0.1:8765";
 const WEB=process.env.C3_WEB??API;
@@ -26,10 +30,10 @@ async function api(path,{method="GET",json,key,headers={}}={}){
 }
 function assert(condition,message){if(!condition)throw new Error(message)}
 
-const provider={child:null,url:"http://127.0.0.1:18082"};
+const provider={child:null,url:process.env.C3_PROVIDER_URL??"http://127.0.0.1:18082"};
 async function startProvider(){
  const {spawn}=await import("node:child_process");
- const child=spawn(process.execPath,["/home/kali/Desktop/Cobble/harness/scripts/mock-provider.mjs","--port","18082","--success-text","Phase 3 turn answer.","--sequence","success"],{cwd:"/home/kali/Desktop/Cobble/harness",stdio:["ignore","pipe","pipe"]});
+ const child=spawn(process.execPath,["/home/kali/Desktop/Cobble/harness/scripts/mock-provider.mjs","--port",String(new URL(provider.url).port||"18082"),"--success-text","Phase 3 turn answer.","--sequence","success"],{cwd:"/home/kali/Desktop/Cobble/harness",stdio:["ignore","pipe","pipe"]});
  provider.child=child;
  await new Promise((resolve,reject)=>{
   let output="";let errors="";
@@ -72,7 +76,7 @@ try{
  results.notes.push(`task ${task.id} status=${detail.status} can_pause=${detail.can_pause} can_cancel=${detail.can_cancel}`);
 
  browser=await chromium.launch({executablePath:"/opt/google/chrome/chrome",headless:true,args:["--no-sandbox"]});
- const routes=["overview","conversations","tasks","challenges","reports","evidence","tools","models","mcp","agents","settings"];
+ const routes=["overview","conversations","tasks","challenges","graph","reports","evidence","tools","models","mcp","agents","settings"];
  for(const [name,width,height] of [["desktop",1440,1000],["laptop",1024,768],["mobile",390,844]]){
   const context=await browser.newContext({viewport:{width,height}});
   const page=await context.newPage();
@@ -100,42 +104,42 @@ try{
   if(name==="desktop"){
    // Task control: a real transition, then back.
    await page.goto(`${WEB}/#tasks`);
-   const taskRow=()=>page.locator("tr").filter({hasText:task.id});
+   const taskRow=()=>page.getByTestId(`task-row-${task.id}`);
    // The flags gate the controls: a created task can be cancelled but not paused.
-   assert(await page.getByLabel(`Pause ${task.id}`).isDisabled(),"Pause was offered for a task the backend does not report as pausable");
-   assert(!(await page.getByLabel(`Cancel ${task.id}`).isDisabled()),"Cancel was withheld for a task the backend reports as cancellable");
+   assert(await page.getByTestId(`task-control-${task.id}-pause`).isDisabled(),"Pause was offered for a task the backend does not report as pausable");
+   assert(!(await page.getByTestId(`task-control-${task.id}-cancel`).isDisabled()),"Cancel was withheld for a task the backend reports as cancellable");
    results.taskControlGating=true;
-   await page.getByLabel(`Cancel ${task.id}`).click();
+   await page.getByTestId(`task-control-${task.id}-cancel`).click();
    await taskRow().getByText("已取消",{exact:true}).waitFor({timeout:20_000});
    results.taskControl=true;
    // A cancelled task offers Retry; retry moves it back to planning, which is pausable.
-   await page.getByLabel(`Retry ${task.id}`).click();
+   await page.getByTestId(`task-control-${task.id}-retry`).click();
    await taskRow().getByText("规划中",{exact:true}).waitFor({timeout:20_000});
-   await page.getByLabel(`Pause ${task.id}`).click();
+   await page.getByTestId(`task-control-${task.id}-pause`).click();
    await taskRow().getByText("已暂停",{exact:true}).waitFor({timeout:20_000});
-   await page.getByLabel(`Resume ${task.id}`).click();
+   await page.getByTestId(`task-control-${task.id}-resume`).click();
    await taskRow().getByText("规划中",{exact:true}).waitFor({timeout:20_000});
    results.taskControlPauseResume=true;
    await page.screenshot({path:`${out}/desktop-tasks.png`,fullPage:true});
 
    // Settings: the writable field is an input, the refused ones are statements.
    await page.goto(`${WEB}/#settings`);
-   await page.locator("#setting-retentionDays").waitFor();
-   const refused=await page.locator("section.panel table tbody tr").filter({hasText:"后端拒绝写入"}).count();
+   await page.getByTestId("setting-input").waitFor();
+   const refused=await page.getByTestId("settings-refused-table").locator("tbody tr").filter({hasText:"后端拒绝写入"}).count();
    assert(refused>0,"settings did not report any backend-refused field");
    results.settingsRefusal=refused;
    // Phase 4 deleted every declared blocker: the remaining rows are derived from
    // real reads, so a stale "受阻" row is itself the regression.
-   const available=await page.locator("section.panel table tbody tr").filter({hasText:"可用"}).count();
+   const available=await page.getByTestId("settings-capabilities").locator("tbody tr").filter({hasText:"可用"}).count();
    assert(available>0,"no served capability was reported on the settings page");
-   const blocked=await page.locator("section.panel table tbody tr").filter({hasText:"受阻"}).count();
+   const blocked=await page.getByTestId("settings-capabilities").locator("tbody tr").filter({hasText:"受阻"}).count();
    assert(blocked===0,`a capability is still declared blocked after Phase 4: ${blocked} row(s)`);
-   const capabilityText=await page.locator("section.panel").last().innerText();
+   const capabilityText=await page.getByTestId("settings-capabilities").innerText();
    assert(!capabilityText.includes("POST /api/v1/workbench/sessions"),"the deleted session-creation declaration is still rendered");
    results.capabilitiesHonest=true;
-   await page.locator("#setting-retentionDays").fill("9");
-   await page.getByRole("button",{name:"保存",exact:true}).click();
-   await page.getByText(/已保存为修订 \d+\./).waitFor({timeout:20_000});
+   await page.getByTestId("setting-input").fill("9");
+   await page.getByTestId("setting-save").click();
+   await page.getByText(/已保存为修订 \d+/).waitFor({timeout:20_000});
    results.settings=true;
    const stored=await api(`/api/v1/workbench/settings?environment=production`).then(value=>value.payload);
    assert(stored.values.retentionDays===9,`retention did not persist: ${JSON.stringify(stored.values)}`);
@@ -143,41 +147,41 @@ try{
 
    // Flag ledger: a real read of core's ledger for the seeded challenge.
    await page.goto(`${WEB}/#challenges`);
-   const row=page.locator(".challenge-row").filter({hasText:challenge.title}).first();
+   const row=page.getByTestId(`challenge-row-${challenge.id}`);
    await row.waitFor();
-   await row.getByRole("button",{name:"账本"}).click();
-   await page.getByRole("heading",{name:"候选",exact:false}).waitFor({timeout:20_000});
-   const ledgerText=await page.locator("section.panel").filter({hasText:"Flag ledger"}).innerText();
-   const ledgerLower=ledgerText.toLowerCase();
-   assert(ledgerLower.includes("submissions"),"the ledger did not render the submissions section");
-   assert(ledgerLower.includes("record candidate"),"the ledger did not expose the Phase 4 candidate write form");
-   assert(!ledgerText.includes("does not serve"),"the ledger still claims the flag writes are not served");
+   await page.getByTestId(`challenge-ledger-open-${challenge.id}`).click();
+   await page.getByTestId("challenge-ledger").waitFor({timeout:20_000});
+   await page.getByTestId("ledger-source-fact").waitFor({timeout:20_000});
+   const ledgerText=await page.getByTestId("challenge-ledger").innerText();
+   assert(ledgerText.includes("候选"),"the ledger did not render the candidates section");
+   assert(ledgerText.includes("记录候选"),"the ledger did not expose the candidate write form");
+   assert(ledgerText.includes("提交"),"the ledger did not render the submissions section");
    results.ledger=true;
 
    // Bundle import: a real write through the file picker.
    const bundleFile=`${out}/bundle-${suffix}.txt`;
    await writeFile(bundleFile,`phase 3 bundle ${suffix}\n`);
-   await page.getByRole("button",{name:"导入题目包"}).click();
-   await page.getByLabel("案例名称").fill(`import-${suffix}`);
-   await page.getByLabel("标题").fill(`Imported bundle ${suffix}`);
-   await page.getByLabel("分类").fill("forensics");
-   await page.getByLabel("附件").setInputFiles(bundleFile);
-   await page.getByRole("button",{name:"导入",exact:true}).click();
+   await page.getByTestId("challenge-import-toggle").click();
+   await page.getByTestId("import-case-name").fill(`import-${suffix}`);
+   await page.getByTestId("import-title").fill(`Imported bundle ${suffix}`);
+   await page.getByTestId("import-category").fill("forensics");
+   await page.getByTestId("import-files").setInputFiles(bundleFile);
+   await page.getByTestId("import-submit").click();
    await page.getByText(/已导入 .*/).waitFor({timeout:30_000});
-   await page.locator(".challenge-row").filter({hasText:`Imported bundle ${suffix}`}).waitFor({timeout:20_000});
+   await page.locator('[data-testid^="challenge-row-"]').filter({hasText:`Imported bundle ${suffix}`}).waitFor({timeout:20_000});
    results.bundleImport=true;
    await page.screenshot({path:`${out}/desktop-challenge-import.png`,fullPage:true});
 
    // A new conversation is a Task, and the dialog says exactly when the Session
    // appears instead of pretending an empty one can be created.
    await page.goto(`${WEB}/#conversations`);
-   await page.locator('button[aria-label="新建对话"]').last().click();
+   await page.getByTestId("conversation-new").click();
    await page.getByText(/对话是案例中的任务/).waitFor({timeout:15_000});
-   const dialogText=await page.locator(".dialog").innerText();
+   const dialogText=await page.getByTestId("new-conversation-dialog").innerText();
    assert(dialogText.includes("首轮发送后才会创建会话。"),"the dialog did not state when the Session appears");
    assert(dialogText.includes("案例"),"the new-conversation dialog did not ask for a Case");
    results.sessionIsTask=true;
-   await page.locator(".dialog").getByRole("button",{name:"取消",exact:true}).click();
+   await page.getByTestId("dialog-cancel").click();
   }
   // Conversation transcript: submit one turn and prove it survives a reload.
   if(name==="desktop"){
@@ -186,24 +190,24 @@ try{
    if(!bound){results.transcript="the runtime bound no session, so there is no transcript to restore";}
    else{
     await page.goto(`${WEB}/#conversations`);
-    await page.locator(".session-item").filter({hasText:bound.id}).first().click();
+    await page.locator(`[data-testid="session-item-${bound.id}"]`).click();
     await page.waitForTimeout(1500);
-    const restored=(await page.locator(".message-scroll").innerText()).trim();
+    const restored=(await page.getByTestId("message-scroll").innerText()).trim();
     // The turn the runtime attempted is persisted and rebuilt from it. When the
     // model runtime is disabled the turn is stored as failed, which is itself the
     // honest transcript: the attempt and its outcome are both visible.
     results.transcript=restored.includes(turnRequest)?"the persisted turn is rendered":`the persisted turn was not rendered (${results.turn.code??"unknown"})`;
     const reply=`Phase 3 operator message ${suffix}`;
-    await page.getByRole("textbox",{name:"向 Cobble 发送消息"}).fill(reply);
-    await page.getByRole("button",{name:"发送轮次"}).click();
+    await page.getByTestId("conversation-composer").fill(reply);
+    await page.getByTestId("conversation-send").click();
     await page.waitForTimeout(6000);
-    const afterSubmit=(await page.locator(".message-scroll").innerText());
+    const afterSubmit=(await page.getByTestId("message-scroll").innerText());
     results.transcriptSubmit=afterSubmit.includes(reply)?"rendered after submission":results.turn.code==="model.runtime_disabled"?"refused by the disabled model runtime, which the page reports":"not rendered after submission";
     await page.reload();
     // The hash carries the open Session, so the transcript is restored rather
     // than falling back to whichever Session happens to be first.
-    await page.locator(".turn").first().waitFor({timeout:30_000}).catch(()=>{});
-    const afterReload=(await page.locator(".message-scroll").innerText()).trim();
+    await page.locator('[data-testid^="turn-"]').first().waitFor({timeout:30_000}).catch(()=>{});
+    const afterReload=(await page.getByTestId("message-scroll").innerText()).trim();
     // A refused submission is not persisted by design, so persistence is asserted
     // on the turn the backend did store.
     results.transcriptPersistence=afterReload.includes(turnRequest);

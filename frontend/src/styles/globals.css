@@ -95,3 +95,18 @@ html:lang(zh) .nav-label{font-size:10px}
 @media(max-width:1023px){.graph-layout{grid-template-columns:1fr}}
 .field-with-action{display:flex;gap:6px;align-items:center}.field-with-action input{flex:1;min-width:0}
 .config-status{display:flex;align-items:center;gap:3px;flex-shrink:0}
+
+/* Phase 5 additions: unified error fold, model resolution, graph filters and schema tables. */
+.error-notice{align-items:flex-start}
+.error-notice-body{display:flex;flex-direction:column;gap:6px;min-width:0;flex:1}
+.error-details summary{cursor:pointer}
+.error-detail-grid{display:grid;grid-template-columns:auto minmax(0,1fr);gap:4px 10px;margin:6px 0 0}
+.error-detail-grid dt{color:#7c8f88}.error-detail-grid dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.error-notice-actions{display:flex;gap:8px;margin-top:4px}
+.graph-legend-row{display:flex;flex-wrap:wrap;gap:6px;align-items:center;margin:6px 0}
+.graph-asset{display:flex;flex-direction:column;align-items:flex-start;text-align:left;gap:3px;padding:6px 8px;border:1px solid #e2ebe6;border-radius:5px;background:#fafcfb;margin:4px 0;width:100%}
+.schema-table-wrap{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.usage-detail-grid{display:grid;grid-template-columns:auto minmax(0,1fr);gap:3px 10px;font-size:11px;margin:6px 0}
+.usage-detail-grid dt{color:#7c8f88}.usage-detail-grid dd{margin:0;min-width:0;overflow-wrap:anywhere}
+.load-more-turns{display:flex;justify-content:center;padding:6px 0}
+.discovered-tool{border-top:1px solid #edf0f1;padding:10px 0;display:flex;flex-direction:column;gap:6px}

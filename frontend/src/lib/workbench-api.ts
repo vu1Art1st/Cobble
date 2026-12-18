@@ -1,6 +1,6 @@
 import type { AgentProfile, CaseSummary, Challenge, Evidence, McpServer, ModelProfile, Project, Report, Task, Turn, TurnMessage, WorkbenchData } from "./workbench-types";
 import { listAgents, saveAgent, validateAgent } from "./workbench/agents";
-import { createCandidate, getFlagLedger, groundCandidate, importBundle, listChallenges, listProjects, rejectCandidate, submitFlag } from "./workbench/challenges";
+import { createCandidate, getFlagLedger, groundCandidate, importBundle, listChallenges, listProjects, rejectCandidate, reopenChallenge, submitFlag } from "./workbench/challenges";
 import { confidence, dateLabel, failureText, jsonText, permission, reasoning, transport, type AgentProfileDto, type CaseDto, type ChallengeDto, type CandidateFlagDto, type EvidenceDto, type McpServerDto, type ModelProfileDto, type ProjectDto, type ReportDto, type SessionDto, type TaskDto, type ToolRunDto } from "./workbench/contracts";
 import { getDashboard, listCases } from "./workbench/dashboard";
 import { subscribeWorkbench, type StreamEvent, type StreamState } from "./workbench/events";
@@ -14,11 +14,14 @@ import { cancelTurn, getSession, listSessionTurns, listSessions, listTurnMessage
 import { createTask, controlTask, getTask, listTasks, type TaskControl } from "./workbench/tasks";
 import { DECLARED_BLOCKED, deriveCapabilities, type Observation } from "./workbench/capabilities";
 import { getToolCatalog, listToolDefinitions } from "./workbench/tools";
+import { deleteModelOverride, getModelResolution, putModelOverride, saveProjectDefaultModel, type ModelOverrideFields, type ModelResolutionDto, type ModelResolutionQuery } from "./workbench/model-resolution";
 import type { FlagLedger, FlagSubmission, CandidateFlag, ToolRunDetail, TurnUsage } from "./workbench-types";
 import type { ApprovalDto as ApprovalWireDto, SessionDetailDto, TaskDetailDto, TurnDto, TurnMessageDto } from "./workbench/contracts";
 import { errorMessage, formatElapsed as formatElapsedLabel, t } from "@/i18n";
+import { errorDetailText, errorText } from "./workbench/error";
+export { errorDetailText, errorText };
 
-export const apiSource = { mode: (import.meta.env.VITE_WORKBENCH_DATA_MODE === "mock" ? "mock" : "remote") as "mock" | "remote", label: import.meta.env.VITE_WORKBENCH_DATA_MODE === "mock" ? t("api.source.mock") : t("api.source.remote") };
+export const apiSource = { mode: (import.meta.env.VITE_WORKBENCH_DATA_MODE === "mock" ? "mock" : "remote") as "mock" | "remote", label: import.meta.env.VITE_WORKBENCH_DATA_MODE === "mock" ? t("api.source.local") : t("api.source.remote") };
 /**
  * Capability observations, derived from the reads this load already performed.
  *
@@ -75,22 +78,7 @@ function observeCapabilities(input: {
     },
   ];
 }
-/**
- * Product-facing error text comes from the stable backend code (ADR-0032 /
- * Phase 5 Chinese UI). The raw message, hint and request id stay in the
- * technical-details fold, produced by `errorDetailText`.
- */
-export const errorText = (error: unknown): string => {
-  if (error instanceof WorkbenchApiError) return errorMessage(error.code);
-  if (error instanceof Error) return error.message || t("api.unknownRequestFailure");
-  return t("api.unknownRequestFailure");
-};
-export const errorDetailText = (error: unknown): string => {
-  if (error instanceof WorkbenchApiError) return `${error.code} | ${error.message} | ${error.detail}`;
-  if (error instanceof Error) return error.message;
-  return String(error);
-};
-const mapProject = (value: ProjectDto): Project => ({ id: value.id, name: value.name, description: value.description, status: value.status, environment: value.environment === "test" ? "test" : "production", revision: value.revision, createdAt: dateLabel(value.created_at), updatedAt: dateLabel(value.updated_at) });
+const mapProject = (value: ProjectDto): Project => ({ id: value.id, name: value.name, description: value.description, status: value.status, environment: value.environment === "test" ? "test" : "production", revision: value.revision, createdAt: dateLabel(value.created_at), updatedAt: dateLabel(value.updated_at), defaultModelId: value.default_model_id ?? null, defaultAgentId: value.default_agent_id ?? null });
 const mapChallenge = (value: ChallengeDto, projects: Project[], sessions: WorkbenchData["sessions"]): Challenge => ({ id: value.challenge_id, projectId: value.project_id, title: value.title, source: value.source, project: projects.find(item => item.id === value.project_id)?.name ?? value.project_id, category: value.category, description: value.description, points: value.score, status: value.status, attachments: value.attachment_ids.length, flagFormat: value.flag_format, attempts: null, sessionId: sessions.find(item => value.case_ids.includes(item.caseId) || item.challengeId === value.challenge_id)?.id ?? null, submission: t("api.challenge.submissionNotProjected"), environment: value.environment === "test" ? "test" : "production", caseIds: value.case_ids, revision: value.revision, externalId: value.external_id });
 const mapCase = (value: CaseDto): CaseSummary => ({ id: value.id, name: value.name, projectId: value.project_id, challengeId: value.challenge_id, environment: value.environment === "test" ? "test" : "production" });
 const mapCandidate = (value: CandidateFlagDto): CandidateFlag => ({ id: value.id, flag: value.flag, body: value.body, status: value.status, directVerified: value.direct_verified, sourceFactId: value.source_fact_id, derivations: value.derivations.map(item => ({ sourceFactId: item.source_fact_id, relation: item.relation, confidence: item.confidence, detail: item.detail })) });
@@ -149,7 +137,7 @@ const mapToolRun = (value: ToolRunDto): ToolRunDetail => {
     originalSize: typeof result.original_size === "number" ? result.original_size : 0,
   };
 };
-const mapReport = (value: ReportDto, task?: Task): Report => ({ id: value.id, caseId: value.case_id, taskId: value.task_id, title: value.title, challengeId: value.challenge_id ?? task?.challengeId ?? null, sessionId: value.session_id ?? task?.sessionId ?? "", version: value.version, updatedAt: dateLabel(value.updated_at), status: value.status, generationMode: value.generation_mode, attemptCount: value.attempt_count, error: value.failure ? failureText(value.failure) : undefined, failure: value.failure ?? undefined, evidenceIds: value.evidence_ids, toolRunIds: [], candidateFlag: null, content: "" });
+const mapReport = (value: ReportDto, task?: Task): Report => ({ id: value.id, caseId: value.case_id, taskId: value.task_id, title: value.title, challengeId: value.challenge_id ?? task?.challengeId ?? null, sessionId: value.session_id ?? task?.sessionId ?? "", version: value.version, updatedAt: dateLabel(value.updated_at), status: value.status, generationMode: value.generation_mode, attemptCount: value.attempt_count, error: undefined, failure: value.failure ?? undefined, evidenceIds: value.evidence_ids, toolRunIds: [], candidateFlag: null, content: "" });
 const mapEvidence = (value: EvidenceDto, caseId: string): Evidence => ({ id: value.id, challengeId: caseId, caseId, artifactId: value.artifact_id, type: "artifact", title: value.locator, locator: value.locator, summary: value.note, source: t("api.evidence.sourceNotProjected"), toolRunId: "", sessionId: "", confidence: confidence(value.confidence), createdAt: dateLabel(value.created_at), content: "" });
 async function loadRemote(signal?: AbortSignal): Promise<WorkbenchData> {
   const [dashboard, cases, projectDtos, sessionDtos, taskDtos, challengeDtos, modelDtos, mcpDtos, agentDtos] = await Promise.all([getDashboard(signal), listCases(signal), listProjects(signal), listSessions(signal), listTasks(signal), listChallenges(signal), listModels(signal), listMcp(signal), listAgents(signal)]);
@@ -178,6 +166,11 @@ async function loadRemote(signal?: AbortSignal): Promise<WorkbenchData> {
       turnCount: detail?.turn_count ?? 0,
       lastTurnStatus: detail?.last_turn_status ?? null,
       lastFinishReason: detail?.last_finish_reason ?? null,
+      inputTokens: detail?.usage.input_tokens ?? null,
+      outputTokens: detail?.usage.output_tokens ?? null,
+      callCount: detail?.usage.call_count ?? null,
+      provider: detail?.usage.provider ?? null,
+      modelProfileId: detail?.usage.model_profile_id ?? null,
     };
   });
   const taskDetails = await Promise.all(taskDtos.map(value => getTask(value.id, signal).catch(() => null)));
@@ -194,12 +187,12 @@ async function loadRemote(signal?: AbortSignal): Promise<WorkbenchData> {
   const approvals = (await Promise.all(caseIds.map(caseId => listApprovals(caseId, signal)))).flatMap(value => value.approvals);
   const reports = await Promise.all(reportDtos.map(async value => {
     const report = mapReport(value, tasks.find(task => task.id === value.task_id));
-    if (value.artifact_id) { try { report.content = await reportContent(value.id, signal); } catch (error) { report.contentError = errorText(error); } }
+    if (value.artifact_id) { try { report.content = await reportContent(value.id, signal); } catch (error) { report.contentError = error; } }
     return report;
   }));
   const evidence = await Promise.all(evidenceDtos.map(async value => {
     const item = mapEvidence(value, value.case_id);
-    try { item.content = await artifactContent(value.case_id, value.artifact_id, signal); } catch (error) { item.contentError = errorText(error); }
+    try { item.content = await artifactContent(value.case_id, value.artifact_id, signal); } catch (error) { item.contentError = error; }
     return item;
   }));
   const models: ModelProfile[] = modelDtos.map((value: ModelProfileDto) => ({
@@ -221,7 +214,7 @@ async function loadRemote(signal?: AbortSignal): Promise<WorkbenchData> {
   const mcp: McpServer[] = mcpDtos.map((value: McpServerDto) => ({ id: value.id, name: value.name, transport: transport(value.transport), endpoint: value.url ?? (value.command_configured ? t("api.mcp.commandConfigured") : t("api.mcp.noCommandConfigured")), enabled: value.enabled, status: value.status === "healthy" || value.status === "degraded" || value.status === "failing" ? value.status : "unknown", tools: [], calls: null, failureRate: null, revision: value.revision, commandConfigured: value.command_configured, lastError: value.last_error ?? undefined, checkedAt: value.checked_at ? dateLabel(value.checked_at) : null, latencyMs: value.latency_ms ?? null }));
   const agents: AgentProfile[] = agentDtos.map((value: AgentProfileDto) => ({ id: value.id, name: value.name, role: value.role, description: t("api.agent.backendProfile"), modelId: value.model_profile_id, prompt: value.system_prompt, tools: value.tool_allowlist, tokenBudget: value.budget_tokens, timeout: value.timeout_seconds, concurrency: value.max_concurrency, subagents: value.max_children, readonly: permission(value.permission_mode) === "read_only", version: value.revision, revision: value.revision, enabled: value.enabled }));
   const tools: WorkbenchData["tools"] = [...new Map(runDtos.map(run => [run.tool, run])).values()].map(run => ({ id: run.id, name: run.tool, category: run.action, description: t("api.tool.observedOnly"), status: run.status, source: "native", calls: null, successRate: null, allowlisted: false }));
-  const settingsResult = await getSettings(WORKBENCH_ENVIRONMENT, signal).then(value => ({ value, error: undefined as string | undefined })).catch((cause: unknown) => ({ value: null, error: errorText(cause) }));
+  const settingsResult = await getSettings(WORKBENCH_ENVIRONMENT, signal).then(value => ({ value, error: undefined as unknown })).catch((cause: unknown) => ({ value: null, error: cause }));
   // The catalog is read here as well, because the Tools page is not always the
   // page being viewed and its availability is a fact about this backend.
   const catalogResult = await getToolCatalog(signal).then(value => ({ value, error: undefined as unknown })).catch((cause: unknown) => ({ value: null, error: cause }));
@@ -234,7 +227,7 @@ async function loadRemote(signal?: AbortSignal): Promise<WorkbenchData> {
     taskFlagsObserved: taskDetails.some(value => value !== null),
     ...(taskDetailFailures === null && taskDtos.length > 0 && !taskDetails.some(value => value !== null) ? { taskFlagFailure: new WorkbenchApiError("task detail was not returned", 0, "client.unavailable", "") } : {}),
     settingsLoaded: settingsResult.value !== null,
-    ...(settingsResult.error ? { settingsFailure: new WorkbenchApiError(settingsResult.error, 0, "client.unavailable", "") } : {}),
+    ...(settingsResult.error ? { settingsFailure: settingsResult.error } : {}),
     catalogLoaded: catalogResult.value !== null,
     ...(catalogResult.error ? { catalogFailure: catalogResult.error } : {}),
     turnsLoaded: turnsResult.value !== null,
@@ -247,17 +240,17 @@ async function loadMock(): Promise<WorkbenchData> {
   const { workbenchApi: mock } = await import("./workbench-mock");
   const value = await mock.load();
   const projectNames = [...new Set(value.challenges.map(challenge => challenge.project))];
-  const projects: Project[] = projectNames.map((name, index) => ({ id: `mock-project-${index + 1}`, name, description: t("api.mock.project"), status: "active", environment: "production", revision: 0, createdAt: t("api.mock.fixture"), updatedAt: t("api.mock.fixture") }));
+  const projects: Project[] = projectNames.map((name, index) => ({ id: `mock-project-${index + 1}`, name, description: t("api.local.project"), status: "active", environment: "production", revision: 0, createdAt: t("api.local.sample"), updatedAt: t("api.local.sample"), defaultModelId: null, defaultAgentId: null }));
   const projectIdFor = (name: string) => projects.find(project => project.name === name)?.id ?? projects[0]?.id ?? "mock-project-1";
   return {
     projects,
     // The explicit mock has no Cases, so "new conversation" reports that the
     // backend (which this mode is not) is absent rather than faking a task.
     cases: [],
-    sessions: value.sessions.map(session => { const challenge = value.challenges.find(item => item.id === session.challengeId); return {...session, projectId: projectIdFor(challenge?.project ?? t("api.mock.projectName")), caseId: session.challengeId, taskId: "", turnCount: 0, lastTurnStatus: null, lastFinishReason: null, titleIsOperatorSet: false}; }),
+    sessions: value.sessions.map(session => { const challenge = value.challenges.find(item => item.id === session.challengeId); return {...session, projectId: projectIdFor(challenge?.project ?? t("api.local.projectName")), caseId: session.challengeId, taskId: "", turnCount: 0, lastTurnStatus: null, lastFinishReason: null, titleIsOperatorSet: false, inputTokens: null, outputTokens: null, callCount: null, provider: null, modelProfileId: null}; }),
     messages: value.messages.map(message => ({...message, approval: message.approval ? {...message.approval, caseId: "", argumentsSha256: "test-only"} : undefined})),
-    tasks: value.tasks.map(task => { const challenge = value.challenges.find(item => item.id === task.challengeId); return {...task, projectId: projectIdFor(challenge?.project ?? t("api.mock.projectName")), caseId: task.challengeId, turns: null, canPause: false, canResume: false, canCancel: false, canRetry: false, canPauseKnown: false, lastTurnStatus: null}; }),
-    challenges: value.challenges.map(challenge => ({...challenge, projectId: projectIdFor(challenge.project), description: t("api.mock.challengeDescription"), caseIds: [challenge.id], revision: 0, externalId: null, environment: challenge.environment === "test" ? "test" : "production"})),
+    tasks: value.tasks.map(task => { const challenge = value.challenges.find(item => item.id === task.challengeId); return {...task, projectId: projectIdFor(challenge?.project ?? t("api.local.projectName")), caseId: task.challengeId, turns: null, canPause: false, canResume: false, canCancel: false, canRetry: false, canPauseKnown: false, lastTurnStatus: null}; }),
+    challenges: value.challenges.map(challenge => ({...challenge, projectId: projectIdFor(challenge.project), description: t("api.local.challengeDescription"), caseIds: [challenge.id], revision: 0, externalId: null, environment: challenge.environment === "test" ? "test" : "production"})),
     reports: value.reports.map(report => ({...report, caseId: report.challengeId, taskId: "", generationMode: "deterministic_fallback", attemptCount: 1, status: report.status === "ready" ? "completed" : report.status === "generating" ? "running" : report.status})),
     evidence: value.evidence.map(item => ({...item, caseId: item.challengeId, artifactId: item.id})),
     models: value.models.map(model => ({...model, format: model.provider.toLowerCase().includes("anthropic") ? "anthropic" as const : "openai" as const, thinkingType: "enabled" as const, requestTimeout: 600, rateLimit: null, ratePerSecond: null, proxy: "", scope: "global" as const, projectId: "", cooldownUntil: null, enabled: true, status: "unknown" as const, revision: 0})),
@@ -292,6 +285,7 @@ export const workbenchApi = {
     submitFlag(challengeId, candidateId, { idempotencyKey }).then(row => ({ id: row.id, flag: row.flag, status: row.status, score: row.score })),
   /** Import a Challenge bundle: the route takes base64 file contents, not multipart. */
   importBundle: (request: Parameters<typeof importBundle>[0], idempotencyKey?: string) => importBundle(request, idempotencyKey ? { idempotencyKey } : undefined),
+  reopenChallenge: (challengeId: string, reason: string, source: string, expectedRevision: number, idempotencyKey: string) => reopenChallenge(challengeId, reason, source, expectedRevision, { idempotencyKey }),
   saveModel, testModel, listProfileModels, saveMcp, discoverMcp, saveAgent, validateAgent, retryReport, createReport,
   // The decision is bound to the reviewed arguments, so it takes the hash the
   // approval was listed with rather than an id alone.
@@ -307,6 +301,13 @@ export const workbenchApi = {
     decideMcpTool(definitionId, decision, reason, etag, idempotencyKey),
   callMcpTool,
   getGlobalAudit,
+  getModelResolution,
+  putTaskModelOverride: (taskId: string, overrides: ModelOverrideFields, idempotencyKey?: string) => putModelOverride("task", taskId, overrides, idempotencyKey),
+  putSessionModelOverride: (sessionId: string, overrides: ModelOverrideFields, idempotencyKey?: string) => putModelOverride("session", sessionId, overrides, idempotencyKey),
+  deleteTaskModelOverride: (taskId: string, idempotencyKey?: string) => deleteModelOverride("task", taskId, idempotencyKey),
+  deleteSessionModelOverride: (sessionId: string, idempotencyKey?: string) => deleteModelOverride("session", sessionId, idempotencyKey),
+  saveProjectDefaultModel,
 };
 export type { StreamEvent, StreamState };
+export type { ModelOverrideFields, ModelResolutionDto, ModelResolutionQuery };
 export { jsonText };

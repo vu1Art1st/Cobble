@@ -51,7 +51,7 @@ export const zh = {
   "shell.closeNavigation": "关闭导航",
   "shell.openNavigation": "打开导航",
   "shell.noProject": "未选择项目",
-  "shell.mockMode": "显式测试 Mock 模式",
+  "shell.localTestMode": "显式测试模式",
   "shell.remoteBackend": "远程后端",
   "shell.projectMeta": "{environment} · 修订 {revision}",
   "shell.selectProject": "选择项目",
@@ -471,6 +471,17 @@ export const zh = {
   "challenges.platformAnswered": "平台对候选 #{id} 的回答：{status}，分值 {score}。",
   "challenges.importKey": "导入",
   "challenges.projectOption": "{name} · {environment}",
+  "challenges.reopen": "重新打开题目",
+  "challenges.reopenAria": "重新打开 {title}",
+  "challenges.reopenTitle": "重新打开已解决题目",
+  "challenges.reopenDescription": "通过 core 的显式反馈路径把 solved 转回 active；旧候选、提交与事实不会被删除或改写。",
+  "challenges.field.reopenReason": "重新打开原因",
+  "challenges.reopenReasonPlaceholder": "为何需要重新进入分析闭环",
+  "challenges.field.reopenSource": "反馈来源",
+  "challenges.reopenSourcePlaceholder": "operator",
+  "challenges.reopenConfirm": "确认重新打开",
+  "challenges.reopenDone": "题目已重新打开（reopened={reopened}，反馈事实 #{factId}）。",
+  "challenges.reopenReasonRequired": "重新打开题目必须填写原因。",
   "graph.title": "图谱",
   "graph.description": "题目探索图与题内资产图的只读投影；提示是唯一的人工写入通道。",
   "graph.challenge": "题目",
@@ -760,7 +771,7 @@ export const zh = {
   "config.kind.agent": "Agent 配置",
 
   // API fallback labels
-  "api.source.mock": "演示数据 · 显式测试 Mock 适配器",
+  "api.source.local": "本地测试数据 · 显式测试适配器",
   "api.source.remote": "远程工作台 API",
   "api.capability.taskControl": "任务暂停、继续、取消与重试",
   "api.capability.taskControlReason": "未提供任务控制，无法操控任务",
@@ -778,9 +789,9 @@ export const zh = {
   "api.agent.backendProfile": "后端 AgentProfile",
   "api.tool.observedOnly": "已观察的受治理 ToolRun；ToolDefinition 元数据不可用。",
   "api.evidence.sourceNotProjected": "来源链接未提供",
-  "api.mock.project": "显式 Mock 项目",
-  "api.mock.challengeDescription": "显式 Mock 题目",
-  "api.mock.fixture": "Mock 夹具",
+  "api.local.project": "显式测试项目",
+  "api.local.challengeDescription": "显式测试题目",
+  "api.local.sample": "本地测试样本",
   "api.workbenchBackendUnreachable": "无法连接工作台后端。",
   "api.workbenchRequestTimeout": "后端在请求超时前未响应。",
   "api.workbenchRequestFailed": "请求失败（{status}）",
@@ -791,15 +802,15 @@ export const zh = {
   "api.sseBodyUnavailable": "SSE 响应体不可用",
   "api.mcp.commandConfigured": "已配置命令（参数不回显）",
   "api.mcp.noCommandConfigured": "未配置命令",
-  "api.mock.projectName": "Mock 项目",
+  "api.local.projectName": "本地测试项目",
   "api.approvalReason": "工作台{decision}；arguments_sha256={hash}",
-  "api.mock.now": "刚刚",
-  "api.mock.investigate": "调查 {title}",
-  "api.mock.newInvestigation": "新调查",
-  "api.mock.networkAnalyst": "网络分析师",
-  "api.mock.challengeNotFound": "找不到题目，请刷新后重试。",
-  "api.mock.submitted": "已提交 {flag}",
-  "legacy.mock.reportContent": "# 固件验证笔记\n\n已从上一个检查点恢复生成。发布前请复核引用的证据。\n\n## 证据\nEV-203 包含静态比较例程。",
+  "api.local.now": "刚刚",
+  "api.local.investigate": "调查 {title}",
+  "api.local.newInvestigation": "新调查",
+  "api.local.networkAnalyst": "网络分析师",
+  "api.local.challengeNotFound": "找不到题目，请刷新后重试。",
+  "api.local.submitted": "已提交 {flag}",
+  "legacy.localReportContent": "# 固件验证笔记\n\n已从上一个检查点恢复生成。发布前请复核引用的证据。\n\n## 证据\nEV-203 包含静态比较例程。",
   "legacy.taskEventsFailed": "解题记录连接失败",
   "legacy.toolConfig.externalProcess": "external_process 必须配置 allowlist 内的可执行附件相对路径",
   "legacy.toolConfig.mcp": "mcp executor 必须声明 scoped capability",
@@ -930,6 +941,219 @@ export const zh = {
   ,"enum.service": "服务"
   ,"enum.credential": "凭据"
   ,"enum.artifact": "产物"
+  ,"enum.openai": "OpenAI Chat"
+  ,"enum.anthropic": "Anthropic Messages"
+  ,"enum.openai-responses": "OpenAI Responses"
+  ,"enum.enabled": "启用"
+  ,"enum.disabled": "禁用"
+  ,"mcp.health.lastChecked": "最近检查"
+  ,"mcp.health.lastLatency": "最近延迟"
+  ,"mcp.health.lastError": "最近错误"
+  ,"mcp.health.cooldown": "冷却至"
+
+  // Phase 5: unified error presentation
+  ,"error.title": "操作失败"
+  ,"error.code": "错误码"
+  ,"error.message": "原始消息"
+  ,"error.hint": "提示"
+  ,"error.requestId": "请求 ID"
+  ,"error.notReturned": "未返回"
+  ,"error.noDetails": "没有更多技术详情。"
+  ,"error.dismiss": "关闭错误"
+
+  // Phase 5: tool argument JSON Schema table
+  ,"tools.schema.title": "参数表格"
+  ,"tools.schema.description": "根据工具声明的 JSON Schema 生成；提交前会按类型转换回 JSON。"
+  ,"tools.schema.unavailable": "该工具未提供可解析的参数 Schema，请使用原始 JSON 输入。"
+  ,"tools.schema.invalid": "参数 Schema 无效或不支持：{reason}。请使用原始 JSON 输入。"
+  ,"tools.schema.raw": "原始 JSON（高级编辑）"
+  ,"tools.schema.rawHint": "可随时切换到原始 JSON 预览或编辑。"
+  ,"tools.schema.preview": "原始 Schema 预览"
+  ,"tools.schema.column.name": "参数"
+  ,"tools.schema.column.type": "类型"
+  ,"tools.schema.column.required": "必填"
+  ,"tools.schema.column.default": "默认值"
+  ,"tools.schema.column.description": "说明"
+  ,"tools.schema.column.value": "值"
+  ,"tools.schema.type.string": "字符串"
+  ,"tools.schema.type.number": "数字"
+  ,"tools.schema.type.integer": "整数"
+  ,"tools.schema.type.boolean": "布尔"
+  ,"tools.schema.type.enum": "枚举"
+  ,"tools.schema.type.array": "数组"
+  ,"tools.schema.type.object": "对象"
+  ,"tools.schema.required": "必填"
+  ,"tools.schema.optional": "可选"
+  ,"tools.schema.requiredMissing": "必填参数缺失：{field}"
+  ,"tools.schema.invalidValue": "参数 {field} 的值无效（{type}）"
+  ,"tools.schema.enumInvalid": "参数 {field} 必须取允许值之一"
+  ,"tools.schema.arrayInvalid": "参数 {field} 必须是 JSON 数组"
+  ,"tools.schema.notProvided": "未提供"
+  ,"tools.schema.reason.missing": "缺少 input_schema"
+  ,"tools.schema.reason.notObject": "Schema 不是对象"
+  ,"tools.schema.reason.rootType": "根类型不是 object"
+  ,"tools.schema.reason.properties": "properties 无效"
+  ,"tools.schema.reason.required": "required 列表无效"
+  ,"tools.schema.reason.property": "属性 {name} 定义无效"
+  ,"tools.schema.reason.type": "属性 {name} 的类型不受支持"
+  ,"tools.schema.reason.enum": "属性 {name} 的 enum 无效"
+  ,"tools.schema.reason.items": "属性 {name} 的数组元素类型不受支持"
+  ,"tools.schema.reason.nested": "属性 {name} 的嵌套对象定义无效"
+  ,"tools.schema.summary": "{count} 个参数"
+  ,"tools.schema.invalidSchema": "Schema 无效"
+
+  // Phase 5: model layered resolution
+  ,"models.resolution.title": "分层模型解析"
+  ,"models.resolution.description": "按任务/会话覆盖 > Agent > 项目默认 > 全局默认解析生效模型；每一层只保存自己覆盖的字段。"
+  ,"models.resolution.scope": "解析范围"
+  ,"models.resolution.project": "项目"
+  ,"models.resolution.task": "任务"
+  ,"models.resolution.session": "会话"
+  ,"models.resolution.agent": "Agent"
+  ,"models.resolution.unbounded": "不限定"
+  ,"models.resolution.load": "解析生效模型"
+  ,"models.resolution.loading": "正在解析…"
+  ,"models.resolution.effective": "最终生效模型"
+  ,"models.resolution.profile": "模型配置"
+  ,"models.resolution.profileSource": "配置来源"
+  ,"models.resolution.field": "字段"
+  ,"models.resolution.value": "生效值"
+  ,"models.resolution.source": "来源层"
+  ,"models.resolution.layers": "各层覆盖"
+  ,"models.resolution.layer": "层"
+  ,"models.resolution.overrides": "覆盖字段"
+  ,"models.resolution.emptyLayer": "无覆盖"
+  ,"models.resolution.mapping": "传输映射"
+  ,"models.resolution.noDefault": "当前范围没有可用的默认模型。请设置全局默认（模型配置的“设为默认”），或为项目设置默认模型。"
+  ,"models.resolution.createGlobal": "新建全局模型配置"
+  ,"models.resolution.projectDefaultTitle": "项目默认模型"
+  ,"models.resolution.projectDefaultHint": "项目默认与全局默认互相独立；这里只写入项目的默认模型引用。"
+  ,"models.resolution.projectDefaultNone": "该项目尚未设置默认模型。"
+  ,"models.resolution.projectDefaultSave": "保存项目默认"
+  ,"models.resolution.projectDefaultSaved": "项目默认模型已保存。"
+  ,"models.resolution.setGlobalDefaultHint": "全局默认通过模型配置的默认标记设置，与项目默认互相独立。"
+  ,"models.resolution.overrideTitle": "任务/会话覆盖字段"
+  ,"models.resolution.overrideHint": "只保存填写的字段，留空表示回落到下一层；覆盖不接受密钥。"
+  ,"models.resolution.saveOverride": "保存覆盖"
+  ,"models.resolution.clearOverride": "清除覆盖"
+  ,"models.resolution.overrideSaved": "覆盖已保存。"
+  ,"models.resolution.overrideCleared": "覆盖已清除。"
+  ,"models.resolution.noScope": "先选择任务或会话才能编辑覆盖字段。"
+  ,"models.resolution.layerNote": "Agent 字段级覆盖由 Agent 配置提供；当前读取面只暴露 Agent 的模型配置引用。"
+  ,"models.resolution.source.session_override": "会话覆盖"
+  ,"models.resolution.source.task_override": "任务覆盖"
+  ,"models.resolution.source.agent_override": "Agent 覆盖"
+  ,"models.resolution.source.agent_profile": "Agent 配置"
+  ,"models.resolution.source.project_default": "项目默认"
+  ,"models.resolution.source.global_default": "全局默认"
+  ,"models.resolution.source.profile": "模型配置"
+  ,"models.resolution.empty": "选择范围后解析生效模型。"
+  ,"models.resolution.notResolved": "尚未解析"
+  ,"models.resolution.noProject": "当前环境没有项目，无法展示项目默认层。"
+  ,"models.resolution.noTask": "当前项目没有任务。"
+  ,"models.resolution.noSession": "当前项目没有会话。"
+  ,"models.resolution.noAgent": "当前环境没有 Agent。"
+  ,"models.resolution.field.model_profile_id": "模型配置引用"
+  ,"models.resolution.field.provider": "服务商"
+  ,"models.resolution.field.format": "格式"
+  ,"models.resolution.field.base_url": "基础 URL"
+  ,"models.resolution.field.model": "模型"
+  ,"models.resolution.field.context_window": "上下文窗口"
+  ,"models.resolution.field.max_tokens": "最大输出 Token"
+  ,"models.resolution.field.reasoning_effort": "推理强度"
+  ,"models.resolution.field.thinking_type": "思考模式"
+  ,"models.resolution.field.request_timeout_seconds": "请求超时（秒）"
+  ,"models.resolution.field.idle_timeout_seconds": "空闲超时（秒）"
+  ,"models.resolution.field.max_retries": "最大重试"
+  ,"models.resolution.field.rate_limit_per_minute": "每分钟限速"
+  ,"models.resolution.field.rate_per_second": "每秒限速"
+  ,"models.resolution.field.proxy": "代理"
+  ,"models.resolution.field.unknown": "字段 {field}"
+  ,"models.resolution.invalidNumber": "字段 {field} 必须是数字。"
+  ,"models.resolution.overrideEmpty": "至少填写一个覆盖字段。"
+  ,"models.resolution.healthChecked": "最近检查：{time}"
+  ,"models.resolution.healthLatency": "最近延迟：{latency} 毫秒"
+  ,"models.resolution.healthNotProvided": "未提供"
+  ,"models.resolution.healthNever": "尚未检查"
+  ,"models.resolution.healthStatus": "健康状态：{status}"
+
+  // Phase 5: conversation P1
+  ,"conversations.loadMore": "加载更早内容"
+  ,"conversations.loadingMore": "正在加载更早内容…"
+  ,"conversations.loadedAll": "已显示全部轮次。"
+  ,"conversations.messageListAria": "对话消息"
+  ,"conversations.tokenDetail": "Token 明细"
+  ,"conversations.inputTokens": "输入 Token"
+  ,"conversations.outputTokens": "输出 Token"
+  ,"conversations.totalTokens": "总计 Token"
+  ,"conversations.modelCalls": "模型调用次数"
+  ,"conversations.notProvided": "未提供"
+  ,"conversations.turnUsage": "本轮 Token 明细"
+  ,"conversations.sessionModelOverride": "会话级模型覆盖"
+  ,"conversations.sessionModelOverrideHint": "只作用于当前会话；留空字段回落到任务/Agent/项目/全局层。"
+  ,"conversations.sessionModelProfile": "模型配置"
+  ,"conversations.sessionModelSave": "保存会话覆盖"
+  ,"conversations.sessionModelClear": "清除会话覆盖"
+  ,"conversations.sessionModelOverrideSaved": "会话模型覆盖已保存。"
+  ,"conversations.sessionModelOverrideCleared": "会话模型覆盖已清除。"
+  ,"conversations.sessionModelOverrideNone": "未设置会话级覆盖"
+  ,"conversations.attachmentBlocked": "附件上传：后端未提供会话附件上传路由，当前不可用。"
+  ,"conversations.attachmentBlockedTitle": "附件上传不可用：后端未提供该路由。"
+  ,"conversations.scrollLoadingAria": "加载更早轮次"
+  ,"conversations.turnsChunk": "已显示 {visible} / {total} 轮"
+
+  // Phase 5: dual graph M2
+  ,"graph.legend": "图例"
+  ,"graph.legend.kind": "节点类型"
+  ,"graph.legend.rel": "边关系"
+  ,"graph.filter.kind": "按节点类型筛选"
+  ,"graph.filter.rel": "按边关系筛选"
+  ,"graph.filter.all": "全部"
+  ,"graph.filter.focus": "仅看与选中节点关联"
+  ,"graph.filter.clear": "清除筛选"
+  ,"graph.filter.empty": "当前筛选条件下没有可显示的节点。"
+  ,"graph.filter.related": "仅看关联"
+  ,"graph.filter.active": "当前筛选：{summary}"
+  ,"tools.noMatch": "没有匹配的工具"
+  ,"tools.noMatchDetail": "调整来源或允许列表筛选。"
+  ,"graph.inspector.assetDetail": "资产详情"
+  ,"graph.inspector.assetAnchors": "锚定节点"
+  ,"graph.inspector.payload": "资产负载"
+  ,"graph.inspector.openChallenge": "打开题目与 Flag 账本"
+  ,"graph.inspector.openEvidence": "打开证据"
+  ,"graph.inspector.findingHint": "finding 节点来自 core 的候选 flag 账本，详情在题目页查看。"
+  ,"graph.loadMore": "加载更多"
+  ,"graph.loadingMore": "正在加载更多…"
+  ,"graph.loadedAll": "已加载全部"
+  ,"graph.reload": "重新加载图谱"
+  ,"graph.cursorStale": "图谱游标已过期，已重新加载当前图谱。"
+  ,"graph.partialNote": "为控制大图开销，图谱按游标分页加载；使用“加载更多”补齐。"
+  ,"graph.hint.retry": "重试写入（复用幂等键）"
+  ,"graph.hint.nodeMeta": "{kind} · {id}"
+  ,"graph.inspector.anchoredTo": "锚定于节点"
+  ,"graph.assetList": "资产列表"
+  ,"graph.assetList.empty": "该题目没有资产。"
+  ,"graph.assetList.select": "查看资产"
+
+  // Phase 5: MCP health / schema preview
+  ,"mcp.health": "健康状态"
+  ,"mcp.health.checkedAt": "最近检查：{time}"
+  ,"mcp.health.latency": "最近延迟：{latency} 毫秒"
+  ,"mcp.health.neverChecked": "尚未检查"
+  ,"mcp.schema.title": "工具 Schema 预览"
+  ,"mcp.schema.description": "发现结果中的参数 Schema；缺失字段显示未提供。"
+  ,"mcp.schema.missing": "未提供 Schema"
+  ,"mcp.schema.fields": "{count} 个参数"
+  ,"mcp.schema.invalid": "Schema 不可解析：{reason}"
+  ,"mcp.noDescription": "未提供描述"
+
+  // Phase 5: declared unavailable frontend capabilities
+  ,"settings.unavailableTitle": "未提供的能力"
+  ,"settings.unavailableDescription": "以下能力缺少后端契约或路由；前端没有用本地状态伪造。"
+  ,"settings.unavailable.attachments": "会话附件上传"
+  ,"settings.unavailable.attachmentsReason": "后端未提供任务/会话附件上传路由；题目附件仍通过题目包导入。"
+  ,"settings.unavailable.col.capability": "能力"
+  ,"settings.unavailable.col.reason": "原因"
 } as const;
 
 export type MessageKey = keyof typeof zh;

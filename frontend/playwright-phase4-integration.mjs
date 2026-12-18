@@ -20,6 +20,10 @@ import {fileURLToPath} from "node:url";
  *
  * Usage:
  *   C4_API=http://127.0.0.1:18766 node frontend/playwright-phase4-integration.mjs
+ * Environment: Chrome at /opt/google/chrome/chrome; the script starts the mock
+ * provider (18082) and mock platform (18080) when absent. If the harness runtime
+ * is disabled the conversation assertions record the persisted failed turn
+ * instead of claiming a reply.
  */
 const API=process.env.C4_API??"http://127.0.0.1:18766";
 const WEB=process.env.C4_WEB??API;
@@ -34,10 +38,10 @@ async function api(path,{method="GET",json,key,headers={}}={}){
 function assert(condition,message){if(!condition)throw new Error(message)}
 const sleep=ms=>new Promise(resolve=>setTimeout(resolve,ms));
 
-const provider={child:null,url:"http://127.0.0.1:18082"};
+const provider={child:null,url:process.env.C4_PROVIDER_URL??"http://127.0.0.1:18082"};
 async function startProvider(){
  const {spawn}=await import("node:child_process");
- const child=spawn(process.execPath,["/home/kali/Desktop/Cobble/harness/scripts/mock-provider.mjs","--port","18082","--success-text","Phase 4 turn answer.","--sequence","success,success,success,success,success"],{cwd:"/home/kali/Desktop/Cobble/harness",stdio:["ignore","pipe","pipe"]});
+ const child=spawn(process.execPath,["/home/kali/Desktop/Cobble/harness/scripts/mock-provider.mjs","--port",String(new URL(provider.url).port||"18082"),"--success-text","Phase 4 turn answer.","--sequence","success,success,success,success,success"],{cwd:"/home/kali/Desktop/Cobble/harness",stdio:["ignore","pipe","pipe"]});
  provider.child=child;
  await new Promise((resolve,reject)=>{
   let output="";let errors="";
@@ -47,10 +51,10 @@ async function startProvider(){
   child.once("exit",code=>{clearTimeout(timer);reject(new Error(`mock provider exited ${code}: ${errors||output}`))});
  });
 }
-const platform={child:null,url:"http://127.0.0.1:18080"};
+const platform={child:null,url:process.env.C4_PLATFORM_URL??"http://127.0.0.1:18080"};
 async function startPlatform(){
  const {spawn}=await import("node:child_process");
- const child=spawn("python3",["/home/kali/Desktop/Cobble/scripts/mock_e2e.py","18080"],{cwd:"/home/kali/Desktop/Cobble",stdio:["ignore","pipe","pipe"]});
+ const child=spawn("python3",["/home/kali/Desktop/Cobble/scripts/mock_e2e.py",String(new URL(platform.url).port||"18080")],{cwd:"/home/kali/Desktop/Cobble",stdio:["ignore","pipe","pipe"]});
  platform.child=child;
  await new Promise((resolve,reject)=>{
   let output="";let errors="";
@@ -111,7 +115,7 @@ try{
  results.seeded.mcp={reject:rejectServer,approve:approveServer};
 
  browser=await chromium.launch({executablePath:"/opt/google/chrome/chrome",headless:true,args:["--no-sandbox"]});
- const routes=["overview","conversations","tasks","challenges","reports","evidence","tools","models","mcp","agents","settings"];
+ const routes=["overview","conversations","tasks","challenges","graph","reports","evidence","tools","models","mcp","agents","settings"];
  for(const [name,width,height] of [["desktop",1440,1000],["laptop",1024,768],["mobile",390,844]]){
   const context=await browser.newContext({viewport:{width,height}});
   const page=await context.newPage();
@@ -122,7 +126,7 @@ try{
   const failing=[];const seen=[];
   for(const route of routes){
    await page.goto(`${WEB}/#${route}`);
-   await page.locator("main").first().waitFor({state:"attached",timeout:90_000});
+   await page.getByTestId("main-content").waitFor({state:"attached",timeout:90_000});
    await page.waitForTimeout(300);
    const text=(await page.locator("main").innerText()).trim();
    assert(text.length>0,`route ${route} rendered no content at ${name}`);
@@ -138,31 +142,31 @@ try{
 
   // ---- 4A: the flag write path, end to end through core -------------------
   await page.goto(`${WEB}/#challenges`);
-  const challengeRow=page.locator(".challenge-row").filter({hasText:challenge.title}).first();
+  const challengeRow=page.getByTestId(`challenge-row-${challenge.id}`);
   await challengeRow.waitFor({timeout:30_000});
-  await challengeRow.getByRole("button",{name:"账本"}).click();
-  await page.getByRole("heading",{name:/Flag 账本/}).waitFor({timeout:30_000});
-  await page.getByLabel("来源事实 ID").fill("7");
-  await page.getByLabel("Flag 字面量").fill("flag{e2e_ok}");
-  await page.getByLabel("备注").fill("phase4 e2e literal");
-  await page.getByRole("button",{name:"记录候选"}).click();
+  await page.getByTestId(`challenge-ledger-open-${challenge.id}`).click();
+  await page.getByTestId("challenge-ledger").waitFor({timeout:30_000});
+  await page.getByTestId("ledger-source-fact").fill("7");
+  await page.getByTestId("ledger-flag").fill("flag{e2e_ok}");
+  await page.getByTestId("ledger-body").fill("phase4 e2e literal");
+  await page.getByTestId("ledger-record").click();
   await page.getByText(/core 已记录候选 #\d+/).waitFor({timeout:30_000});
-  const candidateRow=page.locator("section.panel table tbody tr").filter({hasText:"flag{e2e_ok}"}).first();
+  const candidateRow=page.getByTestId("challenge-ledger").locator('[data-testid^="candidate-row-"]').filter({hasText:"flag{e2e_ok}"}).first();
   await candidateRow.waitFor({timeout:15_000});
   assert((await candidateRow.innerText()).includes("已保存"),"the candidate row does not show core's persisted status");
-  await candidateRow.getByRole("button",{name:"锚定"}).click();
+  await candidateRow.locator('[data-testid^="candidate-ground-"]').click();
   await page.getByText(/core 回答：字面量锚定/).waitFor({timeout:30_000});
   results.flagWrite={candidate:"persisted",grounding:"grounded_literal"};
-  await candidateRow.getByRole("button",{name:"提交"}).click();
+  await candidateRow.locator('[data-testid^="candidate-submit-"]').click();
   const submitted=await page.getByText(/平台对候选 #/).waitFor({timeout:30_000}).then(()=>true).catch(()=>false);
   if(submitted){
-   const notice=await page.locator(".notice").filter({hasText:"Core recorded submission"}).innerText();
+   const notice=await page.getByTestId("challenge-ledger").getByText(/core 已记录提交/).locator("..").innerText();
    assert(notice.includes("已接受"),`the platform did not accept the grounded flag: ${notice}`);
    assert(notice.includes("分值 100"),`the platform score was not rendered: ${notice}`);
    results.flagWrite.submission="accepted";
    results.flagWrite.score=100;
   }else{
-   const notice=await page.locator(".notice").first().innerText();
+   const notice=await page.getByTestId("challenge-ledger").getByText(/当前环境没有可用的比赛平台/).innerText();
    assert(notice.includes("当前环境没有可用的比赛平台"),`submission neither succeeded nor reported submission.provider_unavailable: ${notice}`);
    results.flagWrite.submission="submission.provider_unavailable";
   }
@@ -172,23 +176,26 @@ try{
 
   // ---- 4B: MCP review, rejection, approval and real execution -------------
   await page.goto(`${WEB}/#tools`);
+  await page.getByTestId("page-tools").waitFor({timeout:30_000});
   await page.getByRole("heading",{name:"执行已批准的 MCP 工具"}).waitFor({timeout:30_000});
-  await page.getByLabel("拒绝原因").fill("phase4 rejects one fixture tool");
-  const rejectRow=page.locator("table.data-table tbody tr").filter({hasText:rejectServer.server}).first();
+  await page.getByTestId("tools-reject-reason").fill("phase4 rejects one fixture tool");
+  const rejectRow=page.getByTestId(`tool-row-${rejectServer.tool}`);
   await rejectRow.waitFor({timeout:30_000});
-  await rejectRow.getByRole("button",{name:"拒绝"}).click();
+  await page.getByTestId(`tool-reject-${rejectServer.tool}`).click();
   await page.getByText(/core 已记录对/).waitFor({timeout:30_000});
   assert((await rejectRow.innerText()).toLowerCase().includes("已拒绝"),"the rejected tool row does not state the rejection");
   results.mcpReject="rejected";
-  const approveRow=page.locator("table.data-table tbody tr").filter({hasText:approveServer.server}).first();
-  await approveRow.getByRole("button",{name:"批准"}).click();
+  const approveRow=page.getByTestId(`tool-row-${approveServer.tool}`);
+  await page.getByTestId(`tool-approve-${approveServer.tool}`).click();
   await page.getByText(/core 已记录对/).waitFor({timeout:30_000});
   assert((await approveRow.innerText()).toLowerCase().includes("已批准"),"the approved tool row does not state the approval");
   results.mcpApproval="approved";
-  await page.getByLabel("工具参数").fill(JSON.stringify({text:"phase4 e2e"}));
-  await page.getByRole("button",{name:"执行工具"}).click();
+  await page.getByTestId("tools-execute-target").selectOption(approveServer.tool);
+  await page.getByTestId("tools-args-mode-table").click();
+  await page.getByTestId("tool-args-field-text").fill("phase4 e2e");
+  await page.getByTestId("tool-execute").click();
   await page.getByText(/core 回答：已完成/).waitFor({timeout:60_000});
-  const execution=await page.locator(".execution-result").innerText();
+  const execution=await page.getByTestId("tool-result").innerText();
   assert(execution.includes("echo:phase4 e2e"),`the tool output was not rendered: ${execution}`);
   assert(execution.includes("结果大小")&&execution.includes("截断"),`the result did not report size and truncation: ${execution}`);
   results.mcpExecution="completed";
@@ -200,33 +207,36 @@ try{
 
   // ---- 4D: a new conversation is a Task; the Session appears with the turn
   await page.goto(`${WEB}/#conversations`);
-  await page.locator('button[aria-label="新建对话"]').last().click();
-  await page.getByText(/对话是案例中的任务/).waitFor({timeout:15_000});
-  await page.getByLabel("对话目标").fill(`Phase 4 UI turn ${suffix}`);
-  await page.getByRole("button",{name:"创建任务"}).click();
+  await page.getByTestId("conversation-new").click();
+  await page.getByTestId("new-conversation-dialog").waitFor({timeout:15_000});
+  await page.getByTestId("dialog-case").selectOption(casePayload.id);
+  await page.getByTestId("dialog-goal").fill(`Phase 4 UI turn ${suffix}`);
+  await page.getByTestId("dialog-create").click();
   await page.getByText(/会话待创建：/).waitFor({timeout:30_000});
-  assert(await page.getByLabel("向 Cobble 发送消息").isEnabled(),"the composer stayed disabled for a pending task");
-  await page.getByLabel("向 Cobble 发送消息").fill(`Phase 4 UI turn ${suffix}`);
-  await page.getByRole("button",{name:"发送轮次"}).click();
+  assert(await page.getByTestId("conversation-composer").isEnabled(),"the composer stayed disabled for a pending task");
+  await page.getByTestId("conversation-composer").fill(`Phase 4 UI turn ${suffix}`);
+  await page.getByTestId("conversation-send").click();
   if(runtimeEnabled){
    await page.getByText("Phase 4 turn answer.").first().waitFor({timeout:90_000});
-   const turnFooter=page.locator(".turn-footer").last();
+   const turnFooter=page.locator('[data-testid^="turn-footer-"]').last();
    const footer=await turnFooter.innerText();
    assert(/Token|未提供用量/i.test(footer),`the turn footer did not report usage: ${footer}`);
-   await page.locator(".session-item").filter({hasText:"Phase 4"}).first().waitFor({timeout:30_000});
+   await page.locator('[data-testid^="session-item-"]').filter({hasText:"Phase 4"}).first().waitFor({timeout:30_000});
    results.newConversation={runtime:"enabled",session:"bound",usage:footer.match(/\d+ tokens/i)?.[0]??"usage not projected"};
   }else{
-   await page.getByText(/模型运行时未启用/).waitFor({timeout:60_000});
+   const errorMessage=page.getByTestId("message-scroll").getByTestId("error-message");
+   await errorMessage.waitFor({timeout:60_000});
+   assert(/模型运行时/.test(await errorMessage.innerText()),`the runtime refusal was not explained from its code: ${await errorMessage.innerText()}`);
    const turns=await api(`/api/v1/tasks?case_id=${casePayload.id}`).then(value=>value.payload);
-   results.newConversation={runtime:"disabled",code:"model.runtime_disabled",tasks:turns?.items?.length??0};
+   results.newConversation={runtime:"disabled",code:results.runtime?.code??"model.runtime_disabled",tasks:turns?.items?.length??0};
   }
   await page.screenshot({path:`${out}/desktop-new-conversation.png`,fullPage:true});
   // The turn must survive a reload: it is core's fact, not local state.
   await page.reload();
-  await page.locator("main").first().waitFor({state:"attached",timeout:90_000});
+  await page.getByTestId("main-content").waitFor({state:"attached",timeout:90_000});
   const restored=runtimeEnabled
    ?await page.getByText("Phase 4 turn answer.").first().isVisible().catch(()=>false)
-   :await page.getByText(/模型运行时未启用/).isVisible().catch(()=>false);
+   :(await page.getByTestId("message-scroll").innerText()).includes(`Phase 4 UI turn ${suffix}`);
   results.newConversation.restored=restored;
 
   // ---- 4C: the report page states the lease facts it actually has ---------
@@ -236,7 +246,7 @@ try{
    results.notes.push(`report create answered ${report.response.status}`);
    await page.goto(`${WEB}/#reports`);
    await page.getByRole("heading",{name:"租约与尝试"}).waitFor({timeout:30_000});
-   const lease=await page.locator("section.lease-panel").innerText();
+   const lease=await page.getByTestId("report-lease-panel").innerText();
    assert(lease.includes("尝试次数"),`the lease panel does not report attempts: ${lease}`);
    assert(lease.includes("未提供")&&lease.includes("没有租约读取路由"),`the lease expiry was not stated honestly: ${lease}`);
    results.leasePanel=true;

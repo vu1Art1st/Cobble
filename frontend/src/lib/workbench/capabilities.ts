@@ -72,3 +72,21 @@ export function deriveCapabilities(observations: readonly Observation[]): Capabi
  * and an entry is deleted the moment one appears.
  */
 export const DECLARED_BLOCKED: readonly { key: string; label: string; endpoint: string; reason: string }[] = [];
+
+/**
+ * Frontend-facing capabilities with no backend contract yet. They are listed in
+ * Settings and in the docs, never faked with local state. Unlike
+ * `DECLARED_BLOCKED` (which is about routes the backend deliberately does not
+ * serve), these are product features waiting on a contract.
+ */
+export const UNAVAILABLE_FRONTEND: readonly {
+  key: string;
+  labelKey: "settings.unavailable.attachments";
+  reasonKey: "settings.unavailable.attachmentsReason";
+}[] = [
+  {
+    key: "session.attachments",
+    labelKey: "settings.unavailable.attachments",
+    reasonKey: "settings.unavailable.attachmentsReason",
+  },
+];
