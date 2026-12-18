@@ -196,3 +196,53 @@ func TestGraphAutoCreatesArtifactAssetAndAnchor(t *testing.T) {
 		t.Fatalf("unexpected anchors: %+v", snapshot.Anchors)
 	}
 }
+
+func TestGraphFindingProvesEdgeFollowsSourceFact(t *testing.T) {
+	b, err := Open(filepath.Join(t.TempDir(), "graph-findings.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	pid := "platform-finding-1"
+	seedGraphChallenge(t, b, "chal_finding", pid)
+	if err := b.UpsertChallenge(Challenge{PID: pid, Title: "runtime", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	intentID, err := b.AddChallengeIntent(pid, "explore", "run_tool", `{"tool":"file"}`, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	factID, err := b.AddFactReturningID(pid, "found flag literal", fmt.Sprintf("intent#%d", intentID), 0.9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	candidateID, err := b.AddFlagCandidate(FlagCandidate{
+		ChallengeID: "chal_finding", SourceFactID: factID, Flag: "flag{graph}", Body: "from fact",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := b.GraphSnapshot("chal_finding")
+	if err != nil {
+		t.Fatal(err)
+	}
+	foundFinding := false
+	for _, node := range snapshot.Nodes {
+		if node.Kind == "finding" && node.NodeID == fmt.Sprint(candidateID) {
+			foundFinding = true
+		}
+	}
+	if !foundFinding {
+		t.Fatalf("finding node missing: %+v", snapshot.Nodes)
+	}
+	proved := false
+	for _, edge := range snapshot.Edges {
+		if edge.Rel == "proves" && edge.SrcKind == "intent" && edge.SrcID == fmt.Sprint(intentID) &&
+			edge.DstKind == "finding" && edge.DstID == fmt.Sprint(candidateID) {
+			proved = true
+		}
+	}
+	if !proved {
+		t.Fatalf("proves edge missing: %+v", snapshot.Edges)
+	}
+}

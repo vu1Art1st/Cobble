@@ -181,7 +181,8 @@ SELECT 'hint', CAST(h.id AS TEXT), h.challenge_id, c.environment,
 UNION ALL
 SELECT 'finding', CAST(g.id AS TEXT), g.challenge_id, c.environment,
        substr(g.flag, 1, 120), g.body, g.status, 'flag_candidate', 1.0, g.created_at, g.updated_at
-  FROM flag_candidates g JOIN workbench_challenges c ON c.id = g.challenge_id;
+  FROM flag_candidates g JOIN workbench_challenges c
+    ON (c.id = g.challenge_id OR (c.external_id <> '' AND c.external_id = g.challenge_id));
 `
 
 func (b *Blackboard) migrateV16() error {
@@ -269,7 +270,10 @@ func (b *Blackboard) nodeExists(q rowQuerier, c WorkbenchChallenge, kind, nodeID
 			return false, nil
 		}
 		var exists int
-		if err := q.QueryRow(`SELECT EXISTS(SELECT 1 FROM flag_candidates WHERE id=? AND challenge_id=?)`, id, c.ID).Scan(&exists); err != nil {
+		scope, args := challengeScopeArgs(c)
+		query := `SELECT EXISTS(SELECT 1 FROM flag_candidates WHERE id=? AND ` + scope + `)`
+		all := append([]any{id}, args...)
+		if err := q.QueryRow(query, all...).Scan(&exists); err != nil {
 			return false, err
 		}
 		return exists == 1, nil
@@ -770,6 +774,50 @@ func (b *Blackboard) autoGraphFact(runtimeChallengeID, source string, factID int
 		Rel: "yields", DstKind: "fact", DstID: strconv.FormatInt(factID, 10),
 	}); err != nil && !errors.Is(err, ErrGraphInvalidEdge) && !errors.Is(err, ErrGraphNodeMissing) {
 		return err
+	}
+	return nil
+}
+
+// autoGraphFinding links a candidate flag back to the intent that yielded its
+// source fact, using the allowed intent -> finding "proves" relation.
+func (b *Blackboard) autoGraphFinding(runtimeChallengeID string, candidateID, sourceFactID int64) error {
+	if sourceFactID <= 0 {
+		return nil
+	}
+	challenge, found, err := b.findWorkbenchChallenge(b.db, runtimeChallengeID)
+	if err != nil {
+		return err
+	}
+	if !found {
+		return nil
+	}
+	rows, err := b.db.Query(`SELECT src_id FROM graph_edges
+		WHERE challenge_id=? AND rel='yields' AND src_kind='intent' AND dst_kind='fact' AND dst_id=?
+		ORDER BY id`, challenge.ID, strconv.FormatInt(sourceFactID, 10))
+	if err != nil {
+		return err
+	}
+	var intentIDs []string
+	for rows.Next() {
+		var intentID string
+		if err := rows.Scan(&intentID); err != nil {
+			rows.Close()
+			return err
+		}
+		intentIDs = append(intentIDs, intentID)
+	}
+	if err := rows.Err(); err != nil {
+		rows.Close()
+		return err
+	}
+	rows.Close()
+	for _, intentID := range intentIDs {
+		if _, err := b.AddEdge(GraphEdgeInput{
+			ChallengeID: challenge.ID, SrcKind: "intent", SrcID: intentID,
+			Rel: "proves", DstKind: "finding", DstID: strconv.FormatInt(candidateID, 10),
+		}); err != nil && !errors.Is(err, ErrGraphInvalidEdge) && !errors.Is(err, ErrGraphNodeMissing) {
+			return err
+		}
 	}
 	return nil
 }

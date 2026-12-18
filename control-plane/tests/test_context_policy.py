@@ -134,7 +134,7 @@ def test_prompt_and_context_policy_api_append_immutable_revisions(
     ]
     assert all("template_json" not in item for item in prompts)
     assert prompts[1]["stable_prefix_sha256"] == (
-        "ff96bb1791233d9474958d65db6dee078d1d46bf14259fd49689305efc5b4a55"
+        "a9b85f8d3ff1623d7fd09564b7ba943958dda704a358b18a2a9885ac66593d7c"
     )
     assert initial_response.status_code == 200
     assert initial["version"] == 2

@@ -1,9 +1,9 @@
 {
   "schema_version": "1.0",
   "common": {
-    "file": "common/1.0.0.yaml",
-    "version": "1.0.0",
-    "sha256": "c6244a998728705267f634d484928d551246ba939792ebd03fbb4b49c6e90bf9"
+    "file": "common/1.0.1.yaml",
+    "version": "1.0.1",
+    "sha256": "287ee9ab0f572fabdb116ee4d65d9d200a688e07380f77f9e5c886cf69184cd3"
   },
   "roles": {
     "planner": {

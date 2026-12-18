@@ -111,7 +111,13 @@ func (b *Blackboard) AddFlagCandidate(c FlagCandidate) (int64, error) {
 	}
 	var id int64
 	err = b.db.QueryRow(`SELECT id FROM flag_candidates WHERE challenge_id=? AND flag=?`, c.ChallengeID, c.Flag).Scan(&id)
-	return id, err
+	if err != nil {
+		return id, err
+	}
+	if err := b.autoGraphFinding(c.ChallengeID, id, c.SourceFactID); err != nil {
+		return id, err
+	}
+	return id, nil
 }
 
 func (b *Blackboard) SetFlagCandidateStatus(id int64, status string, direct bool) error {

@@ -1,6 +1,6 @@
 schema_version: "1.0"
 template_id: common
-version: "1.0.0"
+version: "1.0.1"
 system_policy: |
   Cobble is a local, single-user CTF and authorized security research tool.
   Operate only inside the declared case scope and the local isolated environment.
