@@ -374,6 +374,35 @@ class ProjectChallengeService:
         self._core_events.project(self._environment(record.environment))
         return record
 
+    def reopen_challenge(
+        self,
+        *,
+        challenge_id: str,
+        expected_revision: int,
+        reason: str,
+        source: str,
+    ) -> tuple[ChallengeRecord, Mapping[str, object]]:
+        """Reopen a solved challenge through core's explicit feedback-fact path."""
+
+        current = self._repository.get_challenge(challenge_id)
+        result = self._apply_write(
+            current.environment,
+            {
+                "op": "challenge.reopen",
+                "id": challenge_id,
+                "expected_revision": expected_revision,
+                "reason": reason,
+                "feedback_source": source,
+            },
+            subject="challenge",
+        )
+        record = self._repository.upsert_challenge(
+            _challenge_from_core(_core_record(result, "challenge"))
+        )
+        self._core_events.project(self._environment(record.environment))
+        outcome = _core_mapping(result.get("reopen"), what="challenge reopen result")
+        return record, outcome
+
     def import_bundle(
         self,
         *,

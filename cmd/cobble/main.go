@@ -1253,6 +1253,20 @@ func writeWorkbenchError(err error) {
 		code = "graph_node_missing"
 	case errors.Is(err, blackboard.ErrGraphInvalidAsset):
 		code = "graph_invalid_asset"
+	case errors.Is(err, blackboard.ErrGraphInvalidCursor):
+		code = "graph_invalid_cursor"
+	case errors.Is(err, blackboard.ErrGraphCursorStale):
+		code = "graph_cursor_stale"
+	case errors.Is(err, blackboard.ErrChallengeUnknown):
+		code = "challenge_unknown"
+	case errors.Is(err, blackboard.ErrChallengeNotSolved):
+		code = "challenge_not_solved"
+	case errors.Is(err, blackboard.ErrChallengeArchived):
+		code = "challenge_archived"
+	case errors.Is(err, blackboard.ErrReopenReasonRequired):
+		code = "challenge_reopen_reason_required"
+	case errors.Is(err, blackboard.ErrReopenSourceInvalid):
+		code = "challenge_reopen_source_invalid"
 	case errors.Is(err, errInvalidInput):
 		code = "invalid_input"
 	}

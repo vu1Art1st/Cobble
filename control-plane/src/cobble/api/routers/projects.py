@@ -15,6 +15,8 @@ from cobble.api.schemas.projects import (
     ChallengeImportRequest,
     ChallengeImportResponse,
     ChallengeListResponse,
+    ChallengeReopenRequest,
+    ChallengeReopenResponse,
     ChallengeResponse,
     ChallengeUpdateRequest,
     ProjectCreateRequest,
@@ -231,6 +233,31 @@ def archive_challenge(
             challenge_id=challenge_id,
             expected_revision=_revision(if_match),
         ),
+    )
+
+
+@router.post("/challenges/{challenge_id}/reopen", response_model=ChallengeReopenResponse)
+def reopen_challenge(
+    challenge_id: str,
+    request: ChallengeReopenRequest,
+    service: Annotated[ProjectChallengeService, Depends(get_project_challenge_service)],
+    workbench: Annotated[WorkbenchService, Depends(get_workbench_service)],
+    if_match: str | None = Header(default=None, alias="If-Match"),
+) -> ChallengeReopenResponse:
+    """Reopen a solved challenge by appending an external-feedback fact in core."""
+
+    record, outcome = service.reopen_challenge(
+        challenge_id=challenge_id,
+        expected_revision=_revision(if_match),
+        reason=request.reason,
+        source=request.source,
+    )
+    return ChallengeReopenResponse(
+        challenge=challenge_response(workbench, record),
+        reopened=bool(outcome.get("reopened")),
+        feedback_fact_id=int(cast("int", outcome.get("feedback_fact_id", 0))),
+        feedback_fact_source=str(outcome.get("feedback_fact_source", "")),
+        feedback_fact_content=str(outcome.get("feedback_fact_content", "")),
     )
 
 

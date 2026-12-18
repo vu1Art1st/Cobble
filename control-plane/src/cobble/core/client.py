@@ -110,6 +110,20 @@ def _raise_core_error(code: str, message: str) -> NoReturn:
             raise InvalidRequestError(code="graph.node_missing", message=message)
         case "graph_invalid_asset":
             raise InvalidRequestError(code="graph.invalid_asset", message=message)
+        case "graph_invalid_cursor":
+            raise InvalidRequestError(code="graph.invalid_cursor", message=message)
+        case "graph_cursor_stale":
+            raise ConflictError(code="graph.cursor_stale", message=message)
+        case "challenge_unknown":
+            raise ResourceNotFoundError(code="challenge.not_found", message=message)
+        case "challenge_not_solved":
+            raise ConflictError(code="challenge.not_solved", message=message)
+        case "challenge_archived":
+            raise ConflictError(code="challenge.archived", message=message)
+        case "challenge_reopen_reason_required":
+            raise InvalidRequestError(code="challenge.reopen_reason_required", message=message)
+        case "challenge_reopen_source_invalid":
+            raise InvalidRequestError(code="challenge.reopen_source_invalid", message=message)
         case _:
             raise StorageError(message, hint=f"cobble core reported {code}")
 

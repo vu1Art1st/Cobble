@@ -116,6 +116,23 @@ class ChallengeResponse(BaseModel):
     updated_at: str
 
 
+class ChallengeReopenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    reason: str = Field(min_length=1, max_length=2000)
+    source: str = Field(default="operator", min_length=1, max_length=128)
+
+
+class ChallengeReopenResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    challenge: ChallengeResponse
+    reopened: bool
+    feedback_fact_id: int
+    feedback_fact_source: str
+    feedback_fact_content: str
+
+
 class ChallengeListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 

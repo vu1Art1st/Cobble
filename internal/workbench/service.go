@@ -68,6 +68,7 @@ type Store interface {
 	ListWorkbenchChallengeAttachments(challengeID string) ([]blackboard.WorkbenchChallengeAttachment, error)
 
 	UpsertWorkbenchCaseScope(blackboard.WorkbenchCaseScope) error
+	ReopenChallenge(challengeID, reason, source string) (blackboard.ReopenOutcome, error)
 	ListWorkbenchCaseScopes(challengeID string) ([]blackboard.WorkbenchCaseScope, error)
 	UpsertAsset(challengeID, kind, identityKey, label, payloadJSON string) (blackboard.ChallengeAsset, error)
 
@@ -911,6 +912,43 @@ func (s *Service) ArchiveChallenge(id string, expectedRevision int64) (blackboar
 	return challenge, nil
 }
 
+// ReopenChallenge reopens a solved challenge through the explicit feedback path.
+// It never edits old candidates, submissions or facts.
+func (s *Service) ReopenChallenge(id string, expectedRevision int64, reason, source string) (blackboard.WorkbenchChallenge, blackboard.ReopenOutcome, error) {
+	challenge, found, err := s.store.GetWorkbenchChallenge(id)
+	if err != nil {
+		return blackboard.WorkbenchChallenge{}, blackboard.ReopenOutcome{}, err
+	}
+	if !found {
+		return blackboard.WorkbenchChallenge{}, blackboard.ReopenOutcome{}, fmt.Errorf("%w: %s", ErrUnknownChallenge, id)
+	}
+	if err := checkRevision(challenge.Revision, expectedRevision); err != nil {
+		return blackboard.WorkbenchChallenge{}, blackboard.ReopenOutcome{}, err
+	}
+	outcome, err := s.store.ReopenChallenge(id, reason, source)
+	if err != nil {
+		return blackboard.WorkbenchChallenge{}, blackboard.ReopenOutcome{}, err
+	}
+	updated, found, err := s.store.GetWorkbenchChallenge(id)
+	if err != nil {
+		return blackboard.WorkbenchChallenge{}, blackboard.ReopenOutcome{}, err
+	}
+	if !found {
+		return blackboard.WorkbenchChallenge{}, blackboard.ReopenOutcome{}, fmt.Errorf("%w: %s", ErrUnknownChallenge, id)
+	}
+	if _, err := s.emit(EventChallengeUpdated, "challenge", updated.ID, updated.ProjectID, updated.Environment, map[string]any{
+		"challenge_id": updated.ID, "project_id": updated.ProjectID,
+		"status": updated.Status, "revision": updated.Revision,
+		"environment": updated.Environment, "reopened": outcome.Reopened,
+		"feedback_fact_id":     outcome.FeedbackFactID,
+		"feedback_fact_source": outcome.FeedbackFactSource,
+		"reason":               reason, "source": source,
+	}); err != nil {
+		return blackboard.WorkbenchChallenge{}, blackboard.ReopenOutcome{}, err
+	}
+	return updated, outcome, nil
+}
+
 // Operation is one command in the core write protocol the BFF drives.
 type Operation struct {
 	Op               string          `json:"op"`
@@ -924,12 +962,13 @@ type Operation struct {
 
 	// Flag-write operands (candidate.create / candidate.ground /
 	// candidate.reject / submission.create).
-	ChallengeID  string `json:"challenge_id,omitempty"`
-	CandidateID  int64  `json:"candidate_id,omitempty"`
-	SourceFactID int64  `json:"source_fact_id,omitempty"`
-	Flag         string `json:"flag,omitempty"`
-	Body         string `json:"body,omitempty"`
-	Reason       string `json:"reason,omitempty"`
+	ChallengeID    string `json:"challenge_id,omitempty"`
+	CandidateID    int64  `json:"candidate_id,omitempty"`
+	SourceFactID   int64  `json:"source_fact_id,omitempty"`
+	Flag           string `json:"flag,omitempty"`
+	Body           string `json:"body,omitempty"`
+	Reason         string `json:"reason,omitempty"`
+	FeedbackSource string `json:"feedback_source,omitempty"`
 }
 
 // OperationResult reports the outcome of one operation. The authoritative record
@@ -946,6 +985,7 @@ type OperationResult struct {
 	Grounded    bool                           `json:"grounded,omitempty"`
 	Candidate   *Candidate                     `json:"candidate,omitempty"`
 	Submission  *blackboard.Submission         `json:"submission,omitempty"`
+	Reopen      *blackboard.ReopenOutcome      `json:"reopen,omitempty"`
 }
 
 // ApplyOperations runs the ordered write protocol. Operations apply in order and
@@ -1043,6 +1083,16 @@ func (s *Service) applyOperation(environment string, operation Operation) (Opera
 		return OperationResult{
 			Op: operation.Op, ChallengeID: challenge.ID, ProjectID: challenge.ProjectID,
 			Revision: challenge.Revision, Challenge: &challenge,
+		}, nil
+
+	case "challenge.reopen":
+		challenge, outcome, err := s.ReopenChallenge(operation.ID, operation.ExpectedRevision, operation.Reason, operation.FeedbackSource)
+		if err != nil {
+			return OperationResult{}, err
+		}
+		return OperationResult{
+			Op: operation.Op, ChallengeID: challenge.ID, ProjectID: challenge.ProjectID,
+			Revision: challenge.Revision, Challenge: &challenge, Reopen: &outcome,
 		}, nil
 
 	case "bundle.import":
