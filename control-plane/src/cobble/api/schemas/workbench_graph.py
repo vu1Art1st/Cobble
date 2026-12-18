@@ -124,6 +124,8 @@ class WorkbenchGraphResponse(BaseModel):
     edges: list[GraphEdgeResponse]
     assets: list[GraphAssetResponse]
     anchors: list[GraphAnchorResponse]
+    next_cursor: str | None = None
+    has_more: bool = False
 
     @classmethod
     def from_snapshot(cls, snapshot: GraphSnapshot) -> WorkbenchGraphResponse:
@@ -135,6 +137,8 @@ class WorkbenchGraphResponse(BaseModel):
             edges=[GraphEdgeResponse.from_record(item) for item in snapshot.edges],
             assets=[GraphAssetResponse.from_record(item) for item in snapshot.assets],
             anchors=[GraphAnchorResponse.from_record(item) for item in snapshot.anchors],
+            next_cursor=snapshot.next_cursor,
+            has_more=snapshot.has_more,
         )
 
 

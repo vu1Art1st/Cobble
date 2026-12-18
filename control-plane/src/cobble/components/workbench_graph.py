@@ -70,6 +70,8 @@ class GraphSnapshot:
     edges: tuple[GraphEdge, ...]
     assets: tuple[GraphAsset, ...]
     anchors: tuple[GraphAnchor, ...]
+    next_cursor: str | None = None
+    has_more: bool = False
 
 
 @dataclass(frozen=True, slots=True)
@@ -87,10 +89,19 @@ class WorkbenchGraphService:
     def __init__(self, *, core: CoreProjectChallengeClient) -> None:
         self._core = core
 
-    def graph(self, challenge_id: str, *, environment: str | None = None) -> GraphSnapshot:
+    def graph(
+        self,
+        challenge_id: str,
+        *,
+        environment: str | None = None,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> GraphSnapshot:
         """Read one challenge's graph from core, optionally checking its environment."""
 
-        snapshot = _snapshot_from_core(self._core.graph(challenge_id))
+        snapshot = _snapshot_from_core(
+            self._core.graph(challenge_id, limit=limit, cursor=cursor)
+        )
         if environment is not None and snapshot.environment != environment:
             raise ResourceNotFoundError(
                 code="graph.challenge_not_found",
@@ -170,6 +181,12 @@ def _snapshot_from_core(payload: dict[str, object]) -> GraphSnapshot:
     anchors = payload.get("anchors")
     if not all(isinstance(item, list) for item in (nodes, edges, assets, anchors)):
         raise StorageError("Cobble core returned a malformed graph snapshot")
+    next_cursor = payload.get("next_cursor")
+    if next_cursor is not None and not isinstance(next_cursor, str):
+        raise StorageError("Cobble core returned a malformed graph next_cursor")
+    has_more = payload.get("has_more", False)
+    if not isinstance(has_more, bool):
+        raise StorageError("Cobble core returned a malformed graph has_more")
     return GraphSnapshot(
         challenge_id=_text(payload, "challenge_id"),
         environment=_text(payload, "environment"),
@@ -178,6 +195,8 @@ def _snapshot_from_core(payload: dict[str, object]) -> GraphSnapshot:
         edges=tuple(_edge(item) for item in cast(list[object], edges)),
         assets=tuple(_asset(item) for item in cast(list[object], assets)),
         anchors=tuple(_anchor(item) for item in cast(list[object], anchors)),
+        next_cursor=next_cursor if isinstance(next_cursor, str) and next_cursor else None,
+        has_more=has_more,
     )
 
 

@@ -20,11 +20,13 @@ def get_graph(
     service: Annotated[WorkbenchGraphService, Depends(get_workbench_graph_service)],
     challenge_id: str = Query(min_length=1, max_length=128),
     environment: str | None = Query(default=None, pattern="^(production|test)$"),
+    limit: int | None = Query(default=None, ge=1, le=500),
+    cursor: str | None = Query(default=None, min_length=1, max_length=4096),
 ) -> WorkbenchGraphResponse:
     """Return the read-only challenge graph projection from core."""
 
     return WorkbenchGraphResponse.from_snapshot(
-        service.graph(challenge_id, environment=environment)
+        service.graph(challenge_id, environment=environment, limit=limit, cursor=cursor)
     )
 
 

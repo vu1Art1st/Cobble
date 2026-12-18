@@ -3,10 +3,12 @@ package blackboard
 import (
 	"crypto/sha256"
 	"database/sql"
+	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -20,6 +22,12 @@ var (
 	ErrGraphInvalidAsset     = errors.New("blackboard: invalid challenge asset")
 	ErrGraphInvalidCursor    = errors.New("blackboard: invalid graph cursor")
 	ErrGraphCursorStale      = errors.New("blackboard: graph cursor is stale")
+	ErrGraphInvalidLimit     = errors.New("blackboard: invalid graph page limit")
+)
+
+const (
+	maxGraphPageLimit  = 500
+	graphCursorVersion = 1
 )
 
 var graphNodeKinds = map[string]bool{
@@ -111,6 +119,15 @@ type GraphSnapshot struct {
 	Edges       []GraphEdge      `json:"edges"`
 	Assets      []ChallengeAsset `json:"assets"`
 	Anchors     []AssetAnchor    `json:"anchors"`
+	NextCursor  string           `json:"next_cursor,omitempty"`
+	HasMore     bool             `json:"has_more"`
+}
+
+// GraphPageOptions selects one stable page of the read-only projection.
+// Limit <= 0 keeps the full legacy snapshot.
+type GraphPageOptions struct {
+	Limit  int
+	Cursor string
 }
 
 const graphSchema = `
@@ -514,8 +531,22 @@ func (b *Blackboard) AnchorAsset(assetID int64, nodeKind, nodeID string) error {
 	return err
 }
 
-// GraphSnapshot reads the challenge graph projection.
+// GraphSnapshot reads the full challenge graph projection (legacy call shape).
 func (b *Blackboard) GraphSnapshot(challengeID string) (GraphSnapshot, error) {
+	return b.GraphSnapshotPage(challengeID, GraphPageOptions{})
+}
+
+// GraphSnapshotPage reads one stable page of the challenge graph projection.
+// revision always hashes the whole projection so pages share one identity.
+func (b *Blackboard) GraphSnapshotPage(challengeID string, opts GraphPageOptions) (GraphSnapshot, error) {
+	snapshot, err := b.graphSnapshotFull(challengeID)
+	if err != nil {
+		return GraphSnapshot{}, err
+	}
+	return paginateGraphSnapshot(snapshot, opts)
+}
+
+func (b *Blackboard) graphSnapshotFull(challengeID string) (GraphSnapshot, error) {
 	challenge, found, err := b.findWorkbenchChallenge(b.db, challengeID)
 	if err != nil {
 		return GraphSnapshot{}, err
@@ -684,9 +715,157 @@ func (b *Blackboard) GraphSnapshot(challengeID string) (GraphSnapshot, error) {
 	return snapshot, nil
 }
 
+type graphCursor struct {
+	Version     int    `json:"v"`
+	ChallengeID string `json:"c"`
+	Revision    string `json:"r"`
+	Nodes       int    `json:"n"`
+	Edges       int    `json:"e"`
+	Assets      int    `json:"a"`
+	Anchors     int    `json:"an"`
+}
+
+func paginateGraphSnapshot(snapshot GraphSnapshot, opts GraphPageOptions) (GraphSnapshot, error) {
+	sortGraphSnapshot(&snapshot)
+	if opts.Limit > maxGraphPageLimit {
+		return GraphSnapshot{}, fmt.Errorf("%w: limit exceeds %d", ErrGraphInvalidLimit, maxGraphPageLimit)
+	}
+	if opts.Limit < 0 || (opts.Cursor != "" && opts.Limit <= 0) {
+		return GraphSnapshot{}, fmt.Errorf("%w: limit must be positive when paginating", ErrGraphInvalidLimit)
+	}
+	if opts.Limit == 0 {
+		if opts.Cursor != "" {
+			return GraphSnapshot{}, fmt.Errorf("%w: cursor requires a positive limit", ErrGraphInvalidLimit)
+		}
+		snapshot.HasMore = false
+		snapshot.NextCursor = ""
+		return snapshot, nil
+	}
+	offsets := graphCursor{Version: graphCursorVersion, ChallengeID: snapshot.ChallengeID, Revision: snapshot.Revision}
+	if opts.Cursor != "" {
+		decoded, err := decodeGraphCursor(opts.Cursor)
+		if err != nil {
+			return GraphSnapshot{}, err
+		}
+		if decoded.ChallengeID != snapshot.ChallengeID {
+			return GraphSnapshot{}, fmt.Errorf("%w: cursor belongs to another challenge", ErrGraphInvalidCursor)
+		}
+		if decoded.Revision != snapshot.Revision {
+			return GraphSnapshot{}, fmt.Errorf("%w: graph changed since this cursor was issued", ErrGraphCursorStale)
+		}
+		offsets = decoded
+	}
+	if offsets.Nodes < 0 || offsets.Edges < 0 || offsets.Assets < 0 || offsets.Anchors < 0 ||
+		offsets.Nodes > len(snapshot.Nodes) || offsets.Edges > len(snapshot.Edges) ||
+		offsets.Assets > len(snapshot.Assets) || offsets.Anchors > len(snapshot.Anchors) {
+		return GraphSnapshot{}, fmt.Errorf("%w: cursor offsets are out of range", ErrGraphInvalidCursor)
+	}
+	nodes, nextNodes, moreNodes := pageSlice(snapshot.Nodes, offsets.Nodes, opts.Limit)
+	edges, nextEdges, moreEdges := pageSlice(snapshot.Edges, offsets.Edges, opts.Limit)
+	assets, nextAssets, moreAssets := pageSlice(snapshot.Assets, offsets.Assets, opts.Limit)
+	anchors, nextAnchors, moreAnchors := pageSlice(snapshot.Anchors, offsets.Anchors, opts.Limit)
+	snapshot.Nodes = nodes
+	snapshot.Edges = edges
+	snapshot.Assets = assets
+	snapshot.Anchors = anchors
+	snapshot.HasMore = moreNodes || moreEdges || moreAssets || moreAnchors
+	if snapshot.HasMore {
+		next := graphCursor{
+			Version: graphCursorVersion, ChallengeID: snapshot.ChallengeID, Revision: snapshot.Revision,
+			Nodes: nextNodes, Edges: nextEdges, Assets: nextAssets, Anchors: nextAnchors,
+		}
+		encoded, err := encodeGraphCursor(next)
+		if err != nil {
+			return GraphSnapshot{}, err
+		}
+		snapshot.NextCursor = encoded
+	}
+	return snapshot, nil
+}
+
+func pageSlice[T any](items []T, offset, limit int) ([]T, int, bool) {
+	if offset >= len(items) {
+		return []T{}, offset, false
+	}
+	end := offset + limit
+	more := false
+	if end < len(items) {
+		more = true
+	} else {
+		end = len(items)
+	}
+	page := make([]T, end-offset)
+	copy(page, items[offset:end])
+	return page, end, more
+}
+
+func encodeGraphCursor(cursor graphCursor) (string, error) {
+	payload, err := json.Marshal(cursor)
+	if err != nil {
+		return "", err
+	}
+	return base64.RawURLEncoding.EncodeToString(payload), nil
+}
+
+func decodeGraphCursor(raw string) (graphCursor, error) {
+	var cursor graphCursor
+	decoded, err := base64.RawURLEncoding.DecodeString(strings.TrimSpace(raw))
+	if err != nil {
+		return graphCursor{}, fmt.Errorf("%w: cursor is not valid base64", ErrGraphInvalidCursor)
+	}
+	if err := json.Unmarshal(decoded, &cursor); err != nil {
+		return graphCursor{}, fmt.Errorf("%w: cursor payload is invalid", ErrGraphInvalidCursor)
+	}
+	if cursor.Version != graphCursorVersion || cursor.ChallengeID == "" || cursor.Revision == "" {
+		return graphCursor{}, fmt.Errorf("%w: unsupported cursor payload", ErrGraphInvalidCursor)
+	}
+	return cursor, nil
+}
+
+func sortGraphSnapshot(snapshot *GraphSnapshot) {
+	sort.SliceStable(snapshot.Nodes, func(i, j int) bool {
+		if snapshot.Nodes[i].Kind != snapshot.Nodes[j].Kind {
+			return snapshot.Nodes[i].Kind < snapshot.Nodes[j].Kind
+		}
+		return compareGraphNodeID(snapshot.Nodes[i].NodeID, snapshot.Nodes[j].NodeID) < 0
+	})
+	sort.SliceStable(snapshot.Edges, func(i, j int) bool { return snapshot.Edges[i].ID < snapshot.Edges[j].ID })
+	sort.SliceStable(snapshot.Assets, func(i, j int) bool { return snapshot.Assets[i].ID < snapshot.Assets[j].ID })
+	sort.SliceStable(snapshot.Anchors, func(i, j int) bool {
+		if snapshot.Anchors[i].AssetID != snapshot.Anchors[j].AssetID {
+			return snapshot.Anchors[i].AssetID < snapshot.Anchors[j].AssetID
+		}
+		if snapshot.Anchors[i].NodeKind != snapshot.Anchors[j].NodeKind {
+			return snapshot.Anchors[i].NodeKind < snapshot.Anchors[j].NodeKind
+		}
+		return snapshot.Anchors[i].NodeID < snapshot.Anchors[j].NodeID
+	})
+}
+
+func compareGraphNodeID(left, right string) int {
+	leftInt, leftErr := strconv.ParseInt(left, 10, 64)
+	rightInt, rightErr := strconv.ParseInt(right, 10, 64)
+	if leftErr == nil && rightErr == nil {
+		switch {
+		case leftInt < rightInt:
+			return -1
+		case leftInt > rightInt:
+			return 1
+		default:
+			return 0
+		}
+	}
+	return strings.Compare(left, right)
+}
+
 // ExportGraph is the CLI-facing alias of GraphSnapshot.
 func (b *Blackboard) ExportGraph(challengeID string) (GraphSnapshot, error) {
 	return b.GraphSnapshot(challengeID)
+}
+
+// ExportGraphPage is the CLI-facing alias of GraphSnapshotPage.
+func (b *Blackboard) ExportGraphPage(challengeID string, opts GraphPageOptions) (GraphSnapshot, error) {
+	return b.GraphSnapshotPage(challengeID, opts)
 }
 
 func truncateRunes(value string, limit int) string {

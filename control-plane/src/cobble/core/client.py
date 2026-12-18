@@ -110,6 +110,8 @@ def _raise_core_error(code: str, message: str) -> NoReturn:
             raise InvalidRequestError(code="graph.node_missing", message=message)
         case "graph_invalid_asset":
             raise InvalidRequestError(code="graph.invalid_asset", message=message)
+        case "graph_invalid_limit":
+            raise InvalidRequestError(code="graph.invalid_limit", message=message)
         case "graph_invalid_cursor":
             raise InvalidRequestError(code="graph.invalid_cursor", message=message)
         case "graph_cursor_stale":
@@ -268,10 +270,21 @@ class CoreProjectChallengeClient(CoreRunner):
             ),
         )
 
-    def graph(self, challenge_id: str) -> dict[str, object]:
+    def graph(
+        self,
+        challenge_id: str,
+        *,
+        limit: int | None = None,
+        cursor: str | None = None,
+    ) -> dict[str, object]:
         """Read core's challenge-scoped graph projection (read-only)."""
 
-        return self._run("wb-graph", extra=("--challenge", challenge_id))
+        extra: list[str] = ["--challenge", challenge_id]
+        if limit is not None:
+            extra += ["--limit", str(limit)]
+        if cursor is not None:
+            extra += ["--cursor", cursor]
+        return self._run("wb-graph", extra=tuple(extra))
 
     def hint_add(
         self, *, challenge_id: str, content: str, author: str = "operator"

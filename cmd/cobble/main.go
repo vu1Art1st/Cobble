@@ -902,9 +902,16 @@ func runWorkbenchCommand(fs *flag.FlagSet, bb *blackboard.Blackboard) error {
 	reason := sub.String("reason", "", "rejection reason (wb-candidate-reject)")
 	content := sub.String("content", "", "hint content (wb-hint-add, graph hint-add)")
 	author := sub.String("author", "operator", "hint author (wb-hint-add, graph hint-add)")
+	cursor := sub.String("cursor", "", "opaque graph page cursor (wb-graph)")
 	if err := sub.Parse(fs.Args()[1:]); err != nil {
 		return err
 	}
+	graphLimit := 0
+	sub.Visit(func(f *flag.Flag) {
+		if f.Name == "limit" {
+			graphLimit = *limit
+		}
+	})
 	service := workbench.New(bb, envOr("COBBLE_WORKBENCH_STREAM_EPOCH", "core-workbench-1"))
 	switch verb {
 	case "wb-status":
@@ -938,7 +945,9 @@ func runWorkbenchCommand(fs *flag.FlagSet, bb *blackboard.Blackboard) error {
 		return printJSON(ledger)
 
 	case "wb-graph":
-		snapshot, err := bb.ExportGraph(*challenge)
+		snapshot, err := bb.ExportGraphPage(*challenge, blackboard.GraphPageOptions{
+			Limit: graphLimit, Cursor: *cursor,
+		})
 		if err != nil {
 			return err
 		}
@@ -1157,6 +1166,8 @@ func runGraphCommand(fs *flag.FlagSet, bb *blackboard.Blackboard) error {
 	format := sub.String("format", "json", "output format")
 	content := sub.String("content", "", "hint content")
 	author := sub.String("author", "operator", "hint author")
+	limit := sub.Int("limit", 0, "maximum items per graph collection")
+	cursor := sub.String("cursor", "", "opaque graph page cursor")
 	if err := sub.Parse(fs.Args()[1:]); err != nil {
 		return err
 	}
@@ -1168,7 +1179,9 @@ func runGraphCommand(fs *flag.FlagSet, bb *blackboard.Blackboard) error {
 		if *format != "json" {
 			return fmt.Errorf("%w: graph export supports --format json", errInvalidInput)
 		}
-		snapshot, err := bb.ExportGraph(*challenge)
+		snapshot, err := bb.ExportGraphPage(*challenge, blackboard.GraphPageOptions{
+			Limit: *limit, Cursor: *cursor,
+		})
 		if err != nil {
 			return err
 		}
@@ -1257,6 +1270,8 @@ func writeWorkbenchError(err error) {
 		code = "graph_invalid_cursor"
 	case errors.Is(err, blackboard.ErrGraphCursorStale):
 		code = "graph_cursor_stale"
+	case errors.Is(err, blackboard.ErrGraphInvalidLimit):
+		code = "graph_invalid_limit"
 	case errors.Is(err, blackboard.ErrChallengeUnknown):
 		code = "challenge_unknown"
 	case errors.Is(err, blackboard.ErrChallengeNotSolved):

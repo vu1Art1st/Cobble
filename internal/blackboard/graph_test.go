@@ -256,3 +256,144 @@ func TestGraphFindingProvesEdgeFollowsSourceFact(t *testing.T) {
 		t.Fatalf("proves edge missing: %+v", snapshot.Edges)
 	}
 }
+
+func TestGraphPaginationIsStableAndCoversFullSnapshot(t *testing.T) {
+	b, err := Open(filepath.Join(t.TempDir(), "graph-page.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	pid := "pid-graph-page"
+	seedGraphChallenge(t, b, "chal_page", pid)
+	if err := b.UpsertChallenge(Challenge{PID: pid, Title: "runtime", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 7; i++ {
+		intentID, err := b.AddChallengeIntent(pid, "explore", "run_tool", fmt.Sprintf(`{"n":%d}`, i), "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		factID, err := b.AddFactReturningID(pid, fmt.Sprintf("fact %d", i), fmt.Sprintf("intent#%d", intentID), 0.5)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := b.AnchorAsset(mustUpsertAsset(t, b, "chal_page", "endpoint", fmt.Sprintf("https://host/%d", i)), "fact", fmt.Sprint(factID)); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := b.AddHint("chal_page", fmt.Sprintf("hint %d", i), "operator"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	full, err := b.GraphSnapshot("chal_page")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if full.HasMore || full.NextCursor != "" {
+		t.Fatalf("legacy full snapshot should not paginate: %+v", full)
+	}
+
+	var nodes []GraphNode
+	var edges []GraphEdge
+	var assets []ChallengeAsset
+	var anchors []AssetAnchor
+	cursor := ""
+	pages := 0
+	for {
+		page, err := b.GraphSnapshotPage("chal_page", GraphPageOptions{Limit: 2, Cursor: cursor})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if page.Revision != full.Revision {
+			t.Fatalf("revision changed across pages: %s vs %s", page.Revision, full.Revision)
+		}
+		nodes = append(nodes, page.Nodes...)
+		edges = append(edges, page.Edges...)
+		assets = append(assets, page.Assets...)
+		anchors = append(anchors, page.Anchors...)
+		pages++
+		if !page.HasMore {
+			if page.NextCursor != "" {
+				t.Fatalf("last page has a cursor")
+			}
+			break
+		}
+		if page.NextCursor == "" {
+			t.Fatal("page reports has_more without next_cursor")
+		}
+		cursor = page.NextCursor
+		if pages > 50 {
+			t.Fatal("pagination did not terminate")
+		}
+	}
+	if len(nodes) != len(full.Nodes) || len(edges) != len(full.Edges) ||
+		len(assets) != len(full.Assets) || len(anchors) != len(full.Anchors) {
+		t.Fatalf("paged totals differ: nodes=%d/%d edges=%d/%d assets=%d/%d anchors=%d/%d",
+			len(nodes), len(full.Nodes), len(edges), len(full.Edges), len(assets), len(full.Assets), len(anchors), len(full.Anchors))
+	}
+	for i := range full.Nodes {
+		if nodes[i].Kind != full.Nodes[i].Kind || nodes[i].NodeID != full.Nodes[i].NodeID {
+			t.Fatalf("node order differs at %d: %+v vs %+v", i, nodes[i], full.Nodes[i])
+		}
+	}
+	for i := range full.Edges {
+		if edges[i].ID != full.Edges[i].ID {
+			t.Fatalf("edge order differs at %d", i)
+		}
+	}
+
+	// Invalid paging inputs are stable errors.
+	if _, err := b.GraphSnapshotPage("chal_page", GraphPageOptions{Limit: 501}); !errors.Is(err, ErrGraphInvalidLimit) {
+		t.Fatalf("oversized limit accepted: %v", err)
+	}
+	if _, err := b.GraphSnapshotPage("chal_page", GraphPageOptions{Limit: -1}); !errors.Is(err, ErrGraphInvalidLimit) {
+		t.Fatalf("negative limit accepted: %v", err)
+	}
+	if _, err := b.GraphSnapshotPage("chal_page", GraphPageOptions{Limit: 2, Cursor: "not-base64!"}); !errors.Is(err, ErrGraphInvalidCursor) {
+		t.Fatalf("invalid cursor accepted: %v", err)
+	}
+	first, err := b.GraphSnapshotPage("chal_page", GraphPageOptions{Limit: 1})
+	if err != nil || first.NextCursor == "" {
+		t.Fatalf("first page: %+v err=%v", first, err)
+	}
+	if _, err := b.AddHint("chal_page", "new hint after cursor", "operator"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.GraphSnapshotPage("chal_page", GraphPageOptions{Limit: 1, Cursor: first.NextCursor}); !errors.Is(err, ErrGraphCursorStale) {
+		t.Fatalf("stale cursor accepted: %v", err)
+	}
+}
+
+func TestGraphLimitOnePagingBoundary(t *testing.T) {
+	b, err := Open(filepath.Join(t.TempDir(), "graph-boundary.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	seedGraphChallenge(t, b, "chal_one", "")
+	if _, err := b.AddHint("chal_one", "second node", "operator"); err != nil {
+		t.Fatal(err)
+	}
+	page, err := b.GraphSnapshotPage("chal_one", GraphPageOptions{Limit: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(page.Nodes) != 1 || !page.HasMore || page.NextCursor == "" {
+		t.Fatalf("limit=1 boundary wrong: %+v", page)
+	}
+	last, err := b.GraphSnapshotPage("chal_one", GraphPageOptions{Limit: 1, Cursor: page.NextCursor})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(last.Nodes) != 1 || last.Nodes[0].Kind != "hint" || last.HasMore || last.NextCursor != "" {
+		t.Fatalf("unexpected final page: %+v", last)
+	}
+}
+
+func mustUpsertAsset(t *testing.T, b *Blackboard, challengeID, kind, identity string) int64 {
+	t.Helper()
+	asset, err := b.UpsertAsset(challengeID, kind, identity, identity, `{}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return asset.ID
+}
