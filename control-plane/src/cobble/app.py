@@ -25,6 +25,8 @@ from cobble.api.routers.frida import router as frida_router
 from cobble.api.routers.harness import router as harness_router
 from cobble.api.routers.harness_diagnostics import router as harness_diagnostics_router
 from cobble.api.routers.mcp_tools import router as mcp_tools_router
+from cobble.api.routers.model_aliases import router as model_aliases_router
+from cobble.api.routers.model_resolution import router as model_resolution_router
 from cobble.api.routers.orchestration import router as orchestration_router
 from cobble.api.routers.projects import router as projects_router
 from cobble.api.routers.prompts import router as prompts_router
@@ -39,7 +41,6 @@ from cobble.api.routers.turns import router as turns_router
 from cobble.api.routers.usage import router as usage_router
 from cobble.api.routers.workbench import router as workbench_router
 from cobble.api.routers.workbench_graph import router as workbench_graph_router
-from cobble.api.routers.model_aliases import router as model_aliases_router
 from cobble.api.routers.workspace_settings import router as workspace_settings_router
 from cobble.audit.exporter import AuditExporter
 from cobble.components.agent_orchestrator import AgentOrchestrator
@@ -52,6 +53,7 @@ from cobble.components.configuration import ConfigurationService
 from cobble.components.evidence_catalog import EvidenceCatalog
 from cobble.components.harness_control import HarnessControl
 from cobble.components.idempotency import IdempotencyService
+from cobble.components.model_resolution_service import ModelResolutionService
 from cobble.components.projects import ProjectChallengeService
 from cobble.components.reporter import (
     DeterministicReporterRunner,
@@ -67,8 +69,8 @@ from cobble.components.tool_review import ToolReview
 from cobble.components.workbench import WorkbenchService
 from cobble.components.workbench_core_events import CoreEventProjector
 from cobble.components.workbench_events import WorkbenchEventLog
-from cobble.components.workbench_sessions import WorkbenchSessionService
 from cobble.components.workbench_graph import WorkbenchGraphService
+from cobble.components.workbench_sessions import WorkbenchSessionService
 from cobble.components.workspace_settings import WorkspaceSettingsService
 from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
@@ -93,6 +95,7 @@ from cobble.storage.evidence import EvidenceStore
 from cobble.storage.intents import TaskIntentRepository
 from cobble.storage.leases import LeaseRepository
 from cobble.storage.migrations import MigrationRunner
+from cobble.storage.model_overrides import ModelOverrideRepository
 from cobble.storage.projects import ProjectChallengeRepository
 from cobble.storage.prompts import PromptVersionRepository
 from cobble.storage.task_checkpoints import TaskCheckpointRepository
@@ -360,6 +363,15 @@ def create_app(
         core_secrets=core_secret_client,
         audit=audit_log,
     )
+    model_override_repository = ModelOverrideRepository(database)
+    model_resolution_service = ModelResolutionService(
+        configurations=configuration_service,
+        tasks=task_repository,
+        sessions=agent_session_repository,
+        cases=case_repository,
+        projects=project_challenge_repository,
+        overrides=model_override_repository,
+    )
     # Phase 4B: approved MCP tools execute through the broker and core's stdio
     # client. Wired here because the broker is built before configuration.
     tool_broker.set_mcp_handler(
@@ -369,6 +381,7 @@ def create_app(
     report_service = ReportService(
         database,
         configurations=configuration_service,
+        resolution=model_resolution_service,
         artifacts=artifact_store,
         events=workbench_event_log,
         audit=audit_log,
@@ -428,6 +441,7 @@ def create_app(
         application.state.project_challenge_service = project_challenge_service
         application.state.core_event_projector = core_event_projector
         application.state.configuration_service = configuration_service
+        application.state.model_resolution_service = model_resolution_service
         application.state.report_service = report_service
         report_service.start()
         application.state.frida_session_manager = frida_session_manager
@@ -483,6 +497,7 @@ def create_app(
     application.state.idempotency_service = idempotency_service
     application.state.project_challenge_service = project_challenge_service
     application.state.configuration_service = configuration_service
+    application.state.model_resolution_service = model_resolution_service
     application.state.report_service = report_service
     application.state.frida_session_manager = frida_session_manager
     application.state.frida_templates = frida_templates
@@ -514,6 +529,7 @@ def create_app(
     application.include_router(usage_router)
     application.include_router(workbench_router)
     application.include_router(workbench_graph_router)
+    application.include_router(model_resolution_router)
     application.include_router(projects_router)
     application.include_router(events_router)
     application.include_router(configuration_router)

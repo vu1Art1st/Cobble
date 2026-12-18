@@ -299,6 +299,7 @@ prepare_defaults() {
   export COBBLE_SELFHEAL_LOG_DIR="$(resolve_root_path "${COBBLE_SELFHEAL_LOG_DIR:-$COBBLE_WORKDIR/data/selfheal}")"
   export COBBLE_MODEL_BASE_URL="${COBBLE_MODEL_BASE_URL:-https://api.deepseek.com}"
   export COBBLE_MODEL="${COBBLE_MODEL:-deepseek-v4.1-flash}"
+  export COBBLE_MODEL_FORMAT="${COBBLE_MODEL_FORMAT:-openai}"
 
   if [ -z "${COBBLE_PYTHON:-}" ]; then
     if [ -x "$ROOT_DIR/tools/bin/python" ]; then

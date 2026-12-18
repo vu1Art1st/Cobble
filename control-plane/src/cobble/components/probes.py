@@ -110,9 +110,10 @@ class ModelProfileProbe:
         """List provider models without requiring one configured model to match."""
 
         provider = _config_text(record, "provider")
+        format_name = _model_format(record)
         base_url = _config_text(record, "base_url")
         api_key = _secret_text(record, "api_key")
-        headers = _model_headers(provider, api_key)
+        headers = _model_headers(provider, format_name, api_key)
         url = _endpoint(base_url, "models")
         payload = self._get_json(record, url, headers)
         data = payload.get("data")
@@ -135,16 +136,25 @@ class ModelProfileProbe:
 
     def _probe_chat(self, record: _ConfigurationView) -> str:
         provider = _config_text(record, "provider")
+        format_name = _model_format(record)
         base_url = _config_text(record, "base_url")
         api_key = _secret_text(record, "api_key")
-        headers = _model_headers(provider, api_key)
+        headers = _model_headers(provider, format_name, api_key)
         headers["content-type"] = "application/json"
-        if provider == "anthropic":
+        if format_name == "anthropic":
             url = _endpoint(base_url, "messages")
             body: JsonObject = {
                 "model": _config_text(record, "model"),
                 "max_tokens": 1,
                 "messages": [{"role": "user", "content": "Reply with OK."}],
+            }
+        elif format_name == "openai-responses":
+            url = _endpoint(base_url, "responses")
+            body = {
+                "model": _config_text(record, "model"),
+                "input": "Reply with OK.",
+                "max_output_tokens": 1,
+                "stream": False,
             }
         else:
             url = _endpoint(base_url, "chat/completions")
@@ -155,7 +165,7 @@ class ModelProfileProbe:
                 "stream": False,
             }
         payload = self._post_json(record, url, headers, body)
-        if provider == "anthropic":
+        if format_name == "anthropic":
             content = payload.get("content")
             if not isinstance(content, list) or not content:
                 raise ProbeFailure(
@@ -167,6 +177,29 @@ class ModelProfileProbe:
                 for item in content
                 if isinstance(item, dict) and isinstance(item.get("text"), str)
             ]
+            return "".join(parts)[:400]
+        if format_name == "openai-responses":
+            output_text = payload.get("output_text")
+            if isinstance(output_text, str):
+                return output_text[:400]
+            output = payload.get("output")
+            if not isinstance(output, list) or not output:
+                raise ProbeFailure(
+                    code="model.validation_response_invalid",
+                    message="Provider returned no basic Responses output content",
+                )
+            parts = []
+            for item in output:
+                if not isinstance(item, dict):
+                    continue
+                content = item.get("content")
+                if not isinstance(content, list):
+                    continue
+                for block in content:
+                    if isinstance(block, dict) and isinstance(block.get("text"), str):
+                        text = block["text"]
+                        if isinstance(text, str):
+                            parts.append(text)
             return "".join(parts)[:400]
         choices = payload.get("choices")
         if not isinstance(choices, list) or not choices:
@@ -697,8 +730,20 @@ def _http_error(exc: httpx.HTTPError, domain: str = "model") -> ProbeFailure:
     )
 
 
-def _model_headers(provider: str, api_key: str | None) -> dict[str, str]:
-    if provider == "anthropic":
+def _model_format(record: _ConfigurationView) -> str:
+    raw = _config_text(record, "format")
+    if raw in {"openai", "anthropic", "openai-responses"}:
+        return raw
+    if raw:
+        raise ProbeFailure(
+            code="model.validation_format_unsupported",
+            message="ModelProfile format is not supported by the real validator",
+        )
+    return "anthropic" if _config_text(record, "provider") == "anthropic" else "openai"
+
+
+def _model_headers(provider: str, format_name: str, api_key: str | None) -> dict[str, str]:
+    if format_name == "anthropic":
         headers = {"anthropic-version": "2023-06-01"}
         if api_key:
             headers["x-api-key"] = api_key
@@ -719,7 +764,7 @@ def _endpoint(base_url: str, suffix: str) -> str:
             message="ModelProfile base_url must be a safe HTTP(S) URL",
         )
     clean_path = parsed.path.rstrip("/")
-    for terminal in ("/chat/completions", "/models", "/messages"):
+    for terminal in ("/chat/completions", "/models", "/messages", "/responses"):
         if clean_path.endswith(terminal):
             clean_path = clean_path[: -len(terminal)]
     path = f"{clean_path}/{suffix}".lstrip("/")

@@ -20,6 +20,36 @@
       name: '@deepseek-ai/dsh-llm-pi-ai'
       config:
         providers:
+          cobble-openai:
+            displayName: Cobble OpenAI-compatible
+            api: openai-completions
+            baseURL: !!js process.env.COBBLE_MODEL_BASE_URL ?? 'https://api.openai.com/v1'
+            apiKeyEnv: COBBLE_MODEL_API_KEY
+            defaultContextWindow: 32768
+            defaultMaxTokens: 4096
+            defaultInput:
+              - text
+            models: !!js [{ id: process.env.COBBLE_MODEL ?? 'cobble-model', name: 'Cobble Model', contextWindow: 32768, maxTokens: 4096, input: ['text'], reasoningEfforts: false }]
+          cobble-anthropic:
+            displayName: Cobble Anthropic-compatible
+            api: anthropic-messages
+            baseURL: !!js process.env.COBBLE_MODEL_BASE_URL ?? 'https://api.anthropic.com'
+            apiKeyEnv: COBBLE_MODEL_API_KEY
+            defaultContextWindow: 32768
+            defaultMaxTokens: 4096
+            defaultInput:
+              - text
+            models: !!js [{ id: process.env.COBBLE_MODEL ?? 'cobble-model', name: 'Cobble Model', contextWindow: 32768, maxTokens: 4096, input: ['text'], reasoningEfforts: false }]
+          cobble-openai-responses:
+            displayName: Cobble OpenAI Responses
+            api: openai-responses
+            baseURL: !!js process.env.COBBLE_MODEL_BASE_URL ?? 'https://api.openai.com/v1'
+            apiKeyEnv: COBBLE_MODEL_API_KEY
+            defaultContextWindow: 32768
+            defaultMaxTokens: 4096
+            defaultInput:
+              - text
+            models: !!js [{ id: process.env.COBBLE_MODEL ?? 'cobble-model', name: 'Cobble Model', contextWindow: 32768, maxTokens: 4096, input: ['text'], reasoningEfforts: false }]
           cobble-mock:
             displayName: Cobble Mock Provider
             api: anthropic-messages

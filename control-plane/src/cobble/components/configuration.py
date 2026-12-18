@@ -502,6 +502,22 @@ class ConfigurationService:
             ),
         )
 
+    def default_model_profile(self, environment: str) -> ConfigurationRecord | None:
+        """Return the environment's single default ModelProfile, if any."""
+
+        with self._database.connect() as connection:
+            row = connection.execute(
+                """
+                SELECT id FROM configuration_resources
+                WHERE kind = 'model_profile' AND environment = ? AND is_default = 1
+                LIMIT 1
+                """,
+                (environment,),
+            ).fetchone()
+            if row is None:
+                return None
+            return _read_resource(connection, str(row["id"]))
+
     def list_models(self, resource_id: str) -> tuple[str, ...]:
         record = self.get(resource_id)
         if record.kind != "model_profile":

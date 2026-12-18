@@ -281,24 +281,10 @@ func (c *Client) ChatStream(ctx context.Context, system, user string, maxTokens 
 		}
 	}()
 
-	req := chatRequest{
-		Model:          c.cfg.Model,
-		Messages:       []Message{{Role: "system", Content: system}, {Role: "user", Content: user}},
-		ResponseFormat: &responseFormat{Type: "json_object"},
-		Stream:         c.cfg.Stream,
-	}
-	if c.cfg.Stream {
-		req.StreamOptions = &streamOptions{IncludeUsage: true}
-	}
-	if maxTokens > 0 {
-		req.MaxTokens = maxTokens
-	}
-	body, err := json.Marshal(req)
+	body, target, headers, err := buildFormatRequest(c.cfg, system, user, maxTokens)
 	if err != nil {
 		return "", Usage{}, err
 	}
-
-	target := c.cfg.BaseURL + "/chat/completions"
 	for attempt := 0; ; attempt++ {
 		attempts = attempt + 1
 		httpReq, err := http.NewRequestWithContext(ctx, http.MethodPost, target, bytes.NewReader(body))
@@ -306,7 +292,9 @@ func (c *Client) ChatStream(ctx context.Context, system, user string, maxTokens 
 			return "", Usage{}, err
 		}
 		httpReq.Header.Set("Content-Type", "application/json")
-		httpReq.Header.Set("Authorization", "Bearer "+c.cfg.APIKey)
+		for key, value := range headers {
+			httpReq.Header.Set(key, value)
+		}
 		if c.cfg.Stream {
 			httpReq.Header.Set("Accept", "text/event-stream")
 		} else {
@@ -362,7 +350,14 @@ func (c *Client) ChatStream(ctx context.Context, system, user string, maxTokens 
 					emit(ev)
 				}
 			}
-			content, usage, finishReason, err = c.readStream(resp.Body, emitWrapped)
+			switch c.cfg.Format {
+			case "anthropic":
+				content, usage, finishReason, err = c.readStreamAnthropic(resp.Body, emitWrapped)
+			case "openai-responses":
+				content, usage, finishReason, err = c.readStreamResponses(resp.Body, emitWrapped)
+			default:
+				content, usage, finishReason, err = c.readStream(resp.Body, emitWrapped)
+			}
 			resp.Body.Close()
 			if err != nil {
 				return "", usage, err
@@ -381,18 +376,14 @@ func (c *Client) ChatStream(ctx context.Context, system, user string, maxTokens 
 		if int64(len(data)) > c.cfg.MaxBodyBytes {
 			return "", Usage{}, fmt.Errorf("gateway: response exceeds %d bytes", c.cfg.MaxBodyBytes)
 		}
-		var cr chatResponse
-		if err := json.Unmarshal(data, &cr); err != nil {
-			return "", Usage{}, fmt.Errorf("gateway: decode response: %w", err)
+		decoded, usage, finishReason, decodeErr := decodeFormatResponse(c.cfg.Format, data)
+		if decodeErr != nil {
+			return "", Usage{}, decodeErr
 		}
-		if len(cr.Choices) == 0 {
-			return "", Usage{}, fmt.Errorf("gateway: empty choices")
-		}
-		finishReason = cr.Choices[0].FinishReason
 		if strings.EqualFold(finishReason, "length") {
-			return cr.Choices[0].Message.Content, cr.Usage, fmt.Errorf("%w (max_tokens=%d)", ErrTruncated, maxTokens)
+			return decoded, usage, fmt.Errorf("%w (max_tokens=%d)", ErrTruncated, maxTokens)
 		}
-		return cr.Choices[0].Message.Content, cr.Usage, nil
+		return decoded, usage, nil
 	}
 }
 

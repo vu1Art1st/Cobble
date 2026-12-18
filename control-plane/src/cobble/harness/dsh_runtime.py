@@ -10,7 +10,7 @@ from importlib.metadata import PackageNotFoundError, version
 from importlib.util import find_spec
 from pathlib import Path
 from threading import RLock
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -82,6 +82,9 @@ class DshRuntimeConfig(BaseModel):
     model: str = Field(min_length=1, max_length=256)
     reasoning_effort: str | None = Field(default=None, max_length=32)
     max_tokens: int | None = Field(default=None, ge=1, le=1_000_000)
+    api_format: Literal["openai", "anthropic", "openai-responses"] | None = None
+    base_url: str | None = Field(default=None, max_length=2048)
+    api_key: str | None = Field(default=None, max_length=4096, repr=False)
     env: dict[str, str] = Field(default_factory=dict, repr=False)
     initialize_timeout_seconds: float = Field(default=30.0, gt=0, le=300)
     request_timeout_seconds: float | None = Field(default=None, gt=0, le=3600)
@@ -295,6 +298,8 @@ class DshRuntimeAdapter:
             model=self._config.model,
             reasoning_effort=self._config.reasoning_effort,
             max_tokens=self._config.max_tokens,
+            base_url=self._config.base_url,
+            api_key=self._config.api_key,
             cwd=str(self._config.workspace),
             runtime_cwd=str(self._config.workspace),
             profile=self._config.profile,

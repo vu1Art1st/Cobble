@@ -15,6 +15,8 @@ from uuid import uuid4
 from pydantic import JsonValue
 
 from cobble.components.configuration import ConfigurationRecord, ConfigurationService
+from cobble.components.model_resolution import ResolvedModel
+from cobble.components.model_resolution_service import ModelResolutionService
 from cobble.components.reporter import (
     DeterministicReporterRunner,
     ReporterRunner,
@@ -79,6 +81,7 @@ class ReportService:
         database: SqliteDatabase,
         *,
         configurations: ConfigurationService,
+        resolution: ModelResolutionService | None = None,
         artifacts: ArtifactStore,
         events: WorkbenchEventLog,
         audit: AuditLog | None = None,
@@ -93,6 +96,7 @@ class ReportService:
         self._holder = (holder or _default_holder()).strip()[:128]
         self._lease_ttl_seconds = max(0.0, lease_ttl_seconds)
         self._configurations = configurations
+        self._resolution = resolution
         self._artifacts = artifacts
         self._events = events
         self._audit = audit
@@ -326,6 +330,7 @@ class ReportService:
         )
         try:
             agent, model = self._validate_agent(report.agent_profile_id, report.case_id)
+            resolved = self._resolve_effective_model(report, agent, model)
             bounded_input = self._report_input(report)
             try:
                 output = self._runner.run(
@@ -336,6 +341,7 @@ class ReportService:
                         bounded_input=bounded_input,
                         budget_tokens=_budget(agent),
                         timeout_seconds=_timeout(agent),
+                        resolved=resolved,
                     )
                 )
             except CobbleError:
@@ -349,6 +355,7 @@ class ReportService:
                         bounded_input=bounded_input,
                         budget_tokens=_budget(agent),
                         timeout_seconds=_timeout(agent),
+                        resolved=resolved,
                     )
                 )
             markdown = _validate_markdown(output.markdown)
@@ -639,7 +646,7 @@ class ReportService:
                 case_id=case_id,
                 data=payload,
             )
-        except (sqlite3.Error, StorageError):
+        except sqlite3.Error, StorageError:
             _LOGGER.exception("Report lease event could not be published report_id=%s", report_id)
 
     def _validate_inputs(
@@ -682,6 +689,25 @@ class ReportService:
                 )
         return {"challenge_id": str(case["challenge_id"])}
 
+    def _resolve_effective_model(
+        self,
+        report: ReportRecord,
+        agent: ConfigurationRecord,
+        model: ConfigurationRecord,
+    ) -> ResolvedModel | None:
+        """Resolve the layered effective model once for this report execution."""
+
+        del agent
+        if self._resolution is None:
+            return None
+        outcome = self._resolution.resolve(
+            task_id=report.task_id,
+            session_id=report.session_id,
+            agent_profile_id=report.agent_profile_id,
+        )
+        del model
+        return outcome.model
+
     def _validate_agent(
         self, agent_profile_id: str, case_id: str
     ) -> tuple[ConfigurationRecord, ConfigurationRecord]:
@@ -709,6 +735,9 @@ class ReportService:
                 code="report.model_profile_invalid",
                 message="Reporter ModelProfile is missing or disabled",
             )
+        # The execution boundary needs the write-only credential to pass it to
+        # DSH explicitly; the API projection still never returns it.
+        model = self._configurations.with_resolved_secrets(model)
         with self._database.connect() as connection:
             row = connection.execute(
                 "SELECT environment FROM cases WHERE id = ?", (case_id,)

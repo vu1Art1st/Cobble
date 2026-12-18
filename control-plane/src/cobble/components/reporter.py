@@ -6,6 +6,11 @@ from dataclasses import dataclass, field
 from typing import Protocol
 
 from cobble.components.configuration import ConfigurationRecord
+from cobble.components.model_resolution import (
+    ResolvedModel,
+    dsh_provider_environment,
+    resolve_profile,
+)
 from cobble.errors import ModelTurnError
 from cobble.harness.dsh_runtime import DshRuntimeAdapter, DshRuntimeConfig
 from cobble.settings import MODEL_ONLY_PATCH, HarnessSettings
@@ -20,6 +25,7 @@ class ReporterTurnInput:
     bounded_input: JsonObject
     budget_tokens: int
     timeout_seconds: float
+    resolved: ResolvedModel | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -66,51 +72,34 @@ class DshReporterRunner:
         return ReporterTurnOutput(markdown=result.final_response, generation_mode="model")
 
     def _runtime_config(self, request: ReporterTurnInput) -> DshRuntimeConfig:
-        model = request.model
-        max_tokens = _integer(model.config.get("max_tokens"), self._settings.max_tokens or 4096)
-        max_tokens = max(1, min(max_tokens, request.budget_tokens))
-        provider = _text(model.config.get("provider"), self._settings.provider)
-        environment = dict(self._provider_environment(model, provider))
+        # Resolve once: the DSH runtime receives explicit fields and never
+        # re-derives defaults from the harness settings.
+        resolved = request.resolved or resolve_profile(
+            request.model, profile_source="model_profile"
+        )
+        spec = resolved.spec
+        max_tokens = max(1, min(resolved.max_tokens, request.budget_tokens))
+        environment = dsh_provider_environment(resolved)
         patches = tuple(dict.fromkeys((*self._settings.effective_patches, MODEL_ONLY_PATCH)))
-        request_timeout = model.config.get("request_timeout_seconds", 600)
-        timeout = float(request_timeout) if isinstance(request_timeout, (int, float)) else 600.0
-        thinking_disabled = model.config.get("thinking_type") == "disabled"
         return DshRuntimeConfig(
             profile=self._settings.profile,
             patches=patches,
             dsh_home=self._settings.dsh_home,
             workspace=self._settings.workspace,
-            provider=provider,
-            model=_text(model.config.get("model"), self._settings.model),
-            reasoning_effort=None
-            if thinking_disabled
-            else _optional(model.config.get("reasoning_effort")),
+            provider=spec.dsh_provider,
+            model=resolved.model,
+            reasoning_effort=resolved.runtime_reasoning_effort,
             max_tokens=max_tokens,
             env=environment,
+            api_format=resolved.format,
+            base_url=resolved.base_url,
+            api_key=resolved.api_key,
             initialize_timeout_seconds=self._settings.initialize_timeout_seconds,
-            request_timeout_seconds=min(request.timeout_seconds, max(1.0, timeout)),
+            request_timeout_seconds=min(
+                request.timeout_seconds, max(1.0, resolved.request_timeout_seconds)
+            ),
             shutdown_timeout_seconds=self._settings.shutdown_timeout_seconds,
         )
-
-    def _provider_environment(
-        self,
-        model: ConfigurationRecord,
-        provider: str,
-    ) -> dict[str, str]:
-        api_key = model.secrets.get("api_key")
-        base_url = model.config.get("base_url")
-        environment: dict[str, str] = {}
-        if isinstance(api_key, str) and api_key:
-            if provider == "anthropic":
-                environment["ANTHROPIC_API_KEY"] = api_key
-            else:
-                environment["OPENAI_API_KEY"] = api_key
-        if isinstance(base_url, str) and base_url:
-            if provider == "anthropic":
-                environment["ANTHROPIC_BASE_URL"] = base_url
-            else:
-                environment["OPENAI_BASE_URL"] = base_url
-        return environment
 
 
 class DeterministicReporterRunner:

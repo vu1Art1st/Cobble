@@ -11,6 +11,7 @@ from cobble.components.challenge_flags import ChallengeFlagService
 from cobble.components.configuration import ConfigurationService
 from cobble.components.evidence_catalog import EvidenceCatalog
 from cobble.components.harness_control import HarnessControl
+from cobble.components.model_resolution_service import ModelResolutionService
 from cobble.components.projects import ProjectChallengeService
 from cobble.components.reports import ReportService
 from cobble.components.task_catalog import TaskCatalog
@@ -20,8 +21,8 @@ from cobble.components.task_recovery import TaskRecoveryCoordinator
 from cobble.components.tool_review import ToolReview
 from cobble.components.workbench import WorkbenchService
 from cobble.components.workbench_events import WorkbenchEventLog
-from cobble.components.workbench_sessions import WorkbenchSessionService
 from cobble.components.workbench_graph import WorkbenchGraphService
+from cobble.components.workbench_sessions import WorkbenchSessionService
 from cobble.components.workspace_settings import WorkspaceSettingsService
 from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
@@ -231,6 +232,13 @@ def get_configuration_service(request: Request) -> ConfigurationService:
     """Return the versioned backend configuration service."""
 
     service: ConfigurationService = request.app.state.configuration_service
+    return service
+
+
+def get_model_resolution_service(request: Request) -> ModelResolutionService:
+    """Return the layered model resolution service."""
+
+    service: ModelResolutionService = request.app.state.model_resolution_service
     return service
 
 

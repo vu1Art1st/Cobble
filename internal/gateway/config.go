@@ -24,7 +24,8 @@ type Config struct {
 	ResponseHeaderTimeout time.Duration // max wait for provider response headers
 	StreamIdleTimeout     time.Duration // max gap between SSE lines
 	AuditPath             string        // JSONL model transcript path; empty disables
-	Stream                bool          // use SSE chat completions when true
+	Stream                bool          // use SSE when true
+	Format                string        // openai | anthropic | openai-responses
 }
 
 // Defaults tuned for the contest box and the 90-minute round.
@@ -66,6 +67,7 @@ func ConfigFromEnv() Config {
 	if v := strings.TrimSpace(os.Getenv("COBBLE_MODEL_STREAM")); v != "" {
 		cfg.Stream = v != "0" && !strings.EqualFold(v, "false")
 	}
+	cfg.Format = strings.ToLower(strings.TrimSpace(os.Getenv("COBBLE_MODEL_FORMAT")))
 	return cfg
 }
 
@@ -111,6 +113,9 @@ func (c Config) withDefaults() Config {
 	if c.StreamIdleTimeout <= 0 {
 		c.StreamIdleTimeout = DefaultStreamIdleTimeout
 	}
+	if c.Format == "" {
+		c.Format = "openai"
+	}
 	return c
 }
 
@@ -126,6 +131,11 @@ func (c Config) Validate() (Config, error) {
 	}
 	if u.Scheme != "http" && u.Scheme != "https" {
 		return c, fmt.Errorf("gateway: base URL scheme must be http or https")
+	}
+	switch c.Format {
+	case "openai", "anthropic", "openai-responses":
+	default:
+		return c, fmt.Errorf("gateway: unsupported model format %q", c.Format)
 	}
 	// Keep a reverse-proxy/API prefix such as /tokenplan/v1, but normalize
 	// the trailing slash so Chat can append /chat/completions exactly once.
