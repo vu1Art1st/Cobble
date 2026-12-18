@@ -33,7 +33,7 @@
 | 配置 P0 · 密钥语义 | 只写、只回脱敏、不回填 | **已实现** | 前端按已配置/未配置区分占位符并提示尾号；后端仍不返回密钥 |
 | 配置 P0 · 任务详情 Tab | 概览/对话/意图/证据/报告 + `can_*` 门控 | **已实现** | 任务列表可打开详情面板；控制按钮复用后端 `can_*` 标志；意图页显式标注“非双图事实源” |
 | 配置 P0 · 对话 Markdown + 工具卡 | Markdown 渲染、工具调用卡片 | **已实现** | 无依赖安全 Markdown 组件；对话消息按 Markdown 渲染；按 `toolRunIds` 展示工具卡并可跳转到工具页 |
-| 双图 M1 | v16 schema、Go API、BFF 图路由、hint 写入口、前端图视图 | **未开始** | 下一波次（W2） |
+| 双图 M1 | v16 schema、Go API、BFF 图路由、hint 写入口、前端图视图 | **已实现** | `internal/blackboard/graph.go`（v16、边校验、hint/asset/anchor、`GraphSnapshot`）、`cobble graph export`/`wb-graph`/`wb-hint-add`；BFF `GET /api/v1/workbench/graph` 与 `POST /api/v1/workbench/hints`；前端“图谱”路由（分层 SVG + 检视器 + 提示表单）；reason/recovery/bootstrap prompt 注入 Hints/Graph；测试见 `internal/blackboard/graph_test.go`、`control-plane/tests/test_workbench_graph.py`、`internal/state/orchestrator_test.go` |
 | 配置 P1 | 模型字段补齐（format/thinking/request timeout/限速/代理/is_default/scope）、模型发现、分层覆盖、工具 Schema 表格、滚动三件套 | **未开始** | 下一波次（W3） |
 | 命名 P4–P8 | harness 目录/profile、npm scope、env 别名、DB 复制迁移、提示词/文档收尾 | **未开始** | 按 W2–W4 推进；旧 DB 与旧 profile 不删除 |
 | DSH 基座 | 不迁基座、不 fork、只读镜像 | **决策已落** | ADR-0033；无代码变更 |
@@ -51,6 +51,6 @@
 
 - 命名 P4–P8 未做：harness 目录/profile/patch、npm scope 与 lockfile、control-plane env 别名层、DB 文件名复制迁移、提示词与操作文档仍在旧命名。当前 `rg -i cairn` 仍会命中这些未迁移面，最终白名单要到 P8 后才能生效。
 - Playwright 5 个脚本尚未替换文本选择器，中文界面下旧断言会失效（P5）。
-- 双图 M1/M2/M3 未开始；BFF `task_intents` 仍作为执行日志保留，未接入任何图视图。
+- 双图 M2/M3 未开始；BFF `task_intents` 仍作为执行日志保留，未接入图视图。M1 的图视图暂用分层 SVG 与全量快照，游标分页和交互增强属于 M2。
 - 模型 P1 字段（format/thinking/is_default/限速/代理/scope 表单、模型发现、分层覆盖）未实现。
 - 旧 DB、旧 profile、旧 env 的兼容迁移（P4/P6/P7）未实施；当前不主动删除任何历史数据。

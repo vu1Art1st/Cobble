@@ -1610,3 +1610,45 @@ away from the code.
 | provider timeout / 429 / quota codes | `…::test_a_provider_failure_has_a_stable_code_and_retry_hint` |
 | `POST /workbench/sessions` does not exist | `tests/test_session_creation_absent.py` (3 tests) |
 | migrations 0027/0028/0029 apply and roll back | `tests/test_migrations.py::test_latest_migrations_roll_back_and_reapply` |
+
+## 16. Phase 5 dual graph and configuration health
+
+### 16.1 Dual-graph projection (ADR-0031)
+
+Core is the only writer of graph facts. The BFF exposes a read-only projection:
+
+- `GET /api/v1/workbench/graph?challenge_id=<id>&environment=<production|test>`
+  returns `{ challenge_id, environment, revision, nodes, edges, assets, anchors }`.
+  `revision` is a sha256 over the projected nodes, edges, assets and anchors. The
+  route reads core through `cobble wb-graph`; an unknown challenge or a challenge
+  in another environment is `404 graph.challenge_not_found`.
+- `POST /api/v1/workbench/hints` with `{ challenge_id, content, author? }`
+  (requires `Idempotency-Key`, returns `201`) appends exactly one hint in core.
+  This is the graph API's only write and it creates no edge.
+- Node kinds are existing entities: `goal` from `workbench_challenges`,
+  `intent` from core `intents`, `fact` from core `facts`, `hint` from `hints`,
+  `finding` from `flag_candidates`. A read-only view `v_graph_nodes` projects
+  them.
+- Edges live in `graph_edges` with direction upstream → downstream and relations
+  `spawns`, `derived_from`, `yields`, `proves`, `supports`, `contradicts`,
+  `depends_on`. Core validates the relation endpoint matrix, node existence and
+  no self-loop at write time. `evidence_edges` is a different axis and is not
+  merged.
+- The BFF `task_intents` table is an execution log, **not** a graph source.
+- The core CLI also exposes `cobble graph export --challenge <id> --format json`
+  and `cobble graph hint-add --challenge <id> --content <text>`.
+
+Tests: `internal/blackboard/graph_test.go`, `control-plane/tests/test_workbench_graph.py`,
+and `internal/state/orchestrator_test.go::TestHintsAndGraphContextAreInjectedIntoReasonPrompt`.
+
+### 16.2 Configuration health and probe echo
+
+- `ModelProfileResponse` and `McpServerResponse` now include `status`
+  (`unknown|healthy|degraded|failing`), `last_error`, `checked_at` and
+  `latency_ms`, read from the latest `configuration_health_checks` row.
+- `GET /api/v1/workbench/model-profiles/{id}/health` and
+  `GET /api/v1/workbench/mcp-servers/{id}/health` return the same four-state
+  health document.
+- `POST /api/v1/workbench/model-profiles/{id}/test` returns `details` with
+  `latency_ms`, `reply`, `model`, `models` and `effective` (`model`,
+  `max_tokens`, `reasoning_effort`).

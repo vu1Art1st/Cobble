@@ -1,0 +1,157 @@
+package blackboard
+
+import (
+	"errors"
+	"fmt"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func seedGraphChallenge(t *testing.T, b *Blackboard, id, externalID string) {
+	t.Helper()
+	now := WorkbenchNow()
+	if err := b.InsertProject(Project{
+		ID: "prj_graph", Name: "Graph project", Status: "active", Environment: "production",
+		Source: "local", SourceID: "src-graph", SourceHash: strings.Repeat("a", 64),
+		ProjectionVersion: "1", Revision: 1, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		// Reuse the project when two challenges are seeded.
+		if _, found, getErr := b.GetProject("prj_graph"); getErr != nil || !found {
+			t.Fatal(err)
+		}
+	}
+	if err := b.InsertWorkbenchChallenge(WorkbenchChallenge{
+		ID: id, ProjectID: "prj_graph", Environment: "production", Source: "local",
+		ExternalID: externalID, Title: "Graph challenge", Description: "reach the goal",
+		Status: "unseen", SourceID: "src-" + id, SourceHash: strings.Repeat("b", 64),
+		ProjectionVersion: "1", Revision: 1, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestGraphAutoEdgesHintsAssetsAndAnchors(t *testing.T) {
+	b, err := Open(filepath.Join(t.TempDir(), "graph.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	runtimePID := "platform-chal-1"
+	seedGraphChallenge(t, b, "chal_graph", runtimePID)
+	if err := b.UpsertChallenge(Challenge{PID: runtimePID, Title: "runtime", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	intentID, err := b.AddChallengeIntent(runtimePID, "explore", "run_tool", `{"tool":"file"}`, "identify the binary")
+	if err != nil {
+		t.Fatal(err)
+	}
+	factID, err := b.AddFactReturningID(runtimePID, "ELF64 binary", fmt.Sprintf("intent#%d", intentID), 0.9)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hint, err := b.AddHint("chal_graph", "look at the strings output", "operator")
+	if err != nil || hint.ID == 0 {
+		t.Fatalf("hint=%+v err=%v", hint, err)
+	}
+	asset, err := b.UpsertAsset("chal_graph", "file", "sha256:abc", "attachment.bin", `{"size":10}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	again, err := b.UpsertAsset("chal_graph", "file", "sha256:abc", "renamed.bin", `{"size":10}`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if again.ID != asset.ID || again.Label != "renamed.bin" || again.IdentityKey != "sha256:abc" {
+		t.Fatalf("asset dedup failed: first=%+v again=%+v", asset, again)
+	}
+	if err := b.AnchorAsset(asset.ID, "fact", fmt.Sprintf("%d", factID)); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := b.ExportGraph("chal_graph")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if snapshot.ChallengeID != "chal_graph" || snapshot.Revision == "" {
+		t.Fatalf("unexpected snapshot header: %+v", snapshot)
+	}
+	kinds := map[string]int{}
+	for _, node := range snapshot.Nodes {
+		kinds[node.Kind]++
+	}
+	for _, kind := range []string{"goal", "intent", "fact", "hint"} {
+		if kinds[kind] == 0 {
+			t.Fatalf("missing node kind %s: %+v", kind, kinds)
+		}
+	}
+	relations := map[string]bool{}
+	for _, edge := range snapshot.Edges {
+		relations[edge.Rel] = true
+	}
+	for _, rel := range []string{"spawns", "derived_from", "yields"} {
+		if !relations[rel] {
+			t.Fatalf("missing edge relation %s: %+v", rel, snapshot.Edges)
+		}
+	}
+	if len(snapshot.Assets) != 1 || len(snapshot.Anchors) != 1 {
+		t.Fatalf("assets=%+v anchors=%+v", snapshot.Assets, snapshot.Anchors)
+	}
+	if snapshot.Anchors[0].NodeKind != "fact" {
+		t.Fatalf("unexpected anchor: %+v", snapshot.Anchors[0])
+	}
+}
+
+func TestGraphEdgeValidationRejectsIllegalEdges(t *testing.T) {
+	b, err := Open(filepath.Join(t.TempDir(), "graph-errors.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	seedGraphChallenge(t, b, "chal_a", "")
+	seedGraphChallenge(t, b, "chal_b", "")
+	intentA, err := b.AddChallengeIntent("chal_a", "explore", "run_tool", "{}", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	intentB, err := b.AddChallengeIntent("chal_b", "explore", "run_tool", "{}", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.AddEdge(GraphEdgeInput{
+		ChallengeID: "chal_a", SrcKind: "intent", SrcID: fmt.Sprint(intentA),
+		Rel: "spawns", DstKind: "intent", DstID: fmt.Sprint(intentB),
+	}); !errors.Is(err, ErrGraphInvalidEdge) {
+		t.Fatalf("illegal relation accepted: %v", err)
+	}
+	if _, err := b.AddEdge(GraphEdgeInput{
+		ChallengeID: "chal_a", SrcKind: "goal", SrcID: "chal_b",
+		Rel: "spawns", DstKind: "intent", DstID: fmt.Sprint(intentA),
+	}); !errors.Is(err, ErrGraphNodeMissing) {
+		t.Fatalf("cross-challenge goal accepted: %v", err)
+	}
+	if _, err := b.AddEdge(GraphEdgeInput{
+		ChallengeID: "chal_a", SrcKind: "intent", SrcID: fmt.Sprint(intentA),
+		Rel: "depends_on", DstKind: "intent", DstID: fmt.Sprint(intentA),
+	}); !errors.Is(err, ErrGraphInvalidEdge) {
+		t.Fatalf("self-loop accepted: %v", err)
+	}
+	if _, err := b.AddHint("chal_missing", "hello", ""); !errors.Is(err, ErrGraphUnknownChallenge) {
+		t.Fatalf("hint on unknown challenge accepted: %v", err)
+	}
+}
+
+func TestGraphHintsResolveRuntimePID(t *testing.T) {
+	b, err := Open(filepath.Join(t.TempDir(), "graph-hints.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	seedGraphChallenge(t, b, "chal_runtime", "pid-42")
+	if _, err := b.AddHint("chal_runtime", "consider the footer", "operator"); err != nil {
+		t.Fatal(err)
+	}
+	hints, err := b.ListHints("pid-42", 10)
+	if err != nil || len(hints) != 1 || hints[0].Content != "consider the footer" {
+		t.Fatalf("hints=%+v err=%v", hints, err)
+	}
+}

@@ -21,6 +21,7 @@ from cobble.components.tool_review import ToolReview
 from cobble.components.workbench import WorkbenchService
 from cobble.components.workbench_events import WorkbenchEventLog
 from cobble.components.workbench_sessions import WorkbenchSessionService
+from cobble.components.workbench_graph import WorkbenchGraphService
 from cobble.components.workspace_settings import WorkspaceSettingsService
 from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
@@ -76,6 +77,13 @@ def get_challenge_flag_service(request: Request) -> ChallengeFlagService:
     """Return the read-only view of core's flag ledger."""
 
     service: ChallengeFlagService = request.app.state.challenge_flag_service
+    return service
+
+
+def get_workbench_graph_service(request: Request) -> WorkbenchGraphService:
+    """Return the read-only dual-graph projection service."""
+
+    service: WorkbenchGraphService = request.app.state.workbench_graph_service
     return service
 
 

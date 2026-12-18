@@ -36,6 +36,7 @@ export const zh = {
   "nav.conversations": "对话",
   "nav.tasks": "任务",
   "nav.challenges": "题目",
+  "nav.graph": "图谱",
   "nav.reports": "报告",
   "nav.evidence": "证据",
   "nav.tools": "工具",
@@ -470,6 +471,46 @@ export const zh = {
   "challenges.platformAnswered": "平台对候选 #{id} 的回答：{status}，分值 {score}。",
   "challenges.importKey": "导入",
   "challenges.projectOption": "{name} · {environment}",
+  "graph.title": "图谱",
+  "graph.description": "题目探索图与题内资产图的只读投影；提示是唯一的人工写入通道。",
+  "graph.challenge": "题目",
+  "graph.selectChallenge": "选择图谱题目",
+  "graph.noChallenge": "当前环境没有题目，无法显示图谱。",
+  "graph.noChallengeDetail": "先在题目页导入或创建一个题目。",
+  "graph.revision": "修订 {revision}",
+  "graph.nodeCount": "{count} 个节点",
+  "graph.edgeCount": "{count} 条边",
+  "graph.assetCount": "{count} 个资产",
+  "graph.loading": "正在载入图谱…",
+  "graph.loadFailed": "图谱读取失败。",
+  "graph.empty": "该题目还没有图谱节点。",
+  "graph.emptyDetail": "运行分析并产生意图或事实后，图谱会从当前时刻开始生长。",
+  "graph.svgAria": "题目图谱",
+  "graph.inspector.title": "节点详情",
+  "graph.inspector.empty": "点击左侧节点查看内容与锚定资产。",
+  "graph.inspector.kind": "类型",
+  "graph.inspector.nodeId": "节点 ID",
+  "graph.inspector.state": "状态",
+  "graph.inspector.source": "来源",
+  "graph.inspector.confidence": "置信度",
+  "graph.inspector.content": "内容",
+  "graph.inspector.assets": "锚定资产",
+  "graph.inspector.noAssets": "该节点没有锚定资产。",
+  "graph.inspector.assetKind": "资产类型",
+  "graph.inspector.identity": "身份标识",
+  "graph.inspector.assetLabel": "标签",
+  "graph.inspector.notSelected": "未选择",
+  "graph.hint.title": "人工提示",
+  "graph.hint.description": "提示会在下一次规划/执行时注入，不会打断当前轮次；它只追加提示，不创建边。",
+  "graph.hint.content": "提示内容",
+  "graph.hint.contentAria": "提示内容",
+  "graph.hint.author": "作者",
+  "graph.hint.placeholder": "例如：检查提交按钮的校验逻辑",
+  "graph.hint.submit": "发送提示",
+  "graph.hint.submitting": "正在发送…",
+  "graph.hint.sent": "提示已记录。",
+  "graph.hint.failed": "提示写入失败。",
+  "graph.hint.required": "提示内容不能为空。",
 
   // Models
   "models.title": "模型配置",
@@ -852,6 +893,18 @@ export const zh = {
   "enum.supports": "支持",
   "enum.contradicts": "矛盾",
   "enum.depends_on": "依赖"
+  ,"enum.goal": "目标"
+  ,"enum.intent": "方向"
+  ,"enum.fact": "事实"
+  ,"enum.hint": "提示"
+  ,"enum.finding": "结论候选"
+  ,"enum.attachment": "附件"
+  ,"enum.file": "文件"
+  ,"enum.binary": "二进制"
+  ,"enum.endpoint": "端点"
+  ,"enum.service": "服务"
+  ,"enum.credential": "凭据"
+  ,"enum.artifact": "产物"
 } as const;
 
 export type MessageKey = keyof typeof zh;

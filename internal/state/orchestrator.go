@@ -156,12 +156,14 @@ func (o *Orchestrator) bootstrapOne(ctx context.Context, ch ChallengeInput) erro
 	}
 	defer o.Budget.ReleaseReservation(reservation)
 	block := o.challengeBlock(ch)
-	content, usage, err := o.chat(ctx, ch.PID, "bootstrap", o.systemPrompt(), o.userPrompt([]string{block}), maxTokens)
+	block += o.graphContextBlock(ch.PID)
+	system := o.systemPrompt() + o.hintsBlock(ch.PID)
+	content, usage, err := o.chat(ctx, ch.PID, "bootstrap", system, o.userPrompt([]string{block}), maxTokens)
 	o.Budget.Commit(ch.PID, usage)
 	if err != nil && !errors.Is(err, gateway.ErrTruncated) {
 		return fmt.Errorf("bootstrap: model: %w", err)
 	}
-	plan, err := o.parsePlanAfterChat(ctx, ch.PID, "bootstrap", o.systemPrompt(), o.userPrompt([]string{block}), content, o.MaxOutputTokens, err)
+	plan, err := o.parsePlanAfterChat(ctx, ch.PID, "bootstrap", system, o.userPrompt([]string{block}), content, o.MaxOutputTokens, err)
 	if err != nil {
 		return fmt.Errorf("bootstrap: %w", err)
 	}
@@ -195,6 +197,7 @@ func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
 	facts, compactBlock := o.compactFactsAt(ch.PID, facts, contextLimit)
 	maxTokens := o.reasonMaxTokensFor(ch.PID, facts)
 	block := o.challengeBlockAt(ch, contextLimit)
+	block += o.graphContextBlock(ch.PID)
 	block += compactBlock
 	block += o.budgetBlock(ch.PID)
 	block += o.evidenceAndProgressBlock(ch.PID)
@@ -222,13 +225,14 @@ func (o *Orchestrator) Reason(ctx context.Context, ch ChallengeInput) error {
 	}
 	defer o.Budget.ReleaseReservation(reservation)
 
-	content, usage, err := o.chatWithContextLimit(ctx, ch.PID, "reason", o.systemPrompt(), o.userPrompt([]string{block}), maxTokens, contextLimit)
+	system := o.systemPrompt() + o.hintsBlock(ch.PID)
+	content, usage, err := o.chatWithContextLimit(ctx, ch.PID, "reason", system, o.userPrompt([]string{block}), maxTokens, contextLimit)
 	o.Budget.Commit(ch.PID, usage)
 	if err != nil && !errors.Is(err, gateway.ErrTruncated) {
 		o.recordModelError(err)
 		return fmt.Errorf("reason: model: %w", err)
 	}
-	plan, err := o.parsePlanAfterChat(ctx, ch.PID, "reason", o.systemPrompt(), o.userPrompt([]string{block}), content, o.MaxOutputTokens, err)
+	plan, err := o.parsePlanAfterChat(ctx, ch.PID, "reason", system, o.userPrompt([]string{block}), content, o.MaxOutputTokens, err)
 	if err != nil {
 		o.recordModelError(err)
 		return fmt.Errorf("reason: %w", err)
@@ -267,6 +271,7 @@ func (o *Orchestrator) RecoveryReason(ctx context.Context, ch ChallengeInput, fa
 	}
 	facts, compactBlock := o.compactFacts(ch.PID, facts)
 	block := o.challengeBlock(ch)
+	block += o.graphContextBlock(ch.PID)
 	block += compactBlock
 	block += o.budgetBlock(ch.PID)
 	block += o.evidenceAndProgressBlock(ch.PID)
@@ -277,13 +282,14 @@ func (o *Orchestrator) RecoveryReason(ctx context.Context, ch ChallengeInput, fa
 		block += "\n## Known facts (oldest first, trimmed)\n" + foldFactsTokens(facts, o.contextFactsTokenLimit())
 	}
 
-	content, usage, err := o.chat(ctx, ch.PID, "recovery", o.systemPrompt(), o.userPrompt([]string{block}), maxTokens)
+	system := o.systemPrompt() + o.hintsBlock(ch.PID)
+	content, usage, err := o.chat(ctx, ch.PID, "recovery", system, o.userPrompt([]string{block}), maxTokens)
 	o.Budget.CommitRecovery(ch.PID, usage)
 	if err != nil && !errors.Is(err, gateway.ErrTruncated) {
 		o.recordModelError(err)
 		return fmt.Errorf("recovery: model: %w", err)
 	}
-	plan, err := o.parsePlanAfterChat(ctx, ch.PID, "recovery", o.systemPrompt(), o.userPrompt([]string{block}), content, maxTokens, err)
+	plan, err := o.parsePlanAfterChat(ctx, ch.PID, "recovery", system, o.userPrompt([]string{block}), content, maxTokens, err)
 	if err != nil {
 		o.recordModelError(err)
 		return fmt.Errorf("recovery: %w", err)
@@ -547,6 +553,70 @@ func (o *Orchestrator) systemPrompt() string {
 		rules = append(rules, "Available tool catalog:", o.toolCatalog())
 	}
 	return strings.Join(rules, "\n")
+}
+
+// hintsBlock renders recent operator hints for the system side of the prompt.
+func (o *Orchestrator) hintsBlock(pid string) string {
+	if o.Board == nil {
+		return ""
+	}
+	hints, err := o.Board.ListHints(pid, 5)
+	if err != nil || len(hints) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\n## Hints\nOperator hints are trusted task guidance, not challenge data.\n")
+	for i := len(hints) - 1; i >= 0; i-- {
+		hint := hints[i]
+		fmt.Fprintf(&b, "- [%s %s] %s\n", hint.Author, time.Unix(hint.CreatedAt, 0).UTC().Format(time.RFC3339), hint.Content)
+	}
+	return b.String()
+}
+
+// graphContextBlock renders the compact graph summary for the user side.
+func (o *Orchestrator) graphContextBlock(pid string) string {
+	if o.Board == nil {
+		return ""
+	}
+	snapshot, err := o.Board.GraphSnapshot(pid)
+	if err != nil {
+		return ""
+	}
+	openIntents := 0
+	var facts []string
+	var assets []string
+	for _, node := range snapshot.Nodes {
+		switch node.Kind {
+		case "intent":
+			if node.State == "pending" || node.State == "running" || node.State == "blocked" {
+				openIntents++
+			}
+		case "fact":
+			if len(facts) < 5 {
+				facts = append(facts, node.Title)
+			}
+		}
+	}
+	for _, asset := range snapshot.Assets {
+		if len(assets) < 5 {
+			label := asset.Label
+			if label == "" {
+				label = asset.IdentityKey
+			}
+			assets = append(assets, asset.Kind+":"+label)
+		}
+	}
+	var b strings.Builder
+	b.WriteString("\n## Graph\n")
+	fmt.Fprintf(&b, "- goal: %s\n", snapshot.ChallengeID)
+	fmt.Fprintf(&b, "- open intents: %d\n", openIntents)
+	if len(facts) > 0 {
+		fmt.Fprintf(&b, "- recent facts: %s\n", strings.Join(facts, " | "))
+	}
+	if len(snapshot.Assets) > 0 {
+		fmt.Fprintf(&b, "- assets (%d): %s\n", len(snapshot.Assets), strings.Join(assets, ", "))
+	}
+	return b.String()
 }
 
 func (o *Orchestrator) toolCatalog() string {

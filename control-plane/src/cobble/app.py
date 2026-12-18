@@ -38,6 +38,7 @@ from cobble.api.routers.tool_review import router as tool_review_router
 from cobble.api.routers.turns import router as turns_router
 from cobble.api.routers.usage import router as usage_router
 from cobble.api.routers.workbench import router as workbench_router
+from cobble.api.routers.workbench_graph import router as workbench_graph_router
 from cobble.api.routers.workspace_settings import router as workspace_settings_router
 from cobble.audit.exporter import AuditExporter
 from cobble.components.agent_orchestrator import AgentOrchestrator
@@ -66,6 +67,7 @@ from cobble.components.workbench import WorkbenchService
 from cobble.components.workbench_core_events import CoreEventProjector
 from cobble.components.workbench_events import WorkbenchEventLog
 from cobble.components.workbench_sessions import WorkbenchSessionService
+from cobble.components.workbench_graph import WorkbenchGraphService
 from cobble.components.workspace_settings import WorkspaceSettingsService
 from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
@@ -349,6 +351,7 @@ def create_app(
         core=core_client,
         challenges=project_challenge_repository,
     )
+    workbench_graph_service = WorkbenchGraphService(core=core_client)
     core_secret_client = CoreSecretClient.from_environment()
     configuration_service = ConfigurationService(
         database,
@@ -474,6 +477,7 @@ def create_app(
     application.state.usage_ledger_repository = usage_ledger_repository
     application.state.agent_orchestrator = agent_orchestrator
     application.state.workbench_service = workbench_service
+    application.state.workbench_graph_service = workbench_graph_service
     application.state.workbench_event_log = workbench_event_log
     application.state.idempotency_service = idempotency_service
     application.state.project_challenge_service = project_challenge_service
@@ -508,6 +512,7 @@ def create_app(
     application.include_router(harness_diagnostics_router)
     application.include_router(usage_router)
     application.include_router(workbench_router)
+    application.include_router(workbench_graph_router)
     application.include_router(projects_router)
     application.include_router(events_router)
     application.include_router(configuration_router)

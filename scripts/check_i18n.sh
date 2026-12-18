@@ -7,8 +7,14 @@ set -eu
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT/frontend/src"
 
+RG="$ROOT/tools/bin/rg"
+if [ ! -x "$RG" ]; then
+  RG=rg
+fi
+
 bad=0
 while IFS= read -r file; do
+  [ -n "$file" ] || continue
   case "$file" in
     ./i18n/zh.ts|./i18n/errors.ts) continue ;;
     *.test.ts|*.test.tsx|*fixtures*.ts|*fixtures*.tsx) continue ;;
@@ -16,7 +22,7 @@ while IFS= read -r file; do
   printf 'i18n gate: bare Chinese outside the catalog: %s\n' "$file" >&2
   bad=1
 done <<EOF
-$(grep -rlP '[\x{4e00}-\x{9fff}]' --include='*.ts' --include='*.tsx' . || true)
+$("$RG" -l --pcre2 '[\x{4e00}-\x{9fff}]' -g '*.ts' -g '*.tsx' . 2>/dev/null || true)
 EOF
 
 if [ "$bad" -ne 0 ]; then

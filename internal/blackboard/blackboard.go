@@ -272,7 +272,10 @@ func (b *Blackboard) migrate() error {
 		if err := b.migrateV14(); err != nil {
 			return err
 		}
-		return b.migrateV15()
+		if err := b.migrateV15(); err != nil {
+			return err
+		}
+		return b.migrateV16()
 	}
 
 	// Bring the DB to v1 shape (no-op for existing v1 databases).
@@ -374,7 +377,10 @@ func (b *Blackboard) migrate() error {
 	if err := b.migrateV14(); err != nil {
 		return err
 	}
-	return b.migrateV15()
+	if err := b.migrateV15(); err != nil {
+		return err
+	}
+	return b.migrateV16()
 }
 
 func (b *Blackboard) migrateV5() error {
@@ -744,8 +750,18 @@ func (b *Blackboard) AddChallengeIntentDAG(challengeID string, generation int, d
 		return 0, err
 	}
 	if rationale != "" && challengeID != "" {
-		if _, err := b.db.Exec(`INSERT INTO facts(challenge_id, content, source, confidence, created_at) VALUES(?, ?, ?, 0.9, ?)`,
-			challengeID, "intent#"+fmt.Sprint(id)+" rationale: "+rationale, "model", now); err != nil {
+		factResult, err := b.db.Exec(`INSERT INTO facts(challenge_id, content, source, confidence, created_at) VALUES(?, ?, ?, 0.9, ?)`,
+			challengeID, "intent#"+fmt.Sprint(id)+" rationale: "+rationale, "model", now)
+		if err != nil {
+			return id, err
+		}
+		if factID, err := factResult.LastInsertId(); err == nil && factID > 0 {
+			if err := b.autoGraphIntent(challengeID, id, factID); err != nil {
+				return id, err
+			}
+		}
+	} else if challengeID != "" {
+		if err := b.autoGraphIntent(challengeID, id, 0); err != nil {
 			return id, err
 		}
 	}
@@ -1184,7 +1200,14 @@ func (b *Blackboard) AddFactReturningID(challengeID, content, source string, con
 	if err != nil {
 		return 0, err
 	}
-	return res.LastInsertId()
+	id, err := res.LastInsertId()
+	if err != nil {
+		return 0, err
+	}
+	if err := b.autoGraphFact(challengeID, source, id); err != nil {
+		return id, err
+	}
+	return id, nil
 }
 
 // ListFacts returns the newest facts for one challenge (id ascending).

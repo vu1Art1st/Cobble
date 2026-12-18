@@ -1,4 +1,4 @@
-export type Route="overview"|"conversations"|"tasks"|"challenges"|"reports"|"evidence"|"tools"|"models"|"mcp"|"agents"|"settings";
+export type Route="overview"|"conversations"|"tasks"|"challenges"|"graph"|"reports"|"evidence"|"tools"|"models"|"mcp"|"agents"|"settings";
 export interface Project{id:string;name:string;description:string;status:string;environment:"production"|"test";revision:number;createdAt:string;updatedAt:string}
 export interface Session{id:string;title:string;projectId:string;challengeId:string;caseId:string;taskId:string;updatedAt:string;status:string;model:string;agent:string;tokens:number|null;turnCount:number;lastTurnStatus:string|null;lastFinishReason:string|null;titleIsOperatorSet:boolean}
 /** The runtime's own accounting for one turn, as persisted on the turn row. */

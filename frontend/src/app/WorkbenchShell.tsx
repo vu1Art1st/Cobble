@@ -1,4 +1,4 @@
-import {Activity,Bot,BrainCircuit,CircleGauge,Database,FileText,ListChecks,Menu,MessageSquare,Network,Plus,Search,Settings,ShieldCheck,Wrench,X} from "lucide-react";
+import {Activity,Bot,BrainCircuit,CircleGauge,Database,FileText,GitBranch,ListChecks,Menu,MessageSquare,Network,Plus,Search,Settings,ShieldCheck,Wrench,X} from "lucide-react";
 import {useState,type ReactNode} from "react";
 import {apiSource} from "@/lib/workbench-api";import type {Route,WorkbenchData} from "@/lib/workbench-types";import {cn} from "@/lib/utils";import {Button} from "@/components/ui/Button";import {Status} from "@/components/workbench/Primitives";
 import {t} from "@/i18n";
@@ -7,6 +7,7 @@ const navigation:Array<{route:Route;label:string;icon:typeof CircleGauge;group:"
  {route:"conversations",label:t("nav.conversations"),icon:MessageSquare,group:"workspace"},
  {route:"tasks",label:t("nav.tasks"),icon:ListChecks,group:"workspace"},
  {route:"challenges",label:t("nav.challenges"),icon:ShieldCheck,group:"workspace"},
+ {route:"graph",label:t("nav.graph"),icon:GitBranch,group:"workspace"},
  {route:"reports",label:t("nav.reports"),icon:FileText,group:"workspace"},
  {route:"evidence",label:t("nav.evidence"),icon:Database,group:"workspace"},
  {route:"tools",label:t("nav.tools"),icon:Wrench,group:"capabilities"},

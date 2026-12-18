@@ -175,8 +175,15 @@ func main() {
 		}
 
 	case "wb-status", "wb-export", "wb-import", "wb-rebuild", "wb-apply", "wb-events", "wb-candidates",
-		"wb-candidate-create", "wb-candidate-ground", "wb-candidate-reject", "wb-submission-create":
+		"wb-candidate-create", "wb-candidate-ground", "wb-candidate-reject", "wb-submission-create",
+		"wb-graph", "wb-hint-add":
 		if err := runWorkbenchCommand(fs, bb); err != nil {
+			writeWorkbenchError(err)
+			os.Exit(1)
+		}
+
+	case "graph":
+		if err := runGraphCommand(fs, bb); err != nil {
 			writeWorkbenchError(err)
 			os.Exit(1)
 		}
@@ -893,6 +900,8 @@ func runWorkbenchCommand(fs *flag.FlagSet, bb *blackboard.Blackboard) error {
 	literal := sub.String("flag", "", "candidate flag literal (wb-candidate-create, wb-submission-create)")
 	body := sub.String("body", "", "candidate derivation note (wb-candidate-create)")
 	reason := sub.String("reason", "", "rejection reason (wb-candidate-reject)")
+	content := sub.String("content", "", "hint content (wb-hint-add, graph hint-add)")
+	author := sub.String("author", "operator", "hint author (wb-hint-add, graph hint-add)")
 	if err := sub.Parse(fs.Args()[1:]); err != nil {
 		return err
 	}
@@ -927,6 +936,20 @@ func runWorkbenchCommand(fs *flag.FlagSet, bb *blackboard.Blackboard) error {
 			return err
 		}
 		return printJSON(ledger)
+
+	case "wb-graph":
+		snapshot, err := bb.ExportGraph(*challenge)
+		if err != nil {
+			return err
+		}
+		return printJSON(snapshot)
+
+	case "wb-hint-add":
+		hint, err := bb.AddHint(*challenge, *content, *author)
+		if err != nil {
+			return err
+		}
+		return printJSON(hint)
 
 	case "wb-candidate-create", "wb-candidate-ground", "wb-candidate-reject", "wb-submission-create":
 		operation := workbench.Operation{
@@ -1125,6 +1148,42 @@ func runMcpCommand(fs *flag.FlagSet) error {
 	return printJSON(response)
 }
 
+// runGraphCommand serves the read-only graph projection and the operator hint
+// write channel. Graph topology itself is written by core only.
+func runGraphCommand(fs *flag.FlagSet, bb *blackboard.Blackboard) error {
+	verb := fs.Arg(0)
+	sub := flag.NewFlagSet("cobble graph "+verb, flag.ContinueOnError)
+	challenge := sub.String("challenge", "", "workbench challenge id")
+	format := sub.String("format", "json", "output format")
+	content := sub.String("content", "", "hint content")
+	author := sub.String("author", "operator", "hint author")
+	if err := sub.Parse(fs.Args()[1:]); err != nil {
+		return err
+	}
+	if strings.TrimSpace(*challenge) == "" {
+		return fmt.Errorf("%w: graph %s requires --challenge", errInvalidInput, verb)
+	}
+	switch verb {
+	case "export":
+		if *format != "json" {
+			return fmt.Errorf("%w: graph export supports --format json", errInvalidInput)
+		}
+		snapshot, err := bb.ExportGraph(*challenge)
+		if err != nil {
+			return err
+		}
+		return printJSON(snapshot)
+	case "hint-add", "add-hint":
+		hint, err := bb.AddHint(*challenge, *content, *author)
+		if err != nil {
+			return err
+		}
+		return printJSON(hint)
+	default:
+		return fmt.Errorf("%w: unknown graph verb %q", errInvalidInput, verb)
+	}
+}
+
 // writeMcpError maps the MCP failure classes onto stable codes.
 func writeMcpError(err error) {
 	code := "mcp.call_failed"
@@ -1186,6 +1245,16 @@ func writeWorkbenchError(err error) {
 		code = "submission_duplicate"
 	case errors.Is(err, workbench.ErrSubmissionUnavailable):
 		code = "submission_provider_unavailable"
+	case errors.Is(err, blackboard.ErrGraphUnknownChallenge):
+		code = "graph_unknown_challenge"
+	case errors.Is(err, blackboard.ErrGraphInvalidEdge):
+		code = "graph_invalid_edge"
+	case errors.Is(err, blackboard.ErrGraphNodeMissing):
+		code = "graph_node_missing"
+	case errors.Is(err, blackboard.ErrGraphInvalidAsset):
+		code = "graph_invalid_asset"
+	case errors.Is(err, errInvalidInput):
+		code = "invalid_input"
 	}
 	envelope := map[string]any{"error": map[string]string{"code": code, "message": err.Error()}}
 	encoder := json.NewEncoder(os.Stderr)

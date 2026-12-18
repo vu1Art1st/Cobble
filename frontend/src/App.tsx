@@ -6,6 +6,7 @@ import {NewConversationDialog} from "@/components/workbench/NewConversationDialo
 import {errorText,workbenchApi} from "@/lib/workbench-api";
 import type {Approval,LeaseObservation,Route} from "@/lib/workbench-types";
 import {ChallengesView} from "@/views/workbench/ChallengesView";
+import {GraphView} from "@/views/workbench/GraphView";
 import {ConversationsView} from "@/views/workbench/ConversationsView";
 import {DashboardView} from "@/views/workbench/DashboardView";
 import {EvidenceBrowser} from "@/views/workbench/EvidenceBrowser";
@@ -18,7 +19,7 @@ import {deleteProfile as deleteModelProfile, listVersions as listModelVersions, 
 import {SettingsView} from "@/views/workbench/SettingsView";
 import type {TaskControlAction} from "@/views/workbench/TasksView";
 import {t} from "@/i18n";
-const routes:Route[]=["overview","conversations","tasks","challenges","reports","evidence","tools","models","mcp","agents","settings"];
+const routes:Route[]=["overview","conversations","tasks","challenges","graph","reports","evidence","tools","models","mcp","agents","settings"];
 function currentRoute():Route{const value=window.location.hash.slice(1).split("/")[0] as Route;return routes.includes(value)?value:"conversations"}
 /** The hash can carry the open Session, so a reload restores the transcript. */
 function currentSession():string{const parts=window.location.hash.slice(1).split("/");return parts[0]==="conversations"&&parts[1]?decodeURIComponent(parts[1]):""}
@@ -84,6 +85,7 @@ export function App():JSX.Element{
   case"overview":page=<DashboardView data={scoped} navigate={navigate} selectSession={selectSession}/>;break;
   case"tasks":page=<TasksView data={scoped} selectSession={selectSession} pending={controlPending} error={controlError} taskControl={async(id:string,action:TaskControlAction)=>{setControlError("");setControlPending(`${id}:${action}`);try{await update(()=>workbenchApi.taskControl(id,action,crypto.randomUUID()))}catch(cause){setControlError(errorText(cause))}finally{setControlPending("")}}}/>;break;
   case"challenges":page=<ChallengesView data={scoped} selectSession={selectSession} newSession={setSessionId} importBundle={workbenchApi.importBundle} getFlagLedger={workbenchApi.getFlagLedger} createCandidate={workbenchApi.createCandidate} groundCandidate={workbenchApi.groundCandidate} rejectCandidate={workbenchApi.rejectCandidate} submitFlag={workbenchApi.submitFlag} reload={async()=>{await refetch()}}/>;break;
+  case"graph":page=<GraphView data={scoped}/>;break;
   case"reports":page=<ReportsView data={scoped} selectedId={reportId} selectReport={setReportId} selectEvidence={selectEvidence} selectSession={selectSession} retryReport={async(id,idempotencyKey)=>update(()=>workbenchApi.retryReport(id,idempotencyKey))} createReport={async(taskId,agentId,title,evidenceIds,idempotencyKey)=>{const task=data.tasks.find(item=>item.id===taskId);if(!task)throw new Error(t("app.taskNotFound"));const report=await workbenchApi.createReport(task.caseId,taskId,agentId,title,evidenceIds,idempotencyKey);await refetch();return report.id}} leaseEvents={leaseEvents}/>;break;
   case"evidence":page=<EvidenceBrowser data={scoped} selectedId={evidenceId} selectEvidence={setEvidenceId} selectSession={selectSession}/>;break;
   case"tools":page=<ToolsView data={scoped} listToolDefinitions={workbenchApi.listToolDefinitions} getMcpTool={workbenchApi.getMcpTool} decideMcpTool={workbenchApi.decideMcpTool} callMcpTool={workbenchApi.callMcpTool} getGlobalAudit={workbenchApi.getGlobalAudit} focusRunId={focusToolRun} onClearFocus={()=>setFocusToolRun("")} onChanged={async()=>{await refetch()}}/>;break;

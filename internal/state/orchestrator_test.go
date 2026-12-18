@@ -258,6 +258,48 @@ func TestSystemPromptStepwiseModeRequiresSingleAction(t *testing.T) {
 	}
 }
 
+func TestHintsAndGraphContextAreInjectedIntoReasonPrompt(t *testing.T) {
+	var system, user string
+	pid := testChallenges[0].PID
+	plan := `{"reasoning":"ok","challenges":[{"pid":"` + pid + `","verdict":"continue","new_intents":[]}]}`
+	model := &fakeModel{planFunc: func(sys, usr string) string {
+		system, user = sys, usr
+		return plan
+	}}
+	o := newTestOrchestrator(t, gateway.NewBudget(100000), model)
+	now := blackboard.WorkbenchNow()
+	if err := o.Board.InsertProject(blackboard.Project{
+		ID: "prj_prompt", Name: "Prompt", Status: "active", Environment: "production",
+		Source: "local", SourceID: "src-prompt", SourceHash: strings.Repeat("a", 64),
+		ProjectionVersion: "1", Revision: 1, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Board.InsertWorkbenchChallenge(blackboard.WorkbenchChallenge{
+		ID: "chal_prompt", ProjectID: "prj_prompt", Environment: "production", Source: "local",
+		ExternalID: pid, Title: "Prompt challenge", Description: "goal", Status: "active",
+		SourceID: "src-chal-prompt", SourceHash: strings.Repeat("b", 64),
+		ProjectionVersion: "1", Revision: 1, CreatedAt: now, UpdatedAt: now,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := o.Board.AddHint("chal_prompt", "operator hint: inspect the footer", "operator"); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Board.AddFact(pid, "graph-visible fact", "model", 0.9); err != nil {
+		t.Fatal(err)
+	}
+	if err := o.Reason(context.Background(), testChallenges[0]); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(system, "## Hints") || !strings.Contains(system, "inspect the footer") {
+		t.Fatalf("hint was not injected on the system side:\n%s", system)
+	}
+	if !strings.Contains(user, "## Graph") || !strings.Contains(user, "graph-visible fact") {
+		t.Fatalf("graph summary was not injected on the user side:\n%s", user)
+	}
+}
+
 func TestRecentObservationBlockIncludesLatestToolResult(t *testing.T) {
 	o := newTestOrchestrator(t, gateway.NewBudget(100000), &fakeModel{})
 	if err := o.Board.UpsertChallenge(blackboard.Challenge{PID: "p1", Title: "p1"}); err != nil {

@@ -102,6 +102,14 @@ def _raise_core_error(code: str, message: str) -> NoReturn:
                 message=message,
                 hint="Configure the contest platform; core reports the platform's own verdict.",
             )
+        case "graph_unknown_challenge":
+            raise ResourceNotFoundError(code="graph.challenge_not_found", message=message)
+        case "graph_invalid_edge":
+            raise InvalidRequestError(code="graph.invalid_edge", message=message)
+        case "graph_node_missing":
+            raise InvalidRequestError(code="graph.node_missing", message=message)
+        case "graph_invalid_asset":
+            raise InvalidRequestError(code="graph.invalid_asset", message=message)
         case _:
             raise StorageError(message, hint=f"cobble core reported {code}")
 
@@ -243,6 +251,28 @@ class CoreProjectChallengeClient(CoreRunner):
                 str(candidate_id),
                 "--flag",
                 flag,
+            ),
+        )
+
+    def graph(self, challenge_id: str) -> dict[str, object]:
+        """Read core's challenge-scoped graph projection (read-only)."""
+
+        return self._run("wb-graph", extra=("--challenge", challenge_id))
+
+    def hint_add(
+        self, *, challenge_id: str, content: str, author: str = "operator"
+    ) -> dict[str, object]:
+        """Append one operator hint in core; hints never create graph edges."""
+
+        return self._run(
+            "wb-hint-add",
+            extra=(
+                "--challenge",
+                challenge_id,
+                "--content",
+                content,
+                "--author",
+                author,
             ),
         )
 

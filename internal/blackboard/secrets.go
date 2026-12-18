@@ -13,7 +13,7 @@ import (
 // the persistence shape.
 
 // currentSchemaVersion is the newest schema this package migrates to.
-const currentSchemaVersion = "15"
+const currentSchemaVersion = "16"
 
 const secretStoreSchema = `
 CREATE TABLE IF NOT EXISTS secrets (
@@ -84,7 +84,7 @@ func (b *Blackboard) migrateV15() error {
 	if _, err := b.db.Exec(secretStoreSchema); err != nil {
 		return fmt.Errorf("migrate v15 secret store: %w", err)
 	}
-	if _, err := b.db.Exec(`UPDATE meta SET value=? WHERE key='schema_version'`, currentSchemaVersion); err != nil {
+	if _, err := b.db.Exec(`UPDATE meta SET value='15' WHERE key='schema_version'`); err != nil {
 		return err
 	}
 	return nil
