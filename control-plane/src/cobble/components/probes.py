@@ -97,6 +97,18 @@ class ModelProfileProbe:
         )
 
     def list_models(self, record: _ConfigurationView) -> tuple[str, ...]:
+        models = self.discover_models(record)
+        expected = _config_text(record, "model")
+        if expected not in models:
+            raise ProbeFailure(
+                code="model.validation_model_not_found",
+                message="Configured model is not present in the provider model list",
+            )
+        return models
+
+    def discover_models(self, record: _ConfigurationView) -> tuple[str, ...]:
+        """List provider models without requiring one configured model to match."""
+
         provider = _config_text(record, "provider")
         base_url = _config_text(record, "base_url")
         api_key = _secret_text(record, "api_key")
@@ -118,12 +130,6 @@ class ModelProfileProbe:
             raise ProbeFailure(
                 code="model.validation_models_empty",
                 message="Provider returned no available models",
-            )
-        expected = _config_text(record, "model")
-        if expected not in models:
-            raise ProbeFailure(
-                code="model.validation_model_not_found",
-                message="Configured model is not present in the provider model list",
             )
         return models
 

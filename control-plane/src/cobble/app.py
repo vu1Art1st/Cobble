@@ -39,6 +39,7 @@ from cobble.api.routers.turns import router as turns_router
 from cobble.api.routers.usage import router as usage_router
 from cobble.api.routers.workbench import router as workbench_router
 from cobble.api.routers.workbench_graph import router as workbench_graph_router
+from cobble.api.routers.model_aliases import router as model_aliases_router
 from cobble.api.routers.workspace_settings import router as workspace_settings_router
 from cobble.audit.exporter import AuditExporter
 from cobble.components.agent_orchestrator import AgentOrchestrator
@@ -516,6 +517,7 @@ def create_app(
     application.include_router(projects_router)
     application.include_router(events_router)
     application.include_router(configuration_router)
+    application.include_router(model_aliases_router)
     application.include_router(mcp_tools_router)
     application.include_router(workspace_settings_router)
     application.include_router(reports_router)

@@ -100,6 +100,41 @@ def test_model_profile_real_probe_credentials_versions_and_audit(
     assert all("super-secret-key" not in str(row["payload_json"]) for row in audit_rows)
 
 
+def test_model_alias_routes_expose_discovery_health_and_probe(
+    settings_store: SettingsStore,
+) -> None:
+    app = create_app(settings_store)
+    with model_server() as base_url, TestClient(app) as client:
+        profile = client.post(
+            "/api/v1/workbench/model-profiles",
+            headers=_headers(),
+            json={
+                "name": "Alias model",
+                "provider": "openai-compatible",
+                "base_url": base_url,
+                "model": "mock-model",
+            },
+        ).json()
+        profile_id = profile["id"]
+        discovered = client.get("/api/v1/models/discover", params={"profile_id": profile_id})
+        ad_hoc = client.get(
+            "/api/v1/models/discover",
+            params={"base_url": base_url, "api_key": "test-key"},
+        )
+        tested = client.post(f"/api/v1/models/{profile_id}/test", headers=_headers())
+        health = client.get(f"/api/v1/models/{profile_id}/health")
+
+    assert discovered.status_code == 200
+    assert discovered.json()["items"] == ["mock-model"]
+    assert ad_hoc.status_code == 200
+    assert ad_hoc.json()["items"] == ["mock-model"]
+    assert tested.status_code == 200
+    assert tested.json()["valid"] is True
+    assert tested.json()["details"]["reply"] == "OK"
+    assert health.status_code == 200
+    assert health.json()["status"] == "healthy"
+
+
 def test_model_profile_default_is_unique_and_deletion_requires_a_new_default(
     settings_store: SettingsStore,
 ) -> None:

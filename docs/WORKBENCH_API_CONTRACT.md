@@ -1665,3 +1665,7 @@ and `internal/state/orchestrator_test.go::TestHintsAndGraphContextAreInjectedInt
   `cooldown_until`.
 - `GET /api/v1/workbench/model-profiles/{id}/models` is the discovery read used
   by the Models page; a probe/test returns latency, reply and effective params.
+- Phase 5 also exposes plan-shaped aliases: `GET /api/v1/models/discover`
+  (`profile_id` or bounded `base_url` + `provider` + `api_key`),
+  `GET /api/v1/models/{id}/models`, `GET /api/v1/models/{id}/health` and
+  `POST /api/v1/models/{id}/test`.
