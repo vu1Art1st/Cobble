@@ -4,6 +4,8 @@ from typing import Literal, Protocol, cast
 
 from pydantic import BaseModel, ConfigDict
 
+from cobble.storage.json_values import JsonObject
+
 ToolDefinitionSource = Literal["native", "mcp"]
 AllowlistStatus = Literal["pending", "approved", "rejected"]
 
@@ -58,6 +60,9 @@ class McpToolDefinitionView(Protocol):
     def schema_sha256(self) -> str: ...
 
     @property
+    def schema(self) -> JsonObject: ...
+
+    @property
     def allowlist_status(self) -> str: ...
 
     @property
@@ -98,6 +103,7 @@ class ToolDefinitionResponse(BaseModel):
     idempotent: bool | None
     arguments_model: str | None
     timeout_ms: int | None
+    input_schema: JsonObject
     description: str
     schema_sha256: str | None
     allowlist_status: AllowlistStatus
@@ -131,6 +137,7 @@ class ToolDefinitionResponse(BaseModel):
             idempotent=definition.idempotent,
             arguments_model=arguments_model,
             timeout_ms=definition.timeout_ms,
+            input_schema=definition.arguments_model.model_json_schema(),
             description="",
             schema_sha256=None,
             allowlist_status="approved",
@@ -153,6 +160,7 @@ class ToolDefinitionResponse(BaseModel):
             idempotent=None,
             arguments_model=None,
             timeout_ms=None,
+            input_schema=dict(record.schema),
             description=record.description,
             schema_sha256=record.schema_sha256,
             allowlist_status=cast("AllowlistStatus", record.allowlist_status),

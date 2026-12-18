@@ -138,3 +138,57 @@ def test_catalog_needs_no_credential_value(settings_store: SettingsStore) -> Non
 
     assert response.status_code == 200
     assert "catalogue-secret" not in response.text
+
+
+def test_tool_definitions_expose_json_schema_for_schema_to_table_rendering(
+    settings_store: SettingsStore,
+) -> None:
+    """Phase 5 2D: native and MCP definitions carry their argument JSON Schema."""
+
+    app = create_app(settings_store)
+    with TestClient(app) as client:
+        native = client.get("/api/v1/tool-definitions", params={"source": "native"})
+        with mcp_http_server() as url:
+            created = client.post(
+                "/api/v1/workbench/mcp-servers",
+                headers=_headers(),
+                json={
+                    "name": "Schema tools",
+                    "transport": "http",
+                    "url": url,
+                    "timeout_seconds": 2,
+                },
+            )
+            discovery = client.post(
+                f"/api/v1/workbench/mcp-servers/{created.json()['id']}/discover",
+                headers=_headers(),
+            )
+            assert discovery.status_code == 200, discovery.text
+        mcp = client.get("/api/v1/tool-definitions", params={"source": "mcp"})
+
+    assert native.status_code == 200
+    native_definitions = native.json()["tool_definitions"]
+    assert native_definitions
+    for entry in native_definitions:
+        schema = entry["input_schema"]
+        assert isinstance(schema, dict)
+        assert schema.get("type") == "object"
+        assert isinstance(schema.get("properties", {}), dict)
+        assert entry["arguments_model"]
+    with_properties = [
+        entry for entry in native_definitions if entry["input_schema"].get("properties")
+    ]
+    assert with_properties, "at least one arguments model should yield typed properties"
+    assert any(
+        isinstance(value, dict) and "type" in value
+        for entry in with_properties
+        for value in entry["input_schema"]["properties"].values()
+    )
+
+    assert mcp.status_code == 200
+    mcp_definitions = mcp.json()["tool_definitions"]
+    assert len(mcp_definitions) == 1
+    schema = mcp_definitions[0]["input_schema"]
+    assert isinstance(schema, dict)
+    assert schema.get("type") == "object"
+    assert schema.get("properties"), "discovered MCP schema must be readable without executing"

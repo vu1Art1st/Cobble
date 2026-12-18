@@ -65,6 +65,7 @@ class McpToolDefinition:
     tool_name: str
     description: str
     schema_sha256: str
+    schema: JsonObject
     allowlist_status: str
     execution_allowed: bool
     approved_by: str | None
@@ -1082,7 +1083,7 @@ class ConfigurationService:
             rows = connection.execute(
                 f"""
                 SELECT id, server_id, revision, tool_name, description, schema_sha256,
-                       allowlist_status, execution_allowed, approved_by, approved_at,
+                       schema_json, allowlist_status, execution_allowed, approved_by, approved_at,
                        rejection_reason, updated_at
                 FROM mcp_tool_definitions
                 {where}
@@ -1584,6 +1585,7 @@ def _tool_definition_from_row(row: sqlite3.Row) -> McpToolDefinition:
         tool_name=str(row["tool_name"]),
         description=str(row["description"]),
         schema_sha256=str(row["schema_sha256"]),
+        schema=_decode_schema_json(str(row["schema_json"])),
         allowlist_status=str(row["allowlist_status"]),
         execution_allowed=bool(row["execution_allowed"]),
         approved_by=None if row["approved_by"] is None else str(row["approved_by"]),
@@ -1596,9 +1598,19 @@ def _tool_definition_from_row(row: sqlite3.Row) -> McpToolDefinition:
 
 
 _TOOL_DEFINITION_COLUMNS = (
-    "id, server_id, revision, tool_name, description, schema_sha256, allowlist_status, "
-    "execution_allowed, approved_by, approved_at, rejection_reason, updated_at"
+    "id, server_id, revision, tool_name, description, schema_sha256, schema_json, "
+    "allowlist_status, execution_allowed, approved_by, approved_at, rejection_reason, updated_at"
 )
+
+
+def _decode_schema_json(value: str) -> JsonObject:
+    try:
+        decoded: object = json.loads(value)
+    except json.JSONDecodeError:
+        return {}
+    if not isinstance(decoded, dict):
+        return {}
+    return cast("JsonObject", decoded)
 
 
 def _read_tool_definition(
