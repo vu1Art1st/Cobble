@@ -1,6 +1,6 @@
 """Versioned ModelProfile, McpServer, and AgentProfile routes."""
 
-from typing import Annotated, cast
+from typing import Annotated, Literal, cast
 
 from fastapi import APIRouter, Depends, Header, Query, Response, status
 
@@ -10,6 +10,7 @@ from cobble.api.schemas.configuration import (
     AgentProfileResponse,
     AgentProfileUpdate,
     ConfigurationRollbackRequest,
+    ConfigurationHealthResponse,
     ConfigurationValidationResponse,
     ConfigurationVersionListResponse,
     ConfigurationVersionResponse,
@@ -169,6 +170,25 @@ def test_model_profile(
     return _validation_response(service.validate(profile_id, check_kind="test"))
 
 
+@router.get(
+    "/model-profiles/{profile_id}/health",
+    response_model=ConfigurationHealthResponse,
+)
+def get_model_profile_health(
+    profile_id: str,
+    service: Annotated[ConfigurationService, Depends(get_configuration_service)],
+) -> ConfigurationHealthResponse:
+    health = service.health(profile_id)
+    return ConfigurationHealthResponse(
+        resource_id=profile_id,
+        status=health.status,
+        last_error=health.last_error,
+        latency_ms=health.latency_ms,
+        checked_at=health.checked_at,
+        check_kind=health.check_kind,
+    )
+
+
 @router.get("/mcp-servers", response_model=list[McpServerResponse])
 def list_mcp_servers(
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
@@ -266,6 +286,25 @@ def discover_mcp_server(
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
 ) -> ConfigurationValidationResponse:
     return _validation_response(service.validate(server_id, check_kind="discover", discover=True))
+
+
+@router.get(
+    "/mcp-servers/{server_id}/health",
+    response_model=ConfigurationHealthResponse,
+)
+def get_mcp_server_health(
+    server_id: str,
+    service: Annotated[ConfigurationService, Depends(get_configuration_service)],
+) -> ConfigurationHealthResponse:
+    health = service.health(server_id)
+    return ConfigurationHealthResponse(
+        resource_id=server_id,
+        status=health.status,
+        last_error=health.last_error,
+        latency_ms=health.latency_ms,
+        checked_at=health.checked_at,
+        check_kind=health.check_kind,
+    )
 
 
 @router.delete("/mcp-servers/{server_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -435,6 +474,7 @@ def _model_response(
     service: ConfigurationService,
 ) -> ModelProfileResponse:
     config = record.config
+    health = service.health(record.id)
     return ModelProfileResponse(
         id=record.id,
         kind="model_profile",
@@ -455,6 +495,12 @@ def _model_response(
         project_id=record.project_id,
         environment=record.environment,
         revision=record.revision,
+        status=cast(
+            "Literal['unknown', 'healthy', 'degraded', 'failing']", health.status
+        ),
+        last_error=health.last_error,
+        checked_at=health.checked_at,
+        latency_ms=health.latency_ms,
         credential_configured=service.credential_configured(record),
         credential_hint=service.credential_hint(record),
         created_at=record.created_at,
@@ -464,6 +510,7 @@ def _model_response(
 
 def _mcp_response(record: ConfigurationRecord, service: ConfigurationService) -> McpServerResponse:
     config = record.config
+    health = service.health(record.id)
     # Names come from the stored references, so no value is decrypted to answer.
     header_names = service.secret_key_names(record, "headers")
     environment_names = service.secret_key_names(record, "environment")
@@ -485,6 +532,12 @@ def _mcp_response(record: ConfigurationRecord, service: ConfigurationService) ->
         project_id=record.project_id,
         environment=record.environment,
         revision=record.revision,
+        status=cast(
+            "Literal['unknown', 'healthy', 'degraded', 'failing']", health.status
+        ),
+        last_error=health.last_error,
+        checked_at=health.checked_at,
+        latency_ms=health.latency_ms,
         created_at=record.created_at,
         updated_at=record.updated_at,
     )

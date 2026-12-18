@@ -8,10 +8,10 @@ export interface ReportDto{id:string;case_id:string;challenge_id:string|null;tas
 export interface EvidenceDto{id:string;case_id:string;artifact_id:string;chunk_id:string|null;confidence:string;locator:string;note:string;created_at:string}
 export interface ToolRunDto{id:string;case_id:string;task_id:string|null;tool:string;action:string;risk:string;status:string;requester:string;request_sha256:string;result:Record<string,unknown>|null;error:Record<string,unknown>|null;created_at:string;elapsed_ms:number|null}
 export interface ApprovalDto{id:string;case_id:string;run_id:string;tool:string;action:string;risk:string;arguments_summary:string;arguments_sha256:string;status:string;reason:string}
-export interface ModelProfileDto{id:string;name:string;provider:string;base_url:string;model:string;context_window:number;max_tokens:number;reasoning_effort:string|null;idle_timeout_seconds:number;max_retries:number;enabled:boolean;revision:number;credential_configured:boolean;credential_hint:string|null}
-export interface McpServerDto{id:string;name:string;transport:string;command_configured:boolean;url:string|null;enabled:boolean;revision:number;timeout_seconds:number;max_concurrency:number;failure_threshold:number;cooldown_seconds:number}
+export interface ModelProfileDto{id:string;name:string;provider:string;base_url:string;model:string;context_window:number;max_tokens:number;reasoning_effort:string|null;request_timeout_seconds?:number;idle_timeout_seconds:number;max_retries:number;rate_limit_per_minute?:number|null;proxy?:string|null;scope?:string;project_id?:string|null;enabled:boolean;revision:number;status?:string;last_error?:string|null;checked_at?:string|null;latency_ms?:number|null;credential_configured:boolean;credential_hint:string|null}
+export interface McpServerDto{id:string;name:string;transport:string;command_configured:boolean;url:string|null;enabled:boolean;revision:number;timeout_seconds:number;max_concurrency:number;failure_threshold:number;cooldown_seconds:number;status?:string;last_error?:string|null;checked_at?:string|null;latency_ms?:number|null}
 export interface AgentProfileDto{id:string;name:string;role:string;system_prompt:string;model_profile_id:string;tool_allowlist:string[];budget_tokens:number;timeout_seconds:number;max_concurrency:number;max_children:number;permission_mode:string;enabled:boolean;revision:number}
-export interface ValidationDto{valid:boolean;healthy:boolean;tools:Record<string,unknown>[];errors:string[]}
+export interface ValidationDto{valid:boolean;healthy:boolean;tools:Record<string,unknown>[];errors:string[];details?:Record<string,unknown>}
 export interface TaskDetailDto{id:string;case_id:string;schema_version:string;goal:string;status:string;created_at:string;updated_at:string;can_pause:boolean;can_resume:boolean;can_cancel:boolean;can_retry:boolean}
 export interface SessionUsageDto{call_count:number;input_tokens:number;output_tokens:number;total_tokens:number;provider:string|null;model:string|null;model_profile_id:string|null}
 export interface SessionDetailDto{id:string;case_id:string;task_id:string;project_id:string;challenge_id:string;title:string|null;role:string;status:string;turn_count:number;last_turn_id:string|null;last_turn_status:string|null;last_finish_reason:string|null;error:Record<string,unknown>;usage:SessionUsageDto}
@@ -22,17 +22,18 @@ export interface WorkspaceSettingsDto{environment:string;revision:number;values:
 export interface WorkspaceSettingsVersionDto{id:string;settings_id:string;revision:number;values:Record<string,number>;actor:string;created_at:string}
 export interface ToolDefinitionDto{id:string;source:string;name:string;namespace:string;category:string;risk:string;lane:string|null;writer:boolean|null;idempotent:boolean|null;arguments_model:string|null;timeout_ms:number|null;description:string;schema_sha256:string|null;allowlist_status:string;execution_allowed:boolean;server_id:string|null;revision:number|null;approved_by:string|null;approved_at:string|null;rejection_reason:string|null;updated_at:string|null}
 export interface ConfigurationVersionDto{resource_id:string;kind:string;revision:number;validation:Record<string,unknown>;created_at:string}
-export const dateLabel=(value:string):string=>new Intl.DateTimeFormat(undefined,{dateStyle:"medium",timeStyle:"short"}).format(new Date(value));
-export const statusLabel=(value:string):string=>value.replaceAll("_"," ");
+import { enumLabel, formatDateTime, t } from "@/i18n";
+export const dateLabel=(value:string):string=>formatDateTime(value);
+export const statusLabel=(value:string):string=>enumLabel(value);
 export function failureText(failure:Record<string,unknown>|null):string{
-  if(!failure)return "The backend did not supply failure details.";
+  if(!failure)return t("format.noFailureDetails");
   return Object.entries(failure).map(([key,value])=>`${key}: ${typeof value==="string"?value:JSON.stringify(value)}`).join(" | ");
 }
 export const reasoning=(value:string|null):"low"|"medium"|"high"=>value==="low"||value==="high"?value:"medium";
 export const confidence=(value:string):"observed"|"inferred"|"assumed"=>value==="observed"||value==="assumed"?value:"inferred";
 export const transport=(value:string):"http"|"sse"|"stdio"=>value==="stdio"||value==="sse"?value:"http";
 export const permission=(value:string):"read_only"|"executable"=>value==="executable"?"executable":"read_only";
-export const jsonText=(value:Record<string,unknown>|null):string=>value?JSON.stringify(value,null,2):"No result was recorded.";
+export const jsonText=(value:Record<string,unknown>|null):string=>value?JSON.stringify(value,null,2):t("format.noResultRecorded");
 
 export interface FlagDerivationDto{source_fact_id:number;relation:string;confidence:number;detail:string}
 export interface CandidateFlagDto{id:number;challenge_id:string;source_fact_id:number;flag:string;body:string;status:string;direct_verified:boolean;derivations:FlagDerivationDto[]}

@@ -937,7 +937,7 @@ class FridaJavaSmokeHandler:
                 message="Frida Java smoke process failed",
                 hint=output[-500:] or None,
             )
-        if "cairn.java_smoke" not in output:
+        if "cobble.java_smoke" not in output:
             raise ToolExecutionError(
                 code="device.frida_smoke_failed",
                 message="Frida Java smoke did not report its expected marker",
@@ -949,7 +949,7 @@ class FridaJavaSmokeHandler:
             "package_name": parsed.package_name,
             "serial": serial,
             "target_pid": target_pid,
-            "smoke_marker": "cairn.java_smoke",
+            "smoke_marker": "cobble.java_smoke",
         }
         return _json_output(
             summary=f"Java smoke passed for {parsed.package_name}",

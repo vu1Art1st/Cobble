@@ -24,7 +24,7 @@ from cobble.components.probes import McpProbe, ModelProfileProbe, ProbeFailure, 
 from cobble.components.workbench_events import WorkbenchEventLog
 from cobble.core.secrets import CoreSecretClient
 from cobble.errors import (
-    CairnError,
+    CobbleError,
     ConflictError,
     InvalidRequestError,
     ResourceNotFoundError,
@@ -122,6 +122,34 @@ class ConfigurationValidation:
     tools: tuple[JsonObject, ...]
     errors: tuple[str, ...]
     details: JsonObject
+
+
+_TRANSIENT_HEALTH_CODES = frozenset(
+    {
+        "model.validation_connection_failed",
+        "model.validation_timeout",
+        "model.validation_dns_failed",
+        "model.validation_tls_failed",
+        "model.validation_rate_limited",
+        "model.validation_upstream_failed",
+        "mcp.timeout",
+        "mcp.unreachable",
+        "mcp.transport_failed",
+        "mcp.rate_limited",
+        "mcp.upstream_failed",
+    }
+)
+
+
+@dataclass(frozen=True, slots=True)
+class ConfigurationHealth:
+    """Latest probe result in the four-state health vocabulary."""
+
+    status: str
+    last_error: str | None
+    latency_ms: int | None
+    checked_at: str | None
+    check_kind: str | None
 
 
 class ConfigurationService:
@@ -359,6 +387,8 @@ class ConfigurationService:
         started = perf_counter()
         result = self._run_validation(record, discover=discover)
         elapsed_ms = max(0, round((perf_counter() - started) * 1000))
+        details = dict(result.details)
+        details.setdefault("latency_ms", elapsed_ms)
         self._record_health(
             record=record,
             check_kind=check_kind,
@@ -376,7 +406,46 @@ class ConfigurationService:
             healthy=result.healthy,
             tools=result.tools,
             errors=result.errors,
-            details=result.details,
+            details=details,
+        )
+
+    def health(self, resource_id: str) -> ConfigurationHealth:
+        """Return the latest persisted probe result, or unknown when never checked."""
+        record = self.get(resource_id)
+        with self._database.connect() as connection:
+            row = connection.execute(
+                """
+                SELECT status, error_codes_json, latency_ms, checked_at, check_kind
+                FROM configuration_health_checks
+                WHERE resource_id = ?
+                ORDER BY checked_at DESC, rowid DESC
+                LIMIT 1
+                """,
+                (record.id,),
+            ).fetchone()
+        if row is None:
+            return ConfigurationHealth(
+                status="unknown",
+                last_error=None,
+                latency_ms=None,
+                checked_at=None,
+                check_kind=None,
+            )
+        decoded = decode_json_object(str(row["error_codes_json"]))
+        items = decoded.get("items")
+        codes = tuple(str(item) for item in items) if isinstance(items, list) else ()
+        if str(row["status"]) == "succeeded":
+            status = "healthy"
+        elif any(code in _TRANSIENT_HEALTH_CODES for code in codes):
+            status = "degraded"
+        else:
+            status = "failing"
+        return ConfigurationHealth(
+            status=status,
+            last_error=codes[0] if codes else None,
+            latency_ms=int(row["latency_ms"]),
+            checked_at=str(row["checked_at"]),
+            check_kind=str(row["check_kind"]),
         )
 
     def list_models(self, resource_id: str) -> tuple[str, ...]:
@@ -1211,7 +1280,7 @@ class ConfigurationService:
             name = path.split(".", 1)[1]
             try:
                 values[name] = self._core_secrets.get_secret(reference.name)
-            except CairnError:
+            except CobbleError:
                 continue
         return values
 
@@ -1236,7 +1305,7 @@ class ConfigurationService:
         if self._audit is not None:
             try:
                 self._audit.append_global(kind=f"mcp_tool.{decision}", actor=actor, payload=payload)
-            except CairnError:
+            except CobbleError:
                 _LOGGER.exception(
                     "MCP tool decision could not be audited definition_id=%s",
                     definition.id,

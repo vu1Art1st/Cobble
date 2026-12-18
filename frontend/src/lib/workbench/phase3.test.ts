@@ -65,7 +65,7 @@ describe("capability detection",()=>{
   const [capability]=deriveCapabilities([{key:"turn.history",label:"Turn history",endpoint:"GET /api/v1/sessions/{session_id}/turns",reason:"conversation history is not served",served:null}]);
   // Not exercised is a third state: neither proven nor blocked.
   expect(capability.available).toBeNull();
-  expect(capability.reason).toContain("not exercised yet");
+  expect(capability.reason).toContain("尚未验证");
  });
 });
 describe("challenge bundle import and flag ledger",()=>{

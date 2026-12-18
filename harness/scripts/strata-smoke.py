@@ -28,7 +28,7 @@ def main() -> None:
     adapter = DshRuntimeAdapter(config)
     try:
         result = adapter.run(
-            "Reply with exactly CAIRN_STRATA_OK and nothing else."
+            "Reply with exactly COBBLE_STRATA_OK and nothing else."
         )
         status = adapter.status()
     finally:
@@ -51,7 +51,7 @@ def main() -> None:
             separators=(",", ":"),
         )
     )
-    if result.final_response != "CAIRN_STRATA_OK":
+    if result.final_response != "COBBLE_STRATA_OK":
         raise SystemExit(
             f"unexpected Strata response: {result.final_response!r}"
         )

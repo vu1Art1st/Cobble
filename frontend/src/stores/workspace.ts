@@ -1,5 +1,6 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
+import { migratingStorage } from "@/lib/persist-storage";
 import type { CobbleTurnResponse } from "@/types/domain";
 export type ViewId = "chat" | "cases" | "evidence" | "device" | "network" | "tools" | "automation" | "audit";
 export type ThemeMode = "dark" | "light";
@@ -15,4 +16,4 @@ export const useWorkspaceStore = create<WorkspaceState>()(persist((set, get) => 
   clearActiveTask: (caseId) => set((state) => { const activeTaskByCase = { ...state.activeTaskByCase }; delete activeTaskByCase[caseId]; return { activeTaskByCase }; }),
   selectEvidence: (selectedEvidenceId) => set({ selectedEvidenceId }), selectToolRun: (selectedToolRunId) => set({ selectedToolRunId }), setMobileInspectorOpen: (mobileInspectorOpen) => set({ mobileInspectorOpen }), setDraftGoal: (draftGoal) => set({ draftGoal }),
   setLastTurn: (turn) => set((state) => ({ lastTurnByTask: { ...state.lastTurnByTask, [turn.task_id]: turn } })),
-}), { name: "cairnre-workspace", partialize: (state) => ({ activeView: state.activeView, theme: state.theme, selectedCaseId: state.selectedCaseId, activeTaskByCase: state.activeTaskByCase }) }));
+}), { name: "cobble-workspace", storage: createJSONStorage(() => migratingStorage("cobble-workspace", "cairnre-workspace")), partialize: (state) => ({ activeView: state.activeView, theme: state.theme, selectedCaseId: state.selectedCaseId, activeTaskByCase: state.activeTaskByCase }) }));

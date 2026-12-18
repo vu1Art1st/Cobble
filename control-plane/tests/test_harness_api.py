@@ -32,7 +32,7 @@ class FakeHarness:
         del input, on_notification
         return SimpleNamespace(
             session_id=session_id or "session-fake",
-            final_response="CAIRN_API_OK",
+            final_response="COBBLE_API_OK",
             finish_reason="stop",
             events=[{"type": "assistant/message", "seq": 0}],
             notifications=[SimpleNamespace(method="session.status")],
@@ -145,7 +145,7 @@ def test_harness_api_start_turn_resume_cancel(
     assert turn.status_code == 200
     assert turn.json() == {
         "session_id": "session-test",
-        "final_response": "CAIRN_API_OK",
+        "final_response": "COBBLE_API_OK",
         "finish_reason": "stop",
         "event_count": 1,
         "notification_count": 1,

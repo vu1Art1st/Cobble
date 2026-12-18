@@ -82,6 +82,10 @@ class ModelProfileResponse(BaseModel):
     project_id: str | None
     environment: str
     revision: int
+    status: Literal["unknown", "healthy", "degraded", "failing"] = "unknown"
+    last_error: str | None = None
+    checked_at: str | None = None
+    latency_ms: int | None = None
     credential_configured: bool
     credential_hint: str | None
     created_at: str
@@ -144,6 +148,10 @@ class McpServerResponse(BaseModel):
     project_id: str | None
     environment: str
     revision: int
+    status: Literal["unknown", "healthy", "degraded", "failing"] = "unknown"
+    last_error: str | None = None
+    checked_at: str | None = None
+    latency_ms: int | None = None
     created_at: str
     updated_at: str
 
@@ -229,6 +237,17 @@ class ModelListResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     items: list[str]
+
+
+class ConfigurationHealthResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    resource_id: str
+    status: Literal["unknown", "healthy", "degraded", "failing"]
+    last_error: str | None
+    latency_ms: int | None
+    checked_at: str | None
+    check_kind: str | None
 
 
 class ConfigurationValidationResponse(BaseModel):

@@ -60,7 +60,7 @@ def _session_events(*, include_final: bool = True) -> list[dict[str, object]]:
             "data": {
                 "message": {
                     "role": "assistant",
-                    "content": [{"type": "text", "text": "CAIRN_MIRROR_OK"}],
+                    "content": [{"type": "text", "text": "COBBLE_MIRROR_OK"}],
                 },
                 "usage": {"inputTokens": 3, "outputTokens": 4, "totalTokens": 7},
                 "stream": [{"type": "chunk"}],
@@ -227,7 +227,7 @@ class _FakeHarness:
         del input, on_notification
         return SimpleNamespace(
             session_id=session_id or _SESSION_ID,
-            final_response="CAIRN_MIRROR_OK",
+            final_response="COBBLE_MIRROR_OK",
             finish_reason="stop",
             events=[],
             notifications=[],

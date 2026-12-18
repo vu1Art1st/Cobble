@@ -32,10 +32,10 @@ test("registers one stable PromptSection and one required PromptContext", () => 
     assert.deepEqual(inject, ["systemPrompt"]);
     assert.equal(registrations.section.name, "cairn:stable-prefix");
     assert.equal(registrations.section.interpolate, false);
-    assert.match(registrations.section.text(), /CAIRN_STABLE_PREFIX_MARKER/);
+    assert.match(registrations.section.text(), /COBBLE_STABLE_PREFIX_MARKER/);
     assert.equal(registrations.context.name, "cairn:dynamic-context");
     assert.equal(registrations.context.required, true);
-    assert.match(registrations.context.text(), /CAIRN_DYNAMIC_CONTEXT_MARKER/);
+    assert.match(registrations.context.text(), /COBBLE_DYNAMIC_CONTEXT_MARKER/);
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
@@ -82,9 +82,9 @@ function captureRegistrations() {
 }
 
 function writeState(statePath) {
-  const stablePrefix = "<system_policy>CAIRN_STABLE_PREFIX_MARKER</system_policy>";
+  const stablePrefix = "<system_policy>COBBLE_STABLE_PREFIX_MARKER</system_policy>";
   const dynamicContext =
-    "<dynamic_context><untrusted_data>CAIRN_DYNAMIC_CONTEXT_MARKER</untrusted_data></dynamic_context>";
+    "<dynamic_context><untrusted_data>COBBLE_DYNAMIC_CONTEXT_MARKER</untrusted_data></dynamic_context>";
   const material = { role: "planner", schema_version: "1.0" };
   const state = {
     schema_version: "1.0",

@@ -75,7 +75,7 @@ class AgentFakeHarness:
                 raise HarnessError("runtime closed during the turn")
             if self.fail_run:
                 raise HarnessError("fake turn failed")
-            response = self.responses.pop(0) if self.responses else "CAIRN_AGENT_TURN_OK"
+            response = self.responses.pop(0) if self.responses else "COBBLE_AGENT_TURN_OK"
             return SimpleNamespace(
                 session_id=session_id or "session-generated",
                 final_response=response,
@@ -346,7 +346,7 @@ def test_agent_turn_binds_and_reuses_immutable_session(
     assert first_messages["turn_id"] == first.json()["turn_id"]
     assert [item["role"] for item in first_messages["messages"]] == ["user", "assistant"]
     assert first_messages["messages"][0]["content"] == "Plan the first read-only step"
-    assert first_messages["messages"][1]["content"] == "CAIRN_AGENT_TURN_OK"
+    assert first_messages["messages"][1]["content"] == "COBBLE_AGENT_TURN_OK"
     assert missing_turn.status_code == 404
     assert missing_turn.json()["error"]["code"] == "turn.not_found"
     assert unknown_task_turns.status_code == 404
@@ -768,7 +768,7 @@ def test_agent_orchestrator_executes_valid_intent_and_worker_turn(
             ]
         }
     )
-    fake = AgentFakeHarness(responses=(plan, "CAIRN_WORKER_SUMMARY"))
+    fake = AgentFakeHarness(responses=(plan, "COBBLE_WORKER_SUMMARY"))
     app = create_app(
         settings_store,
         harness_control_override=_control(work_tmp_path, fake),
@@ -800,7 +800,7 @@ def test_agent_orchestrator_executes_valid_intent_and_worker_turn(
     assert intent["status"] == "completed"
     assert intent["tool_run_id"] is not None
     assert intent["worker_session_id"] is not None
-    assert intent["worker_summary"] == "CAIRN_WORKER_SUMMARY"
+    assert intent["worker_summary"] == "COBBLE_WORKER_SUMMARY"
     assert usage["call_count"] == 2
     assert usage["attempt_count"] == 2
     assert "intent" in [item["reason"] for item in checkpoints]

@@ -59,8 +59,8 @@ class FakeFridaRunner:
 
     def run(self, request: ExternalProcessRequest) -> ExternalProcessResult:
         self.run_requests.append(request)
-        if any("cairn.java_smoke" in argument for argument in request.arguments):
-            return _result(b'{"type":"cairn.java_smoke"}\n')
+        if any("cobble.java_smoke" in argument for argument in request.arguments):
+            return _result(b'{"type":"cobble.java_smoke"}\n')
         payload = [
             {
                 "pid": 3612,
@@ -82,8 +82,8 @@ class FakeFridaRunner:
         self.start_requests.append(request)
         if "-f" in request.arguments:
             self.spawned_pid = 3886
-        if any("cairn.java_smoke" in argument for argument in request.arguments):
-            self.process.set_output(b'{"type":"cairn.java_smoke"}\n')
+        if any("cobble.java_smoke" in argument for argument in request.arguments):
+            self.process.set_output(b'{"type":"cobble.java_smoke"}\n')
         return self.process
 
 
@@ -321,12 +321,12 @@ def test_java_smoke_waits_for_fixed_template_marker(work_tmp_path: Path) -> None
         package_name="multiprotocol.tesla.scada",
         timeout_ms=5000,
         template_id="java_smoke",
-        required_output=b"cairn.java_smoke",
+        required_output=b"cobble.java_smoke",
     )
     manager.stop(started.session_id)
 
     assert started.template_id == "java_smoke"
-    assert any("cairn.java_smoke" in argument for argument in runner.start_requests[0].arguments)
+    assert any("cobble.java_smoke" in argument for argument in runner.start_requests[0].arguments)
 
 
 def test_session_output_is_captured_as_incremental_artifacts(
@@ -356,13 +356,13 @@ def test_session_output_is_captured_as_incremental_artifacts(
         package_name="multiprotocol.tesla.scada",
         timeout_ms=5000,
         template_id="java_smoke",
-        required_output=b"cairn.java_smoke",
+        required_output=b"cobble.java_smoke",
     )
     manager.read_session(started.session_id)
     stopped = manager.stop(started.session_id)
 
     assert artifacts.contents
-    assert b"cairn.java_smoke" in artifacts.contents[0]
+    assert b"cobble.java_smoke" in artifacts.contents[0]
     assert linker.links[0][0] == "tr_artifacts"
     assert linker.links[0][2] == 1
     assert stopped.artifact_ids

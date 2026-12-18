@@ -3,6 +3,7 @@ import type {
   ToolConfigDraft,
   ToolValidationIssue,
 } from "@/types/tool-config";
+import { t } from "@/i18n";
 
 export function createDefaultToolConfig(): ToolConfigDraft {
   const limits = {
@@ -150,7 +151,7 @@ export function validateToolConfig(draft: ToolConfigDraft): ToolValidationIssue[
         actionId: action.id,
         field: "executable_ref",
         severity: "error",
-        message: "external_process 必须配置 allowlist 内的可执行附件相对路径",
+        message: t("legacy.toolConfig.externalProcess"),
       });
     }
     if (action.enabled && action.executor === "mcp" && action.mcp_capability.trim() === "") {
@@ -158,7 +159,7 @@ export function validateToolConfig(draft: ToolConfigDraft): ToolValidationIssue[
         actionId: action.id,
         field: "mcp_capability",
         severity: "error",
-        message: "mcp executor 必须声明 scoped capability",
+        message: t("legacy.toolConfig.mcp"),
       });
     }
     if (action.timeout_ms < 100 || action.timeout_ms > draft.limits.max_timeout_ms) {
@@ -166,7 +167,7 @@ export function validateToolConfig(draft: ToolConfigDraft): ToolValidationIssue[
         actionId: action.id,
         field: "timeout_ms",
         severity: "error",
-        message: `timeout_ms 必须在 100 到 ${draft.limits.max_timeout_ms} 之间`,
+        message: t("legacy.toolConfig.timeout", { max: draft.limits.max_timeout_ms }),
       });
     }
     if (action.max_output_bytes < 1024 || action.max_output_bytes > 64 * 1024 * 1024) {
@@ -174,7 +175,7 @@ export function validateToolConfig(draft: ToolConfigDraft): ToolValidationIssue[
         actionId: action.id,
         field: "max_output_bytes",
         severity: "error",
-        message: "max_output_bytes 必须在 1KB 到 64MB 之间",
+        message: t("legacy.toolConfig.maxOutput"),
       });
     }
     if (action.writer && action.risk !== "r2" && action.risk !== "r3") {
@@ -182,7 +183,7 @@ export function validateToolConfig(draft: ToolConfigDraft): ToolValidationIssue[
         actionId: action.id,
         field: "risk",
         severity: "error",
-        message: "writer action 必须是 R2/R3",
+        message: t("legacy.toolConfig.writerRisk"),
       });
     }
     if (action.writer && !action.approval_required) {
@@ -190,7 +191,7 @@ export function validateToolConfig(draft: ToolConfigDraft): ToolValidationIssue[
         actionId: action.id,
         field: "approval_required",
         severity: "error",
-        message: "writer action 必须进入确认队列",
+        message: t("legacy.toolConfig.writerApproval"),
       });
     }
     if (action.executable_ref.includes("..") || action.allowed_root.includes("..")) {
@@ -198,7 +199,7 @@ export function validateToolConfig(draft: ToolConfigDraft): ToolValidationIssue[
         actionId: action.id,
         field: "executable_ref",
         severity: "error",
-        message: "路径不得包含父目录逃逸片段",
+        message: t("legacy.toolConfig.pathTraversal"),
       });
     }
     if (action.enabled && action.executor === "disabled") {
@@ -206,7 +207,7 @@ export function validateToolConfig(draft: ToolConfigDraft): ToolValidationIssue[
         actionId: action.id,
         field: "executor",
         severity: "warning",
-        message: "启用动作不应使用 disabled executor",
+        message: t("legacy.toolConfig.disabled"),
       });
     }
   }

@@ -47,6 +47,8 @@ def test_model_profile_real_probe_credentials_versions_and_audit(
         tested = client.post(
             f"/api/v1/workbench/model-profiles/{profile_id}/test", headers=_headers()
         )
+        checked = client.get(f"/api/v1/workbench/model-profiles/{profile_id}")
+        health = client.get(f"/api/v1/workbench/model-profiles/{profile_id}/health")
         models = client.get(f"/api/v1/workbench/model-profiles/{profile_id}/models")
         event_types = {
             event.event_type
@@ -78,6 +80,14 @@ def test_model_profile_real_probe_credentials_versions_and_audit(
     assert tested.status_code == 200
     assert tested.json()["valid"] is True
     assert tested.json()["healthy"] is True
+    # Phase 5 P0: the probe reports latency, the provider reply and effective params.
+    assert tested.json()["details"]["reply"] == "OK"
+    assert tested.json()["details"]["effective"]["model"] == "mock-model"
+    assert isinstance(tested.json()["details"]["latency_ms"], int)
+    assert checked.json()["status"] == "healthy"
+    assert checked.json()["last_error"] is None
+    assert health.json()["status"] == "healthy"
+    assert health.json()["latency_ms"] is not None
     assert models.status_code == 200
     assert models.json()["items"] == ["mock-model"]
     assert audit_rows

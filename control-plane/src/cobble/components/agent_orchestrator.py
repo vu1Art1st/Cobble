@@ -9,7 +9,7 @@ from cobble.agent.intents import PlannedIntent, parse_planner_output
 from cobble.agent.state import TaskState
 from cobble.components.agent_turn import AgentTurnCoordinator, AgentTurnResult
 from cobble.components.task_execution import TaskExecutionJournal
-from cobble.errors import CairnError, InvalidRequestError
+from cobble.errors import CobbleError, InvalidRequestError
 from cobble.prompts.registry import PromptRole
 from cobble.storage.intents import TaskIntentInput, TaskIntentRecord, TaskIntentRepository
 from cobble.storage.json_values import JsonObject
@@ -253,7 +253,7 @@ class AgentOrchestrator:
                         idempotency_key=f"intent:{running.id}",
                     )
                 )
-            except CairnError as error:
+            except CobbleError as error:
                 failed = self._intents.mark_failed(
                     intent_id=running.id,
                     tool_run_id=None,
@@ -337,7 +337,7 @@ class AgentOrchestrator:
                     role=PromptRole(running.worker_role),
                     user_request=_worker_request(running, tool_result),
                 )
-            except CairnError as error:
+            except CobbleError as error:
                 failed = self._intents.mark_failed(
                     intent_id=running.id,
                     tool_run_id=tool_result.run_id,

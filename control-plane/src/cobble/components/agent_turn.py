@@ -10,7 +10,7 @@ from cobble.components.harness_control import HarnessControl
 from cobble.components.task_execution import TaskExecutionJournal
 from cobble.context.planner import ContextPlanner, ContextPlanResult
 from cobble.errors import (
-    CairnError,
+    CobbleError,
     InvalidRequestError,
     ModelTurnError,
     ResourceLimitError,
@@ -390,7 +390,7 @@ class AgentTurnCoordinator:
             # A cancellation is an operator decision, not a failure: settle it
             # once here and never route it through the failure path.
             raise
-        except CairnError as error:
+        except CobbleError as error:
             cancelled = turn is not None and self._cancel_requested(turn.id)
             if llm_call is not None and not usage_finalized and cancelled:
                 # Account for the unfinished attempt and call against the
@@ -590,13 +590,13 @@ class AgentTurnCoordinator:
         session: AgentSessionRecord | None,
         plan: ContextPlanResult,
         state: PromptStateRecord | None,
-        error: CairnError,
+        error: CobbleError,
     ) -> NoReturn:
-        mirror_error: CairnError | None = None
+        mirror_error: CobbleError | None = None
         if session is not None:
             try:
                 self._mirror.mirror_if_present(session.id)
-            except CairnError as exc:
+            except CobbleError as exc:
                 mirror_error = exc
         if task.status in {
             TaskState.planning.value,
@@ -798,7 +798,7 @@ def _failure_payload(
     plan: ContextPlanRecord,
     state: PromptStateRecord | None,
     session: AgentSessionRecord | None,
-    error: CairnError,
+    error: CobbleError,
 ) -> JsonObject:
     payload: JsonObject = {
         "plan_id": plan.id,

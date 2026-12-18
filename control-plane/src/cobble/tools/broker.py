@@ -10,7 +10,7 @@ from pydantic import BaseModel, JsonValue, ValidationError
 from cobble.components.audit_log import AuditLog
 from cobble.components.task_events import TaskEventLog
 from cobble.errors import (
-    CairnError,
+    CobbleError,
     InvalidRequestError,
     LeaseConflictError,
     ResourceNotFoundError,
@@ -384,7 +384,7 @@ class ToolBroker:
                 message=exc.message,
                 retryable=exc.retryable,
             )
-        except CairnError as exc:
+        except CobbleError as exc:
             return self._finish_failed(
                 request=request,
                 run=run,

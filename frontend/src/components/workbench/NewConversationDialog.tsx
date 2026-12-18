@@ -4,6 +4,7 @@ import {Button} from "@/components/ui/Button";
 import {Field,Notice} from "@/components/workbench/Primitives";
 import {errorText} from "@/lib/workbench-api";
 import {newIdempotencyKey} from "@/lib/workbench/http";
+import {t} from "@/i18n";
 import type {CaseSummary,Challenge,Project} from "@/lib/workbench-types";
 interface Props{
  open:boolean;cases:CaseSummary[];challenges:Challenge[];projects:Project[];activeProjectId:string;
@@ -31,7 +32,7 @@ export function NewConversationDialog({open,cases,challenges,projects,activeProj
  const label=(item:CaseSummary)=>{
   const challenge=challenges.find(value=>value.id===item.challengeId);
   const project=projects.find(value=>value.id===item.projectId);
-  return `${item.name} · ${challenge?.title??item.challengeId} · ${project?.name??item.projectId}`;
+  return t("dialog.caseOption", { name: item.name, challenge: challenge?.title??item.challengeId, project: project?.name??item.projectId });
  };
  const submit=async()=>{
   if(!selected||!goal.trim())return;
@@ -40,11 +41,11 @@ export function NewConversationDialog({open,cases,challenges,projects,activeProj
   catch(cause){setError(errorText(cause))}
   finally{setBusy(false)}
  };
- return <div className="modal-layer"><button className="drawer-scrim" aria-label="Cancel new conversation" onClick={onClose}/><form className="dialog" onSubmit={event=>{event.preventDefault();void submit()}}><div className="dialog-heading"><div><h2>New conversation</h2><p>A conversation is a Task inside a Case. The Session appears with the first turn.</p></div><Button type="button" variant="ghost" size="icon-sm" aria-label="Close" onClick={onClose}><X size={17}/></Button></div>
- {scoped.length===0?<Notice tone="error">No Case exists in this project, so no conversation can be opened. A Case is created with a Challenge bundle import; the Challenges page can import one.</Notice>:<>
-  <Field label="Case"><select aria-label="Conversation case" value={selected?.id??""} onChange={event=>{setCaseId(event.target.value);setKey(newIdempotencyKey())}}>{scoped.map(item=><option key={item.id} value={item.id}>{label(item)}</option>)}</select></Field>
-  <Field label="Goal" hint="The goal is the task fact core stores; the runtime plans the first turn from it."><input aria-label="Conversation goal" required value={goal} onChange={event=>{setGoal(event.target.value);setKey(newIdempotencyKey())}} placeholder="e.g. Recover the flag from the attached archive"/></Field>
+ return <div className="modal-layer"><button className="drawer-scrim" aria-label={t("dialog.cancelNewConversation")} onClick={onClose}/><form className="dialog" onSubmit={event=>{event.preventDefault();void submit()}}><div className="dialog-heading"><div><h2>{t("dialog.newConversation")}</h2><p>{t("dialog.newConversationDescription")}</p></div><Button type="button" variant="ghost" size="icon-sm" aria-label={t("common.close")} onClick={onClose}><X size={17}/></Button></div>
+ {scoped.length===0?<Notice tone="error">{t("dialog.noCase")}</Notice>:<>
+  <Field label={t("dialog.case")}><select aria-label={t("dialog.conversationCase")} value={selected?.id??""} onChange={event=>{setCaseId(event.target.value);setKey(newIdempotencyKey())}}>{scoped.map(item=><option key={item.id} value={item.id}>{label(item)}</option>)}</select></Field>
+  <Field label={t("dialog.goal")} hint={t("dialog.goalHint")}><input aria-label={t("dialog.conversationGoal")} required value={goal} onChange={event=>{setGoal(event.target.value);setKey(newIdempotencyKey())}} placeholder={t("dialog.goalPlaceholder")}/></Field>
  </>}
  {error&&<Notice tone="error">{error}</Notice>}
- <div className="dialog-actions"><Button type="button" variant="outline" onClick={onClose}>Cancel</Button><Button type="submit" disabled={busy||!selected||!goal.trim()}>{busy?"Creating…":"Create task"}</Button></div></form></div>;
+ <div className="dialog-actions"><Button type="button" variant="outline" onClick={onClose}>{t("common.cancel")}</Button><Button type="submit" disabled={busy||!selected||!goal.trim()}>{busy?t("dialog.creating"):t("dialog.createTask")}</Button></div></form></div>;
 }

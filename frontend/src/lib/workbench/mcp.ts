@@ -9,9 +9,10 @@ import type {
   ValidationDto,
 } from "./contracts";
 import { COMPATIBILITY_PATH, getJson, mutateJson, query, WORKBENCH_ENVIRONMENT, WORKBENCH_PATH } from "./http";
+import { t } from "@/i18n";
 export const listMcp = (signal?: AbortSignal) => getJson<McpServerDto[]>(`${WORKBENCH_PATH}/mcp-servers${query({ environment: WORKBENCH_ENVIRONMENT })}`, { signal });
 export function saveMcp(server: McpServer, idempotencyKey?: string): Promise<McpServerDto> {
-  if (server.transport === "stdio" && !server.revision) throw new Error("Creating a stdio server requires command arguments, which the current editor does not capture. Nothing was saved.");
+  if (server.transport === "stdio" && !server.revision) throw new Error(t("mcp.stdioRequiresCommand"));
   const body = { name: server.name, transport: server.transport, ...(server.transport === "stdio" ? {} : { url: server.endpoint }), enabled: server.enabled };
   return server.revision ? mutateJson("PATCH", `${WORKBENCH_PATH}/mcp-servers/${server.id}`, body, { revision: server.revision, idempotencyKey }) : mutateJson("POST", `${WORKBENCH_PATH}/mcp-servers`, { ...body, environment: WORKBENCH_ENVIRONMENT }, { idempotencyKey });
 }

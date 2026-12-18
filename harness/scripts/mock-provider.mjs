@@ -15,7 +15,7 @@ const successText =
     ? readFileSync(process.argv[successTextFileIndex + 1], "utf8")
     : successTextIndex >= 0
       ? process.argv[successTextIndex + 1]
-      : "CAIRN_FAKE_OK";
+      : "COBBLE_FAKE_OK";
 
 if (!Number.isInteger(port) || port < 1 || port > 65535) {
   throw new Error("--port must be an integer between 1 and 65535");

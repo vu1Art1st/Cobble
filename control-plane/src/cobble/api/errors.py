@@ -14,7 +14,7 @@ from starlette.responses import Response
 
 from cobble.api import compat
 from cobble.components.idempotency import IdempotencyRecord, IdempotencyService
-from cobble.errors import CairnError, ConflictError, ErrorCategory, InvalidRequestError
+from cobble.errors import CobbleError, ConflictError, ErrorCategory, InvalidRequestError
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -83,8 +83,8 @@ def register_error_handling(
             response.headers[name] = value
         return response
 
-    @app.exception_handler(CairnError)
-    async def cairn_error_handler(request: Request, exc: CairnError) -> JSONResponse:
+    @app.exception_handler(CobbleError)
+    async def cobble_error_handler(request: Request, exc: CobbleError) -> JSONResponse:
         request_id = str(getattr(request.state, "request_id", _request_id(None)))
         return _error_response(
             status_code=exc.http_status,
@@ -224,11 +224,11 @@ async def _idempotent_call(
             key=key,
             request_body=body,
         )
-    except CairnError as exc:
-        return _cairn_response(request_id, exc)
+    except CobbleError as exc:
+        return _cobble_response(request_id, exc)
     record = claim.record
     if record is None:
-        return _cairn_response(
+        return _cobble_response(
             request_id,
             InvalidRequestError(
                 code="idempotency.reservation_missing",
@@ -246,7 +246,7 @@ async def _idempotent_call(
             key=key,
         )
         if record is None:
-            return _cairn_response(
+            return _cobble_response(
                 request_id,
                 ConflictError(
                     code="idempotency.in_progress",
@@ -332,7 +332,7 @@ def _replay_response(record: IdempotencyRecord) -> Response:
     )
 
 
-def _cairn_response(request_id: str, exc: CairnError) -> JSONResponse:
+def _cobble_response(request_id: str, exc: CobbleError) -> JSONResponse:
     return _error_response(
         status_code=exc.http_status,
         request_id=request_id,

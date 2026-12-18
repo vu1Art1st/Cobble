@@ -1,6 +1,7 @@
 import { create } from "zustand";
-import { persist } from "zustand/middleware";
+import { createJSONStorage, persist } from "zustand/middleware";
 
+import { migratingStorage } from "@/lib/persist-storage";
 import { createDefaultToolConfig } from "@/lib/tool-config";
 import type { ToolActionDraft, ToolConfigDraft } from "@/types/tool-config";
 
@@ -37,7 +38,8 @@ export const useToolConfigStore = create<ToolConfigState>()(
         })),
     }),
     {
-      name: "cairnre-tool-config-draft",
+      name: "cobble-tool-config-draft",
+      storage: createJSONStorage(() => migratingStorage("cobble-tool-config-draft", "cairnre-tool-config-draft")),
     },
   ),
 );

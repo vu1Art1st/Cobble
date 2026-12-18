@@ -1,7 +1,8 @@
 import { useEffect, useState } from "react";
 
-import { CairnApiError, streamTaskEvents } from "@/lib/api";
+import { CobbleApiError, streamTaskEvents } from "@/lib/api";
 import type { TaskEvent } from "@/types/domain";
+import { t } from "@/i18n";
 
 export type StreamState = "idle" | "connecting" | "open" | "offline" | "error";
 
@@ -45,12 +46,12 @@ export function useTaskEvents(taskId: string | null, initialSeq: number): TaskEv
         if (controller.signal.aborted) {
           return;
         }
-        if (streamError instanceof CairnApiError) {
+        if (streamError instanceof CobbleApiError) {
           setError(`${streamError.code}: ${streamError.message}`);
         } else if (streamError instanceof Error) {
           setError(streamError.message);
         } else {
-          setError("解题记录连接失败");
+          setError(t("legacy.taskEventsFailed"));
         }
         setState("error");
         retryTimer = setTimeout(() => void connect(), 2_500);

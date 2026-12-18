@@ -31,7 +31,7 @@ import type {
   ToolRunListResponse,
 } from "@/types/domain";
 
-export class CairnApiError extends Error {
+export class CobbleApiError extends Error {
   readonly code: string;
   readonly category: string;
   readonly requestId: string | null;
@@ -43,14 +43,18 @@ export class CairnApiError extends Error {
     requestId?: string | null;
   }) {
     super(params.message);
-    this.name = "CairnApiError";
+    this.name = "CobbleApiError";
     this.code = params.code;
     this.category = params.category;
     this.requestId = params.requestId ?? null;
   }
 }
 
-const API_BASE = import.meta.env.VITE_CAIRN_API_BASE ?? "";
+const legacyApiBase = import.meta.env.VITE_CAIRN_API_BASE;
+if (!import.meta.env.VITE_COBBLE_API_BASE && legacyApiBase) {
+  console.warn("VITE_CAIRN_API_BASE is deprecated; set VITE_COBBLE_API_BASE instead.");
+}
+const API_BASE = import.meta.env.VITE_COBBLE_API_BASE ?? legacyApiBase ?? "";
 
 export function apiPath(path: string): string {
   const normalized = path.startsWith("/") ? path : `/${path}`;
@@ -68,18 +72,18 @@ function query(params: Record<string, string | number | undefined | null>): stri
   return value.length === 0 ? "" : `?${value}`;
 }
 
-async function readError(response: Response): Promise<CairnApiError> {
+async function readError(response: Response): Promise<CobbleApiError> {
   try {
     const payload = (await response.json()) as ApiErrorEnvelope;
     const error = payload.error;
-    return new CairnApiError({
+    return new CobbleApiError({
       message: error.message,
       code: error.code,
       category: error.category,
       requestId: error.request_id,
     });
   } catch {
-    return new CairnApiError({
+    return new CobbleApiError({
       message: `Cobble API request failed with HTTP ${response.status}`,
       code: "api.http_error",
       category: "api",
@@ -219,7 +223,8 @@ export async function getArtifactContent(
     artifact_id: artifactId,
     bytes: await response.arrayBuffer(),
     content_type: response.headers.get("Content-Type"),
-    sha256: response.headers.get("X-Cairn-Artifact-SHA256"),
+    // ADR-0032: new header first, old header still accepted during the window.
+    sha256: response.headers.get("X-Cobble-Artifact-SHA256") ?? response.headers.get("X-Cairn-Artifact-SHA256"),
   };
 }
 
@@ -337,7 +342,7 @@ export async function* streamTaskEvents(
     throw await readError(response);
   }
   if (response.body === null) {
-    throw new CairnApiError({
+    throw new CobbleApiError({
       message: "Cobble SSE response did not include a body",
       code: "event.stream_empty",
       category: "api",

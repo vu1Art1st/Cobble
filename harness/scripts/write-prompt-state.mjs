@@ -9,19 +9,19 @@ if (!outputPath) {
 
 const stablePrefixText = [
   "<system_policy>",
-  "CAIRN_STABLE_PREFIX_MARKER",
+  "COBBLE_STABLE_PREFIX_MARKER",
   "CairnRE local CTF policy only.",
   "</system_policy>",
 ].join("\n");
 const dynamicContext = [
   "<dynamic_context>",
-  "<untrusted_data>CAIRN_DYNAMIC_CONTEXT_MARKER</untrusted_data>",
+  "<untrusted_data>COBBLE_DYNAMIC_CONTEXT_MARKER</untrusted_data>",
   "</dynamic_context>",
 ].join("\n");
 const stablePrefixMaterial = {
   role: "planner",
   schema_version: "1.0",
-  system_policy: "CAIRN_STABLE_PREFIX_MARKER",
+  system_policy: "COBBLE_STABLE_PREFIX_MARKER",
 };
 
 const state = {

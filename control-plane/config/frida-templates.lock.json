@@ -3,11 +3,11 @@
   "templates": {
     "heartbeat": {
       "file": "heartbeat.js",
-      "sha256": "4920531ebaa29e1a181ee996b8b3b7f70ab37e9c043921d1751da601c5f0fc35"
+      "sha256": "d10a2455e37dbe9e35b0088f8e77b70dae643eb0648a1a920103eefe6ea66855"
     },
     "java_smoke": {
       "file": "java_smoke.js",
-      "sha256": "60e69889758782792dbb241e3325a1946d498900e8b76687ccf4efc596e408b3"
+      "sha256": "6d6bb6a8f5b8c3558fcb94f84ca858a9217d913f0994794fcdd2c8f3a88492e0"
     }
   }
 }

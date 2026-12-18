@@ -593,7 +593,7 @@ workbench_env() {
   fi
   CP_URL="$(control_plane_url)"
   # Keep the Vite proxy pointed at the control-plane we are actually starting.
-  export VITE_CAIRN_PROXY_TARGET="$CP_URL"
+  export VITE_COBBLE_PROXY_TARGET="$CP_URL"
   if [ "$WORKBENCH_DEV" -eq 1 ]; then
     PAGE_URL="http://127.0.0.1:$FE_PORT"
   else

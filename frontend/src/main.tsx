@@ -5,6 +5,7 @@ import { createRoot } from "react-dom/client";
 
 import { App } from "@/App";
 import "@/styles/globals.css";
+import { t } from "@/i18n";
 
 const queryClient = new QueryClient({
   defaultOptions: {
@@ -19,7 +20,7 @@ const queryClient = new QueryClient({
 const root = document.getElementById("root");
 
 if (root === null) {
-  throw new Error("Cobble root element was not found");
+  throw new Error(t("api.rootMissing"));
 }
 
 createRoot(root).render(

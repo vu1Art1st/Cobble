@@ -10,7 +10,7 @@ from urllib.parse import urljoin, urlsplit, urlunsplit
 
 import httpx
 
-from cobble.errors import CairnError, ErrorCategory
+from cobble.errors import CobbleError, ErrorCategory
 from cobble.storage.json_values import JsonObject
 
 _MAX_RESPONSE_BYTES = 2 * 1024 * 1024
@@ -30,7 +30,7 @@ class _ConfigurationView(Protocol):
     def secrets(self) -> JsonObject: ...
 
 
-class ProbeFailure(CairnError):
+class ProbeFailure(CobbleError):
     """Stable provider or MCP connection failure."""
 
     def __init__(
@@ -68,7 +68,7 @@ class ModelProfileProbe:
     def probe(self, record: _ConfigurationView) -> ProbeResult:
         try:
             models = self.list_models(record)
-            self._probe_chat(record)
+            reply = self._probe_chat(record)
         except ProbeFailure as exc:
             return ProbeResult(
                 valid=False,
@@ -82,7 +82,18 @@ class ModelProfileProbe:
             healthy=True,
             tools=(),
             errors=(),
-            details={"model": _config_text(record, "model"), "models": list(models)},
+            details={
+                "model": _config_text(record, "model"),
+                "models": list(models),
+                "reply": reply,
+                "effective": {
+                    "model": _config_text(record, "model"),
+                    "max_tokens": 1,
+                    "reasoning_effort": _optional_text(
+                        record.config.get("reasoning_effort")
+                    ),
+                },
+            },
         )
 
     def list_models(self, record: _ConfigurationView) -> tuple[str, ...]:
@@ -116,7 +127,7 @@ class ModelProfileProbe:
             )
         return models
 
-    def _probe_chat(self, record: _ConfigurationView) -> None:
+    def _probe_chat(self, record: _ConfigurationView) -> str:
         provider = _config_text(record, "provider")
         base_url = _config_text(record, "base_url")
         api_key = _secret_text(record, "api_key")
@@ -145,13 +156,25 @@ class ModelProfileProbe:
                     code="model.validation_response_invalid",
                     message="Provider returned no basic Anthropic response content",
                 )
-            return
+            parts = [
+                str(item.get("text", ""))
+                for item in content
+                if isinstance(item, dict) and isinstance(item.get("text"), str)
+            ]
+            return "".join(parts)[:400]
         choices = payload.get("choices")
         if not isinstance(choices, list) or not choices:
             raise ProbeFailure(
                 code="model.validation_response_invalid",
                 message="Provider returned no basic OpenAI-compatible response choice",
             )
+        first = choices[0]
+        message = first.get("message") if isinstance(first, dict) else None
+        if isinstance(message, dict):
+            content = message.get("content")
+            if isinstance(content, str):
+                return content[:400]
+        return ""
 
     def _get_json(
         self,

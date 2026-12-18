@@ -18,7 +18,7 @@ const harness = new DeepSeekHarness({
 });
 
 try {
-  const result = await harness.run("Reply with exactly CAIRN_SDK_OK and nothing else.", {
+  const result = await harness.run("Reply with exactly COBBLE_SDK_OK and nothing else.", {
     sessionId,
   });
   process.stdout.write(
@@ -30,7 +30,7 @@ try {
       notificationCount: result.notifications.length,
     })}\n`,
   );
-  if (!result.finalResponse.includes("CAIRN_SDK_OK")) {
+  if (!result.finalResponse.includes("COBBLE_SDK_OK")) {
     process.exitCode = 1;
   }
 } finally {

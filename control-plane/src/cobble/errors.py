@@ -19,7 +19,7 @@ class ErrorCategory(StrEnum):
     internal = "internal"
 
 
-class CairnError(Exception):
+class CobbleError(Exception):
     """Base error carrying a stable wire contract."""
 
     def __init__(
@@ -43,7 +43,7 @@ class CairnError(Exception):
         self.failoverable = failoverable
 
 
-class ConflictError(CairnError):
+class ConflictError(CobbleError):
     """A resource state conflicts with the requested mutation."""
 
     def __init__(self, *, code: str, message: str, hint: str | None = None) -> None:
@@ -56,7 +56,7 @@ class ConflictError(CairnError):
         )
 
 
-class ConfigurationError(CairnError):
+class ConfigurationError(CobbleError):
     """Configuration is missing, invalid, or unsafe."""
 
     def __init__(self, message: str, *, hint: str | None = None) -> None:
@@ -68,7 +68,7 @@ class ConfigurationError(CairnError):
         )
 
 
-class StorageError(CairnError):
+class StorageError(CobbleError):
     """SQLite or storage infrastructure failed safely."""
 
     def __init__(self, message: str, *, hint: str | None = None) -> None:
@@ -91,7 +91,7 @@ class MigrationError(StorageError):
         self.retryable = False
 
 
-class InvalidRequestError(CairnError):
+class InvalidRequestError(CobbleError):
     """Caller-provided data is syntactically valid but semantically unsafe."""
 
     def __init__(self, *, code: str, message: str, hint: str | None = None) -> None:
@@ -104,7 +104,7 @@ class InvalidRequestError(CairnError):
         )
 
 
-class ResourceNotFoundError(CairnError):
+class ResourceNotFoundError(CobbleError):
     """A case-scoped resource does not exist."""
 
     def __init__(self, *, code: str, message: str) -> None:
@@ -116,7 +116,7 @@ class ResourceNotFoundError(CairnError):
         )
 
 
-class ResourceLimitError(CairnError):
+class ResourceLimitError(CobbleError):
     """A configured local resource limit would be exceeded."""
 
     def __init__(self, *, code: str, message: str, hint: str | None = None) -> None:
@@ -137,7 +137,7 @@ class EvidenceIntegrityError(StorageError):
         self.code = "evidence.integrity_failed"
 
 
-class ToolExecutionError(CairnError):
+class ToolExecutionError(CobbleError):
     """A registered tool handler failed safely."""
 
     def __init__(
@@ -162,7 +162,7 @@ class ToolExecutionError(CairnError):
         self.raw_mime_type = raw_mime_type
 
 
-class LeaseConflictError(CairnError):
+class LeaseConflictError(CobbleError):
     """A writer lane already has a live owner."""
 
     def __init__(self, message: str) -> None:
@@ -175,7 +175,7 @@ class LeaseConflictError(CairnError):
         )
 
 
-class AuditExportError(CairnError):
+class AuditExportError(CobbleError):
     """Audit content cannot be safely exported."""
 
     def __init__(self, message: str, *, hint: str | None = None) -> None:
@@ -188,7 +188,7 @@ class AuditExportError(CairnError):
         )
 
 
-class DshRuntimeError(CairnError):
+class DshRuntimeError(CobbleError):
     """The managed DSH runtime failed or became unavailable."""
 
     def __init__(
@@ -209,7 +209,7 @@ class DshRuntimeError(CairnError):
         )
 
 
-class ModelTurnError(CairnError):
+class ModelTurnError(CobbleError):
     """A started DSH turn failed after the runtime became available."""
 
     def __init__(
@@ -230,7 +230,7 @@ class ModelTurnError(CairnError):
         )
 
 
-class DependencyError(CairnError):
+class DependencyError(CobbleError):
     """An external dependency the local build needs is not configured/reachable."""
 
     def __init__(

@@ -26,7 +26,7 @@ def main() -> None:
     )
     adapter = DshRuntimeAdapter(config)
     try:
-        result = adapter.run("Reply with exactly CAIRN_PY_OK and nothing else.")
+        result = adapter.run("Reply with exactly COBBLE_PY_OK and nothing else.")
         status = adapter.status()
     finally:
         adapter.close()
@@ -52,7 +52,7 @@ def main() -> None:
             separators=(",", ":"),
         )
     )
-    if result.final_response != "CAIRN_PY_OK":
+    if result.final_response != "COBBLE_PY_OK":
         raise SystemExit(1)
 
 

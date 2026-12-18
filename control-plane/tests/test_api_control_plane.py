@@ -222,6 +222,8 @@ def test_evidence_and_artifact_reads_are_case_scoped(
     assert wrong_case.json()["error"]["code"] == "evidence.not_found"
     assert artifact_content.status_code == 200
     assert artifact_content.content == b"case-scoped evidence"
+    # ADR-0032: both names are served for one release cycle.
+    assert artifact_content.headers["x-cobble-artifact-sha256"] == artifact.sha256
     assert artifact_content.headers["x-cairn-artifact-sha256"] == artifact.sha256
     assert missing_case_scope.status_code == 422
     assert missing_case_scope.json()["error"]["code"] == "request.validation_failed"

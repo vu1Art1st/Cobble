@@ -1,3 +1,5 @@
+import { t } from "@/i18n";
+
 const baseUrl = (import.meta.env.VITE_WORKBENCH_API_BASE_URL ?? "").replace(/\/$/, "");
 export const WORKBENCH_PATH = `${baseUrl}/api/v1/workbench`;
 export const WORKBENCH_ENVIRONMENT = import.meta.env.VITE_WORKBENCH_ENVIRONMENT === "test" ? "test" : "production";
@@ -15,7 +17,7 @@ export class WorkbenchApiError extends Error {
     super(message);
     this.name = "WorkbenchApiError";
   }
-  get detail(): string { return `${this.code} | request_id: ${this.requestId || "not returned"}${this.hint ? ` | ${this.hint}` : ""}`; }
+  get detail(): string { return `${this.code} | request_id: ${this.requestId || t("api.errorNotReturned")}${this.hint ? ` | ${this.hint}` : ""}`; }
 }
 export const newIdempotencyKey = () => globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
 export async function request(path: string, init: RequestInit = {}, options: RequestOptions = {}): Promise<Response> {
@@ -35,7 +37,7 @@ export async function request(path: string, init: RequestInit = {}, options: Req
     try { envelope = await response.json() as ErrorEnvelope; } catch { /* Proxy errors may not be JSON. */ }
     const error = envelope.error;
     throw new WorkbenchApiError(
-      (typeof error?.message === "string" && error.message) || (typeof envelope.detail === "string" && envelope.detail) || `Request failed (${response.status})`,
+      (typeof error?.message === "string" && error.message) || (typeof envelope.detail === "string" && envelope.detail) || t("api.workbenchRequestFailed", { status: response.status }),
       response.status, (typeof error?.code === "string" && error.code) || `http.${response.status}`,
       (typeof error?.request_id === "string" && error.request_id) || response.headers.get("X-Request-ID") || "",
       typeof error?.hint === "string" ? error.hint : undefined,
@@ -43,7 +45,7 @@ export async function request(path: string, init: RequestInit = {}, options: Req
   } catch (cause) {
     if (cause instanceof WorkbenchApiError) throw cause;
     const timedOut = timed && timeout.signal.aborted && !options.signal?.aborted;
-    throw new WorkbenchApiError(timedOut ? "The backend did not respond before the request timeout." : "The Workbench backend is unreachable.", 0, timedOut ? "client.timeout" : "client.network_unavailable", "", "Check the service or retry. No local business state was changed.");
+    throw new WorkbenchApiError(timedOut ? t("api.workbenchRequestTimeout") : t("api.workbenchBackendUnreachable"), 0, timedOut ? "client.timeout" : "client.network_unavailable", "", t("api.workbenchRequestHint"));
   } finally { if (timer) clearTimeout(timer); options.signal?.removeEventListener("abort", abort); }
 }
 export async function getJson<T>(path: string, options?: RequestOptions): Promise<T> { return (await request(path, {}, options)).json() as Promise<T>; }
@@ -85,4 +87,3 @@ export async function allPages<T>(path: string, values: Record<string, string | 
   } while (cursor);
   return items;
 }
-

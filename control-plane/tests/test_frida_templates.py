@@ -9,7 +9,7 @@ def test_frida_template_registry_loads_allowlist(settings_store: SettingsStore) 
     registry = FridaTemplateRegistry.load(settings_store.get_device())
 
     assert registry.template_ids == ("heartbeat", "java_smoke")
-    assert "cairn.java_smoke" in registry.load_script("java_smoke")
+    assert "cobble.java_smoke" in registry.load_script("java_smoke")
     assert registry.root == settings_store.get_device().frida_templates_path
 
 

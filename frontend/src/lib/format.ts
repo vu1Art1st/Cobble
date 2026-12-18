@@ -1,8 +1,9 @@
 import type { JsonObject, JsonValue } from "@/types/domain";
+import { enumLabel, t } from "@/i18n";
 
 export function formatTime(value: string | null | undefined): string {
   if (value === null || value === undefined || value.length === 0) {
-    return "未记录";
+    return t("format.notRecorded");
   }
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) {
@@ -19,7 +20,7 @@ export function formatTime(value: string | null | undefined): string {
 
 export function formatDuration(elapsedMs: number | null): string {
   if (elapsedMs === null) {
-    return "进行中";
+    return t("format.inProgress");
   }
   if (elapsedMs < 1_000) {
     return `${elapsedMs}ms`;
@@ -29,7 +30,7 @@ export function formatDuration(elapsedMs: number | null): string {
 
 export function shortenHash(value: string | null | undefined, size = 12): string {
   if (value === null || value === undefined || value.length <= size) {
-    return value ?? "未记录";
+    return value ?? t("format.notRecorded");
   }
   return `${value.slice(0, size)}…${value.slice(-6)}`;
 }
@@ -44,7 +45,7 @@ export function jsonPreview(value: JsonValue, maxLength = 220): string {
 
 export function resultSummary(result: JsonObject | null): string {
   if (result === null) {
-    return "尚无可展示结果";
+    return t("format.notAvailable");
   }
   if (typeof result.summary === "string") {
     return result.summary;
@@ -57,7 +58,7 @@ export function resultSummary(result: JsonObject | null): string {
 
 export function errorSummary(error: JsonObject | null): string {
   if (error === null) {
-    return "无错误";
+    return t("format.noError");
   }
   if (typeof error.message === "string") {
     return error.message;
@@ -69,26 +70,7 @@ export function errorSummary(error: JsonObject | null): string {
 }
 
 export function humanStatus(status: string): string {
-  const labels: Record<string, string> = {
-    requested: "已请求",
-    awaiting_approval: "等待确认",
-    running: "运行中",
-    succeeded: "成功",
-    failed: "失败",
-    cancelled: "已取消",
-    pending: "待处理",
-    approved: "已批准",
-    rejected: "已拒绝",
-    expired: "已过期",
-    ready: "就绪",
-    planning: "规划中",
-    paused: "暂停",
-    interrupted: "已中断",
-    completed: "已完成",
-    archived: "已归档",
-    active: "活跃",
-  };
-  return labels[status] ?? status;
+  return enumLabel(status);
 }
 
 export function artifactPreview(bytes: ArrayBuffer): string {

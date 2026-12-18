@@ -56,7 +56,7 @@ class FakeHarness:
             }
         return SimpleNamespace(
             session_id=session_id or "session-generated",
-            final_response="CAIRN_ADAPTER_OK",
+            final_response="COBBLE_ADAPTER_OK",
             finish_reason=self.finish_reason,
             events=self.events
             if self.events is not None
@@ -99,7 +99,7 @@ def test_runtime_adapter_runs_and_resumes_session(work_tmp_path: Path) -> None:
     adapter.resume_session("session-resumed")
 
     assert result.session_id == "session-input"
-    assert result.final_response == "CAIRN_ADAPTER_OK"
+    assert result.final_response == "COBBLE_ADAPTER_OK"
     assert result.notification_count == 1
     assert result.usage.usage_source == "unavailable"
     assert result.usage.usage_complete is False

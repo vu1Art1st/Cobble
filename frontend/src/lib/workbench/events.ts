@@ -1,4 +1,5 @@
 import { request, WORKBENCH_ENVIRONMENT, WORKBENCH_PATH } from "./http";
+import { t } from "@/i18n";
 export type StreamState="polling"|"connecting"|"live"|"reconnecting";
 export interface StreamEvent{event_id:string;stream_epoch:string;seq:number;type:string;
  /** The event's persisted payload; present when the frame carries it. */
@@ -46,7 +47,7 @@ export function subscribeWorkbench(onChange:()=>void,onState:(state:StreamState)
     onState(lastEventId?"reconnecting":"connecting");controller=new AbortController();const abort=()=>controller?.abort();signal.addEventListener("abort",abort,{once:true});
     try{
       const response=await request(eventPath(scope),{headers:{Accept:"text/event-stream",...(lastEventId?{"Last-Event-ID":lastEventId}:{})},cache:"no-store"},{signal:controller.signal,timeoutMs:0});
-      if(!response.body)throw new Error("SSE response body is unavailable");
+      if(!response.body)throw new Error(t("api.sseBodyUnavailable"));
       if(poll){clearInterval(poll);poll=undefined}
       onState("live");reader=response.body.getReader();const decoder=new TextDecoder();let buffer="";
       while(!stopped){

@@ -22,7 +22,7 @@ from cobble.components.reporter import (
 )
 from cobble.components.workbench_events import WorkbenchEventLog
 from cobble.errors import (
-    CairnError,
+    CobbleError,
     ConflictError,
     InvalidRequestError,
     ResourceNotFoundError,
@@ -297,7 +297,7 @@ class ReportService:
         started_monotonic = monotonic()
         try:
             report, attempt_no, takeover = self._mark_running(report_id)
-        except CairnError:
+        except CobbleError:
             return
         if takeover is not None:
             _LOGGER.warning(
@@ -338,7 +338,7 @@ class ReportService:
                         timeout_seconds=_timeout(agent),
                     )
                 )
-            except CairnError:
+            except CobbleError:
                 if not self._fallback_allowed(report) or self._fallback_runner is None:
                     raise
                 output = self._fallback_runner.run(
@@ -365,7 +365,7 @@ class ReportService:
                 generation_mode=output.generation_mode,
                 started_monotonic=started_monotonic,
             )
-        except CairnError as exc:
+        except CobbleError as exc:
             self._fail(
                 report=report,
                 attempt_no=attempt_no,
@@ -454,7 +454,7 @@ class ReportService:
             return self._lease_ttl_seconds
         try:
             agent = self._configurations.get(report.agent_profile_id)
-        except CairnError:
+        except CobbleError:
             return 1800.0
         # The reporter call may fall back to the deterministic runner once, so the
         # budget is two turns plus a margin for artifact writing.

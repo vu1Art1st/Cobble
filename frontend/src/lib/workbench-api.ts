@@ -16,8 +16,9 @@ import { DECLARED_BLOCKED, deriveCapabilities, type Observation } from "./workbe
 import { getToolCatalog, listToolDefinitions } from "./workbench/tools";
 import type { FlagLedger, FlagSubmission, CandidateFlag, ToolRunDetail, TurnUsage } from "./workbench-types";
 import type { ApprovalDto as ApprovalWireDto, SessionDetailDto, TaskDetailDto, TurnDto, TurnMessageDto } from "./workbench/contracts";
+import { errorMessage, formatElapsed as formatElapsedLabel, t } from "@/i18n";
 
-export const apiSource = { mode: (import.meta.env.VITE_WORKBENCH_DATA_MODE === "mock" ? "mock" : "remote") as "mock" | "remote", label: import.meta.env.VITE_WORKBENCH_DATA_MODE === "mock" ? "Demo data ? explicit test Mock Adapter" : "Remote Workbench API" };
+export const apiSource = { mode: (import.meta.env.VITE_WORKBENCH_DATA_MODE === "mock" ? "mock" : "remote") as "mock" | "remote", label: import.meta.env.VITE_WORKBENCH_DATA_MODE === "mock" ? t("api.source.mock") : t("api.source.remote") };
 /**
  * Capability observations, derived from the reads this load already performed.
  *
@@ -42,41 +43,55 @@ function observeCapabilities(input: {
   return [
     {
       key: "task.control",
-      label: "Task pause, resume, cancel and retry",
+      label: t("api.capability.taskControl"),
       endpoint: "POST /api/v1/tasks/{task_id}/{pause,resume,cancel,retry}",
-      reason: "task controls are not served, so a task cannot be steered",
+      reason: t("api.capability.taskControlReason"),
       served: input.taskFlagsObserved ? true : input.taskFlagFailure ? false : null,
       ...(input.taskFlagFailure ? { failure: failureOf(input.taskFlagFailure) } : {}),
     },
     {
       key: "turn.history",
-      label: "Turn history and messages",
+      label: t("api.capability.turnHistory"),
       endpoint: "GET /api/v1/sessions/{session_id}/turns",
-      reason: "conversation history is not served, so a refresh cannot restore a transcript",
+      reason: t("api.capability.turnHistoryReason"),
       served: input.turnsLoaded ? true : input.turnsFailure ? false : null,
       ...(input.turnsFailure ? { failure: failureOf(input.turnsFailure) } : {}),
     },
     {
       key: "settings.read",
-      label: "Workspace settings",
+      label: t("api.capability.settings"),
       endpoint: "GET /api/v1/workbench/settings",
-      reason: "retention cannot be read or changed",
+      reason: t("api.capability.settingsReason"),
       served: input.settingsLoaded ? true : input.settingsFailure ? false : null,
       ...(input.settingsFailure ? { failure: failureOf(input.settingsFailure) } : {}),
     },
     {
       key: "tool.catalog",
-      label: "ToolDefinition catalog",
+      label: t("api.capability.toolCatalog"),
       endpoint: "GET /api/v1/tool-definitions",
-      reason: "the tools page can only show observed runs",
+      reason: t("api.capability.toolCatalogReason"),
       served: input.catalogLoaded ? true : input.catalogFailure ? false : null,
       ...(input.catalogFailure ? { failure: failureOf(input.catalogFailure) } : {}),
     },
   ];
 }
-export const errorText = (error: unknown): string => error instanceof Error ? `${error.message}${"detail" in error && typeof error.detail === "string" ? ` | ${error.detail}` : ""}` : "Unknown request failure";
+/**
+ * Product-facing error text comes from the stable backend code (ADR-0032 /
+ * Phase 5 Chinese UI). The raw message, hint and request id stay in the
+ * technical-details fold, produced by `errorDetailText`.
+ */
+export const errorText = (error: unknown): string => {
+  if (error instanceof WorkbenchApiError) return errorMessage(error.code);
+  if (error instanceof Error) return error.message || t("api.unknownRequestFailure");
+  return t("api.unknownRequestFailure");
+};
+export const errorDetailText = (error: unknown): string => {
+  if (error instanceof WorkbenchApiError) return `${error.code} | ${error.message} | ${error.detail}`;
+  if (error instanceof Error) return error.message;
+  return String(error);
+};
 const mapProject = (value: ProjectDto): Project => ({ id: value.id, name: value.name, description: value.description, status: value.status, environment: value.environment === "test" ? "test" : "production", revision: value.revision, createdAt: dateLabel(value.created_at), updatedAt: dateLabel(value.updated_at) });
-const mapChallenge = (value: ChallengeDto, projects: Project[], sessions: WorkbenchData["sessions"]): Challenge => ({ id: value.challenge_id, projectId: value.project_id, title: value.title, source: value.source, project: projects.find(item => item.id === value.project_id)?.name ?? value.project_id, category: value.category, description: value.description, points: value.score, status: value.status, attachments: value.attachment_ids.length, flagFormat: value.flag_format, attempts: null, sessionId: sessions.find(item => value.case_ids.includes(item.caseId) || item.challengeId === value.challenge_id)?.id ?? null, submission: "Submission outcomes are not projected", environment: value.environment === "test" ? "test" : "production", caseIds: value.case_ids, revision: value.revision, externalId: value.external_id });
+const mapChallenge = (value: ChallengeDto, projects: Project[], sessions: WorkbenchData["sessions"]): Challenge => ({ id: value.challenge_id, projectId: value.project_id, title: value.title, source: value.source, project: projects.find(item => item.id === value.project_id)?.name ?? value.project_id, category: value.category, description: value.description, points: value.score, status: value.status, attachments: value.attachment_ids.length, flagFormat: value.flag_format, attempts: null, sessionId: sessions.find(item => value.case_ids.includes(item.caseId) || item.challengeId === value.challenge_id)?.id ?? null, submission: t("api.challenge.submissionNotProjected"), environment: value.environment === "test" ? "test" : "production", caseIds: value.case_ids, revision: value.revision, externalId: value.external_id });
 const mapCase = (value: CaseDto): CaseSummary => ({ id: value.id, name: value.name, projectId: value.project_id, challengeId: value.challenge_id, environment: value.environment === "test" ? "test" : "production" });
 const mapCandidate = (value: CandidateFlagDto): CandidateFlag => ({ id: value.id, flag: value.flag, body: value.body, status: value.status, directVerified: value.direct_verified, sourceFactId: value.source_fact_id, derivations: value.derivations.map(item => ({ sourceFactId: item.source_fact_id, relation: item.relation, confidence: item.confidence, detail: item.detail })) });
 /**
@@ -96,10 +111,10 @@ function mapTask(value: TaskDto, sessionId: string, detail: TaskDetailDto | null
     sessionId,
     goal: value.goal,
     status: detail?.status ?? value.status,
-    model: session?.usage.model ?? session?.usage.model_profile_id ?? "Model not reported for this task",
+    model: session?.usage.model ?? session?.usage.model_profile_id ?? t("api.model.notReported"),
     turns: session?.turn_count ?? null,
     tokens: session?.usage.total_tokens ?? null,
-    duration: elapsedMs === null ? "Not enough timestamps" : formatElapsed(elapsedMs),
+    duration: elapsedMs === null ? t("tasks.duration.notEnoughTimestamps") : formatElapsedLabel(elapsedMs),
     updatedAt: dateLabel(value.updated_at),
     canPause: detail?.can_pause ?? false,
     canResume: detail?.can_resume ?? false,
@@ -117,13 +132,6 @@ function mapTurnUsage(usage: Record<string, unknown>): TurnUsage {
 }
 const mapTurn = (value: TurnDto): Turn => ({ id: value.id, taskId: value.task_id, sessionId: value.session_id, turnNo: value.turn_no, role: value.role, inputSummary: value.input_summary, status: value.status, finishReason: value.finish_reason, cancelRequested: Boolean(value.cancel_requested_at), llmCallId: value.llm_call_id, toolRunIds: value.tool_run_ids, createdAt: value.created_at ? dateLabel(value.created_at) : null, usage: mapTurnUsage(value.usage ?? {}) });
 const mapTurnMessage = (value: TurnMessageDto): TurnMessage => ({ id: value.id, turnId: value.turn_id, seq: value.seq, role: value.role, content: value.content, truncated: value.truncated, createdAt: dateLabel(value.created_at) });
-const formatElapsed = (milliseconds: number): string => {
-  const seconds = Math.max(0, Math.round(milliseconds / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ${seconds % 60}s`;
-  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
-};
 const mapToolRun = (value: ToolRunDto): ToolRunDetail => {
   const result = value.result ?? {};
   return {
@@ -142,7 +150,7 @@ const mapToolRun = (value: ToolRunDto): ToolRunDetail => {
   };
 };
 const mapReport = (value: ReportDto, task?: Task): Report => ({ id: value.id, caseId: value.case_id, taskId: value.task_id, title: value.title, challengeId: value.challenge_id ?? task?.challengeId ?? null, sessionId: value.session_id ?? task?.sessionId ?? "", version: value.version, updatedAt: dateLabel(value.updated_at), status: value.status, generationMode: value.generation_mode, attemptCount: value.attempt_count, error: value.failure ? failureText(value.failure) : undefined, failure: value.failure ?? undefined, evidenceIds: value.evidence_ids, toolRunIds: [], candidateFlag: null, content: "" });
-const mapEvidence = (value: EvidenceDto, caseId: string): Evidence => ({ id: value.id, challengeId: caseId, caseId, artifactId: value.artifact_id, type: "artifact", title: value.locator, locator: value.locator, summary: value.note, source: "Source link not projected", toolRunId: "", sessionId: "", confidence: confidence(value.confidence), createdAt: dateLabel(value.created_at), content: "" });
+const mapEvidence = (value: EvidenceDto, caseId: string): Evidence => ({ id: value.id, challengeId: caseId, caseId, artifactId: value.artifact_id, type: "artifact", title: value.locator, locator: value.locator, summary: value.note, source: t("api.evidence.sourceNotProjected"), toolRunId: "", sessionId: "", confidence: confidence(value.confidence), createdAt: dateLabel(value.created_at), content: "" });
 async function loadRemote(signal?: AbortSignal): Promise<WorkbenchData> {
   const [dashboard, cases, projectDtos, sessionDtos, taskDtos, challengeDtos, modelDtos, mcpDtos, agentDtos] = await Promise.all([getDashboard(signal), listCases(signal), listProjects(signal), listSessions(signal), listTasks(signal), listChallenges(signal), listModels(signal), listMcp(signal), listAgents(signal)]);
   const caseIds = cases.map(item => item.id);
@@ -156,7 +164,7 @@ async function loadRemote(signal?: AbortSignal): Promise<WorkbenchData> {
     const detail = detailById.get(value.id) ?? null;
     return {
       id: value.id,
-      title: detail?.title ?? `Session ${value.id}`,
+      title: detail?.title ?? t("api.sessionTitle", { id: value.id }),
       titleIsOperatorSet: Boolean(detail?.title),
       projectId: value.project_id,
       challengeId: value.challenge_id,
@@ -164,7 +172,7 @@ async function loadRemote(signal?: AbortSignal): Promise<WorkbenchData> {
       taskId: value.task_id,
       updatedAt: dateLabel(value.updated_at),
       status: detail?.status ?? value.status,
-      model: detail?.usage.model ?? detail?.usage.model_profile_id ?? "Model not reported yet",
+      model: detail?.usage.model ?? detail?.usage.model_profile_id ?? t("api.model.notReportedYet"),
       agent: value.role,
       tokens: detail?.usage.total_tokens ?? null,
       turnCount: detail?.turn_count ?? 0,
@@ -194,10 +202,18 @@ async function loadRemote(signal?: AbortSignal): Promise<WorkbenchData> {
     try { item.content = await artifactContent(value.case_id, value.artifact_id, signal); } catch (error) { item.contentError = errorText(error); }
     return item;
   }));
-  const models: ModelProfile[] = modelDtos.map((value: ModelProfileDto) => ({ id: value.id, name: value.name, provider: value.provider, baseUrl: value.base_url, model: value.model, credentialHint: value.credential_hint ?? (value.credential_configured ? "Credential configured" : "No credential configured"), contextWindow: value.context_window, maxTokens: value.max_tokens, reasoning: reasoning(value.reasoning_effort), timeout: value.idle_timeout_seconds, retries: value.max_retries, isDefault: false, enabled: value.enabled, status: "unknown", revision: value.revision }));
-  const mcp: McpServer[] = mcpDtos.map((value: McpServerDto) => ({ id: value.id, name: value.name, transport: transport(value.transport), endpoint: value.url ?? (value.command_configured ? "Command configured (arguments are not returned)" : "No command configured"), enabled: value.enabled, status: "unknown", tools: [], calls: null, failureRate: null, revision: value.revision, commandConfigured: value.command_configured }));
-  const agents: AgentProfile[] = agentDtos.map((value: AgentProfileDto) => ({ id: value.id, name: value.name, role: value.role, description: "Backend AgentProfile", modelId: value.model_profile_id, prompt: value.system_prompt, tools: value.tool_allowlist, tokenBudget: value.budget_tokens, timeout: value.timeout_seconds, concurrency: value.max_concurrency, subagents: value.max_children, readonly: permission(value.permission_mode) === "read_only", version: value.revision, revision: value.revision, enabled: value.enabled }));
-  const tools: WorkbenchData["tools"] = [...new Map(runDtos.map(run => [run.tool, run])).values()].map(run => ({ id: run.id, name: run.tool, category: run.action, description: "Observed governed ToolRun; ToolDefinition metadata is not available.", status: run.status, source: "native", calls: null, successRate: null, allowlisted: false }));
+  const models: ModelProfile[] = modelDtos.map((value: ModelProfileDto) => ({
+    id: value.id, name: value.name, provider: value.provider, baseUrl: value.base_url, model: value.model,
+    credentialHint: value.credential_hint ?? (value.credential_configured ? t("models.credentialConfigured") : t("models.noCredential")),
+    contextWindow: value.context_window, maxTokens: value.max_tokens, reasoning: reasoning(value.reasoning_effort),
+    timeout: value.idle_timeout_seconds, retries: value.max_retries, isDefault: false, enabled: value.enabled,
+    status: value.status === "healthy" || value.status === "degraded" || value.status === "failing" ? value.status : "unknown",
+    revision: value.revision, lastError: value.last_error ?? undefined,
+    checkedAt: value.checked_at ? dateLabel(value.checked_at) : null, latencyMs: value.latency_ms ?? null,
+  }));
+  const mcp: McpServer[] = mcpDtos.map((value: McpServerDto) => ({ id: value.id, name: value.name, transport: transport(value.transport), endpoint: value.url ?? (value.command_configured ? t("api.mcp.commandConfigured") : t("api.mcp.noCommandConfigured")), enabled: value.enabled, status: value.status === "healthy" || value.status === "degraded" || value.status === "failing" ? value.status : "unknown", tools: [], calls: null, failureRate: null, revision: value.revision, commandConfigured: value.command_configured, lastError: value.last_error ?? undefined, checkedAt: value.checked_at ? dateLabel(value.checked_at) : null, latencyMs: value.latency_ms ?? null }));
+  const agents: AgentProfile[] = agentDtos.map((value: AgentProfileDto) => ({ id: value.id, name: value.name, role: value.role, description: t("api.agent.backendProfile"), modelId: value.model_profile_id, prompt: value.system_prompt, tools: value.tool_allowlist, tokenBudget: value.budget_tokens, timeout: value.timeout_seconds, concurrency: value.max_concurrency, subagents: value.max_children, readonly: permission(value.permission_mode) === "read_only", version: value.revision, revision: value.revision, enabled: value.enabled }));
+  const tools: WorkbenchData["tools"] = [...new Map(runDtos.map(run => [run.tool, run])).values()].map(run => ({ id: run.id, name: run.tool, category: run.action, description: t("api.tool.observedOnly"), status: run.status, source: "native", calls: null, successRate: null, allowlisted: false }));
   const settingsResult = await getSettings(WORKBENCH_ENVIRONMENT, signal).then(value => ({ value, error: undefined as string | undefined })).catch((cause: unknown) => ({ value: null, error: errorText(cause) }));
   // The catalog is read here as well, because the Tools page is not always the
   // page being viewed and its availability is a fact about this backend.
@@ -224,17 +240,17 @@ async function loadMock(): Promise<WorkbenchData> {
   const { workbenchApi: mock } = await import("./workbench-mock");
   const value = await mock.load();
   const projectNames = [...new Set(value.challenges.map(challenge => challenge.project))];
-  const projects: Project[] = projectNames.map((name, index) => ({ id: `mock-project-${index + 1}`, name, description: "Explicit mock project", status: "active", environment: "production", revision: 0, createdAt: "Mock fixture", updatedAt: "Mock fixture" }));
+  const projects: Project[] = projectNames.map((name, index) => ({ id: `mock-project-${index + 1}`, name, description: t("api.mock.project"), status: "active", environment: "production", revision: 0, createdAt: t("api.mock.fixture"), updatedAt: t("api.mock.fixture") }));
   const projectIdFor = (name: string) => projects.find(project => project.name === name)?.id ?? projects[0]?.id ?? "mock-project-1";
   return {
     projects,
     // The explicit mock has no Cases, so "new conversation" reports that the
     // backend (which this mode is not) is absent rather than faking a task.
     cases: [],
-    sessions: value.sessions.map(session => { const challenge = value.challenges.find(item => item.id === session.challengeId); return {...session, projectId: projectIdFor(challenge?.project ?? "Mock project"), caseId: session.challengeId, taskId: "", turnCount: 0, lastTurnStatus: null, lastFinishReason: null, titleIsOperatorSet: false}; }),
+    sessions: value.sessions.map(session => { const challenge = value.challenges.find(item => item.id === session.challengeId); return {...session, projectId: projectIdFor(challenge?.project ?? t("api.mock.projectName")), caseId: session.challengeId, taskId: "", turnCount: 0, lastTurnStatus: null, lastFinishReason: null, titleIsOperatorSet: false}; }),
     messages: value.messages.map(message => ({...message, approval: message.approval ? {...message.approval, caseId: "", argumentsSha256: "test-only"} : undefined})),
-    tasks: value.tasks.map(task => { const challenge = value.challenges.find(item => item.id === task.challengeId); return {...task, projectId: projectIdFor(challenge?.project ?? "Mock project"), caseId: task.challengeId, turns: null, canPause: false, canResume: false, canCancel: false, canRetry: false, canPauseKnown: false, lastTurnStatus: null}; }),
-    challenges: value.challenges.map(challenge => ({...challenge, projectId: projectIdFor(challenge.project), description: "Explicit mock challenge", caseIds: [challenge.id], revision: 0, externalId: null, environment: challenge.environment === "test" ? "test" : "production"})),
+    tasks: value.tasks.map(task => { const challenge = value.challenges.find(item => item.id === task.challengeId); return {...task, projectId: projectIdFor(challenge?.project ?? t("api.mock.projectName")), caseId: task.challengeId, turns: null, canPause: false, canResume: false, canCancel: false, canRetry: false, canPauseKnown: false, lastTurnStatus: null}; }),
+    challenges: value.challenges.map(challenge => ({...challenge, projectId: projectIdFor(challenge.project), description: t("api.mock.challengeDescription"), caseIds: [challenge.id], revision: 0, externalId: null, environment: challenge.environment === "test" ? "test" : "production"})),
     reports: value.reports.map(report => ({...report, caseId: report.challengeId, taskId: "", generationMode: "deterministic_fallback", attemptCount: 1, status: report.status === "ready" ? "completed" : report.status === "generating" ? "running" : report.status})),
     evidence: value.evidence.map(item => ({...item, caseId: item.challengeId, artifactId: item.id})),
     models: value.models.map(model => ({...model, enabled: true, status: "unknown", revision: 0})),

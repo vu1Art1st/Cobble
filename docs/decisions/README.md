@@ -43,6 +43,9 @@ Use an ADR when a change affects architecture, a public contract, data schema, P
 - `0028-harness-diagnostics-tool-readiness.md`
 - `0029-cobble-native-backend-workbench.md`
 - `0030-profile-namespace-tool-mapping.md`
+- `0031-dual-graph-boundary-and-single-writer.md`
+- `0032-naming-unification-and-compat-window.md`
+- `0033-dsh-reuse-boundary.md`
 
 ## Binding Architecture Baseline
 

@@ -83,6 +83,8 @@ def get_artifact_content(
         media_type=artifact.mime_type,
         headers={
             "Content-Disposition": "inline",
+            # ADR-0032: write both names for one release cycle; the new one wins.
+            "X-Cobble-Artifact-SHA256": artifact.sha256,
             "X-Cairn-Artifact-SHA256": artifact.sha256,
         },
     )

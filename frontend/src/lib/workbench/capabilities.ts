@@ -1,4 +1,5 @@
 import type { Capability } from "../workbench-types";
+import { t } from "@/i18n";
 
 /**
  * Capability detection.
@@ -36,7 +37,7 @@ export function deriveCapabilities(observations: readonly Observation[]): Capabi
         label: observation.label,
         available: null,
         endpoint: observation.endpoint,
-        reason: `not exercised yet: ${observation.reason}`,
+        reason: t("api.capability.notExercised", { reason: observation.reason }),
       };
     }
     if (observation.served) {

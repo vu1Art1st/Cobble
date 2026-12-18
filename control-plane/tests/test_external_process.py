@@ -30,10 +30,10 @@ def _request(
 
 
 def test_external_process_captures_success(work_tmp_path: Path) -> None:
-    result = _runner(work_tmp_path).run(_request(work_tmp_path, "print('cairn-process-ok')"))
+    result = _runner(work_tmp_path).run(_request(work_tmp_path, "print('cobble-process-ok')"))
 
     assert result.exit_code == 0
-    assert result.stdout == b"cairn-process-ok\r\n" or result.stdout == b"cairn-process-ok\n"
+    assert result.stdout == b"cobble-process-ok\r\n" or result.stdout == b"cobble-process-ok\n"
     assert result.stderr == b""
     assert result.timed_out is False
     assert result.cancelled is False
