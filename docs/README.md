@@ -18,6 +18,7 @@
 - `docs/BACKEND_PHASE4_STATUS.md`：Phase 4 后端实现状态与目标状态的分别标注、门禁结果与未达成项。
 - `docs/PHASE5_PREP_PLAN.md`：第五阶段前置专项方案（中文界面、Cairn 命名统一、双图架构、配置参考、DSH 基座评估；已批准，按 ADR-0031/0032/0033 实施）。
 - `docs/PHASE5_STATUS.md`：第五阶段前置专项实施状态（实现与目标分开记录，W1 已完成项、未完成项与门禁结果）。
+- `docs/PHASE5_RELEASE_NOTES.md`：第五阶段前置专项发布说明、兼容升级步骤与明确未完成项。
 - `docs/decisions/0031-dual-graph-boundary-and-single-writer.md`：双图边界与单写者（图事实只由 core 写，BFF `task_intents` 不是图事实）。
 - `docs/decisions/0032-naming-unification-and-compat-window.md`：Cairn→Cobble 命名统一与兼容窗口（旧 env/旧库/旧 profile 保留并告警）。
 - `docs/decisions/0033-dsh-reuse-boundary.md`：DSH 复用边界（不迁基座、不 fork、只读会话镜像）。
