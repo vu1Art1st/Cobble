@@ -146,7 +146,7 @@ def test_production_refuses_a_legacy_fact_mutation_without_a_key(
 ) -> None:
     strict = SettingsStore.load(
         settings_store.config_file,
-        environ={"CAIRNRE_SERVER_REQUIRE_IDEMPOTENCY_KEY": "true"},
+        environ={"COBBLE_SERVER_REQUIRE_IDEMPOTENCY_KEY": "true"},
     )
     assert strict.get_server().require_idempotency_key is True
     app = create_app(strict)
@@ -170,7 +170,7 @@ def test_production_refuses_a_legacy_fact_mutation_without_a_key(
 def test_the_same_key_does_not_create_a_second_case(settings_store: SettingsStore) -> None:
     strict = SettingsStore.load(
         settings_store.config_file,
-        environ={"CAIRNRE_SERVER_REQUIRE_IDEMPOTENCY_KEY": "true"},
+        environ={"COBBLE_SERVER_REQUIRE_IDEMPOTENCY_KEY": "true"},
     )
     app = create_app(strict)
     key = uuid4().hex

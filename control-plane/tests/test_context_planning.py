@@ -284,7 +284,7 @@ def test_prompt_state_writer_publishes_hash_verified_dynamic_context(
             user_request="Use the dynamic evidence marker",
             search_query="dynamic evidence",
         )
-        state_path = work_tmp_path / "dsh-home" / "cairn-prompt" / "state.json"
+        state_path = work_tmp_path / "dsh-home" / "cobble-prompt" / "state.json"
         writer = PromptStateWriter(
             prompts=app.state.prompt_registry,
             state_path=state_path,

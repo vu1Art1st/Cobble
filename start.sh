@@ -213,6 +213,31 @@ EOF
   set +a
 }
 
+# ADR-0032: the Cobble harness variables win; Cairn-era names still work for
+# one release cycle and emit a warning. Fixed pairs only, so no indirect
+# parameter expansion (which zsh does not support the same way) is needed.
+migrate_legacy_harness_env() {
+  for _pair in \
+    "COBBLE_MOCK_BASE_URL:CAIRN_MOCK_BASE_URL" \
+    "COBBLE_MOCK_API_KEY:CAIRN_MOCK_API_KEY" \
+    "COBBLE_STRATA_BASE_URL:CAIRN_STRATA_BASE_URL" \
+    "COBBLE_STRATA_API_KEY:CAIRN_STRATA_API_KEY" \
+    "COBBLE_PROMPT_STATE_PATH:CAIRN_PROMPT_STATE_PATH"; do
+    _new="${_pair%%:*}"
+    _old="${_pair##*:}"
+    eval "_new_value=\${$_new:-}"
+    eval "_old_value=\${$_old:-}"
+    if [ -n "$_old_value" ]; then
+      if [ -z "$_new_value" ]; then
+        eval "export $_new=\"\$_old_value\""
+        echo "WARN: 环境变量 $_old 已弃用，请改用 $_new" >&2
+      elif [ "$_new_value" != "$_old_value" ]; then
+        echo "WARN: $_new 与已弃用的 $_old 同时设置，以 $_new 为准" >&2
+      fi
+    fi
+  done
+}
+
 resolve_root_path() {
   # NOTE: "path" is a zsh special parameter bound to PATH; never use it as a
   # local name here or the function loses its executable search path.
@@ -234,6 +259,7 @@ resolve_executable_path() {
 
 # Keep configuration relative; convert only at the process boundary.
 prepare_defaults() {
+  migrate_legacy_harness_env
   export COBBLE_ROOT="$ROOT_DIR"
   export COBBLE_WORKDIR="$(resolve_root_path "${COBBLE_WORKDIR:-var}")"
 
@@ -467,7 +493,7 @@ running_control_plane_port() {
   proc_matches "$_rpid" "$CP_NEEDLE" || return 1
   [ -r "/proc/$_rpid/environ" ] || return 1
   _rport="$(tr '\0' '\n' < "/proc/$_rpid/environ" 2>/dev/null \
-    | sed -n 's/^CAIRNRE_SERVER_PORT=//p' \
+    | sed -n -e 's/^COBBLE_SERVER_PORT=//p' -e 's/^CAIRNRE_SERVER_PORT=//p' \
     | head -n 1)"
   [ -n "$_rport" ] || return 1
   printf '%s\n' "$_rport"
@@ -589,7 +615,7 @@ workbench_env() {
   resolve_workbench_commands
   prepare_workbench_dirs
   if [ -n "$CP_PORT_OVERRIDE" ]; then
-    export CAIRNRE_SERVER_PORT="$CP_PORT_OVERRIDE"
+    export COBBLE_SERVER_PORT="$CP_PORT_OVERRIDE"
   fi
   CP_URL="$(control_plane_url)"
   # Keep the Vite proxy pointed at the control-plane we are actually starting.
@@ -758,8 +784,8 @@ if missing:
 base_url = None
 for patch in harness.effective_patches:
     text = Path(patch).read_text(encoding="utf-8", errors="replace")
-    if "CAIRN_MOCK_BASE_URL" in text:
-        base_url = os.environ.get("CAIRN_MOCK_BASE_URL", "http://127.0.0.1:18082")
+    if "COBBLE_MOCK_BASE_URL" in text:
+        base_url = os.environ.get("COBBLE_MOCK_BASE_URL", "http://127.0.0.1:18082")
         break
 if base_url is not None:
     parsed = urlparse(base_url)
@@ -982,8 +1008,8 @@ show_status() {
   local _live_port=""
   _live_port="$(running_control_plane_port || true)"
   if [ -n "$_live_port" ]; then
-    CAIRNRE_SERVER_PORT="$_live_port"
-    export CAIRNRE_SERVER_PORT
+    COBBLE_SERVER_PORT="$_live_port"
+    export COBBLE_SERVER_PORT
   fi
   echo "  页面:     $(control_plane_url)/"
   if [ -f "$FE_DIR/dist/index.html" ]; then

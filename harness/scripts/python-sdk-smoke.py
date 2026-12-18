@@ -1,4 +1,4 @@
-"""Deterministic end-to-end smoke for the CairnRE DSH runtime adapter."""
+"""Deterministic end-to-end smoke for the Cobble DSH runtime adapter."""
 
 import json
 from pathlib import Path
@@ -9,15 +9,15 @@ from cobble.harness.dsh_runtime import DshRuntimeAdapter, DshRuntimeConfig
 def main() -> None:
     repo_root = Path(__file__).resolve().parents[2]
     config = DshRuntimeConfig(
-        profile="cairn-sdk",
-        patches=(repo_root / "harness" / "patches" / "cairn-sdk-fake-provider.yml",),
+        profile="cobble-sdk",
+        patches=(repo_root / "harness" / "patches" / "cobble-sdk-fake-provider.yml",),
         dsh_home=repo_root / "var" / "dsh-home",
         workspace=repo_root,
-        provider="cairn-mock",
-        model="cairn-mock",
+        provider="cobble-mock",
+        model="cobble-mock",
         max_tokens=4096,
         env={
-            "CAIRN_MOCK_API_KEY": "mock-key",
+            "COBBLE_MOCK_API_KEY": "mock-key",
             "DSH_TELEMETRY_MODE": "DISABLED",
         },
         initialize_timeout_seconds=30,

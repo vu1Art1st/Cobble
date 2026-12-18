@@ -120,14 +120,14 @@ def test_an_enabled_runtime_reads_back_usage_model_and_finish_reason(
     assert turn.status_code == 200, turn.text
     body = turn.json()
     assert body["total_tokens"] == 42
-    assert body["provider"] == "cairn-mock"
-    assert body["model"] == "cairn-mock"
+    assert body["provider"] == "cobble-mock"
+    assert body["model"] == "cobble-mock"
     assert body["finish_reason"] == "stop"
 
     assert detail["status"] == "completed"
     assert detail["usage"]["total_tokens"] == 42
-    assert detail["usage"]["model"] == "cairn-mock"
-    assert detail["usage"]["provider"] == "cairn-mock"
+    assert detail["usage"]["model"] == "cobble-mock"
+    assert detail["usage"]["provider"] == "cobble-mock"
     assert detail["finish_reason"] == "stop"
     assert detail["tool_run_ids"] == ["run_mcp_1"]
     assert detail["cancel_requested_at"] is None

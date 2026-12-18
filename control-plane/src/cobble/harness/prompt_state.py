@@ -1,5 +1,6 @@
-"""Atomic Prompt state bridge between CairnRE and the local DSH plugin."""
+"""Atomic Prompt state bridge between Cobble and the local DSH plugin."""
 
+import logging
 import os
 import tempfile
 from dataclasses import dataclass
@@ -10,6 +11,8 @@ from cobble.context.planner import ContextPlanResult
 from cobble.errors import InvalidRequestError, StorageError
 from cobble.prompts.registry import PromptRegistry, PromptRole
 from cobble.storage.json_values import JsonObject, encode_json_object
+
+_LOGGER = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True, slots=True)
@@ -37,12 +40,22 @@ class PromptStateWriter:
         prompts: PromptRegistry,
         dsh_home: Path,
     ) -> PromptStateWriter:
-        """Build the default CairnRE-managed state path under DSH home."""
+        """Build the default Cobble-managed state path under DSH home.
 
-        return cls(
-            prompts=prompts,
-            state_path=dsh_home / "cairn-prompt" / "state.json",
-        )
+        ADR-0032: the new directory wins. An existing legacy state file is
+        still read so an upgraded installation does not look empty.
+        """
+
+        current = dsh_home / "cobble-prompt" / "state.json"
+        legacy = dsh_home / "cairn-prompt" / "state.json"
+        if not current.exists() and legacy.exists():
+            _LOGGER.warning(
+                "using legacy prompt state path %s; migrate to %s",
+                legacy,
+                current,
+            )
+            return cls(prompts=prompts, state_path=legacy)
+        return cls(prompts=prompts, state_path=current)
 
     def write(self, *, plan: ContextPlanResult, role: PromptRole) -> PromptStateRecord:
         """Atomically publish one sendable plan for the DSH plugin."""

@@ -1,3 +1,4 @@
+import logging
 import shutil
 from pathlib import Path
 
@@ -38,7 +39,7 @@ server:
   access_log: false
 storage:
   data_root: "../data"
-  sqlite_path: "../data/cairnre.sqlite3"
+  sqlite_path: "../data/cobble.sqlite3"
   migrations_path: "../migrations"
   busy_timeout_ms: 5000
   artifact_read_limit_bytes: 1048576
@@ -83,13 +84,13 @@ context_policy:
 harness:
   enabled: false
   mode: "diagnostic"
-  profile: "cairn-sdk"
+  profile: "cobble-sdk"
   patches: []
   prompt_state_patch: null
   dsh_home: "."
   workspace: "."
-  provider: "cairn-mock"
-  model: "cairn-mock"
+  provider: "cobble-mock"
+  model: "cobble-mock"
   reasoning_effort: null
   max_tokens: 4096
   initialize_timeout_seconds: 30
@@ -108,7 +109,7 @@ def test_settings_load_resolves_relative_paths(work_tmp_path: Path) -> None:
 
     storage = store.get_storage()
     assert storage.data_root == (work_tmp_path / "data").resolve()
-    assert storage.sqlite_path == (work_tmp_path / "data" / "cairnre.sqlite3").resolve()
+    assert storage.sqlite_path == (work_tmp_path / "data" / "cobble.sqlite3").resolve()
     assert storage.migrations_path == (work_tmp_path / "migrations").resolve()
     assert store.get_tools().catalog_path == (config_file.parent / "tools.yaml").resolve()
 
@@ -123,15 +124,15 @@ def test_settings_environment_overrides_yaml(work_tmp_path: Path) -> None:
     store = SettingsStore.load(
         config_file,
         environ={
-            "CAIRNRE_SERVER_PORT": "9876",
-            "CAIRNRE_STORAGE_BUSY_TIMEOUT_MS": "7500",
-            "CAIRNRE_DEVICE_ADB_EXECUTABLE": str(adb_executable),
-            "CAIRNRE_DEVICE_FRIDA_EXECUTABLE": str(frida_executable),
-            "CAIRNRE_DEVICE_FRIDA_PS_EXECUTABLE": str(frida_ps_executable),
-            "CAIRNRE_DEVICE_FRIDA_SERVER_PATH": str(frida_server),
-            "CAIRNRE_DEVICE_DEFAULT_SERIAL": "127.0.0.1:16384",
-            "CAIRNRE_DEVICE_EMULATOR_PORT": "16384",
-            "CAIRNRE_REVERSE_JADX_EXPECTED_VERSION": "1.5.6",
+            "COBBLE_SERVER_PORT": "9876",
+            "COBBLE_STORAGE_BUSY_TIMEOUT_MS": "7500",
+            "COBBLE_DEVICE_ADB_EXECUTABLE": str(adb_executable),
+            "COBBLE_DEVICE_FRIDA_EXECUTABLE": str(frida_executable),
+            "COBBLE_DEVICE_FRIDA_PS_EXECUTABLE": str(frida_ps_executable),
+            "COBBLE_DEVICE_FRIDA_SERVER_PATH": str(frida_server),
+            "COBBLE_DEVICE_DEFAULT_SERIAL": "127.0.0.1:16384",
+            "COBBLE_DEVICE_EMULATOR_PORT": "16384",
+            "COBBLE_REVERSE_JADX_EXPECTED_VERSION": "1.5.6",
         },
     )
 
@@ -146,6 +147,62 @@ def test_settings_environment_overrides_yaml(work_tmp_path: Path) -> None:
     assert store.get_reverse().jadx_expected_version == "1.5.6"
 
 
+def test_legacy_cairnre_env_names_still_work_with_a_warning(
+    work_tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    config_file = _write_config(work_tmp_path)
+
+    with caplog.at_level(logging.WARNING):
+        store = SettingsStore.load(
+            config_file, environ={"CAIRNRE_SERVER_PORT": "9876"}
+        )
+
+    assert store.get_server().port == 9876
+    assert any(
+        "CAIRNRE_SERVER_PORT" in record.getMessage()
+        and "deprecated" in record.getMessage()
+        for record in caplog.records
+    )
+
+
+def test_new_env_name_wins_when_both_prefixes_are_set(
+    work_tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    config_file = _write_config(work_tmp_path)
+
+    with caplog.at_level(logging.WARNING):
+        store = SettingsStore.load(
+            config_file,
+            environ={
+                "COBBLE_SERVER_PORT": "9123",
+                "CAIRNRE_SERVER_PORT": "9876",
+            },
+        )
+
+    assert store.get_server().port == 9123
+    assert any("COBBLE_SERVER_PORT wins" in record.getMessage() for record in caplog.records)
+
+
+def test_new_database_name_falls_back_to_legacy_file_until_migrated(
+    work_tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    config_file = _write_config(work_tmp_path)
+    data_root = work_tmp_path / "data"
+    data_root.mkdir()
+    legacy = data_root / "cairnre.sqlite3"
+    legacy.write_bytes(b"legacy")
+
+    with caplog.at_level(logging.WARNING):
+        store = SettingsStore.load(config_file, environ={})
+
+    assert store.get_storage().sqlite_path == legacy.resolve()
+    assert any("legacy SQLite database" in record.getMessage() for record in caplog.records)
+
+    current = data_root / "cobble.sqlite3"
+    current.write_bytes(b"current")
+    assert SettingsStore.load(config_file, environ={}).get_storage().sqlite_path == current.resolve()
+
+
 def test_settings_rejects_non_loopback_host(work_tmp_path: Path) -> None:
     config_file = _write_config(work_tmp_path, host="0.0.0.0")
 
@@ -158,7 +215,7 @@ def test_settings_rejects_non_loopback_host(work_tmp_path: Path) -> None:
 def test_settings_rejects_sqlite_path_outside_data_root(work_tmp_path: Path) -> None:
     config_file = _write_config(work_tmp_path)
     content = config_file.read_text(encoding="utf-8").replace(
-        "../data/cairnre.sqlite3",
+        "../data/cobble.sqlite3",
         "../outside.sqlite3",
     )
     config_file.write_text(content, encoding="utf-8")

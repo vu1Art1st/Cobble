@@ -6,6 +6,7 @@ from pathlib import Path
 from typing import Literal
 
 from cobble.harness.dsh_runtime import (
+    effective_profile_name,
     dsh_import_available,
     dsh_runtime_version,
     dsh_sdk_version,
@@ -84,6 +85,7 @@ def diagnose_harness(
             hint="Check harness.dsh_home in app.yaml",
         ),
         _patches_check(settings.patches),
+        _profile_check(settings.profile, settings.dsh_home),
     ]
     if settings.mode == "agent":
         checks.append(_patch_check("prompt_state_patch", settings.prompt_state_patch))
@@ -158,6 +160,34 @@ def _patches_check(patches: tuple[Path, ...]) -> HarnessDiagnosticCheck:
         id="patches",
         status="ok",
         message=f"All {len(patches)} configured harness patches are readable",
+    )
+
+
+def _profile_check(profile: str, dsh_home: Path) -> HarnessDiagnosticCheck:
+    current = dsh_home / "profiles" / profile
+    legacy = effective_profile_name(profile, dsh_home)
+    if legacy != profile:
+        return HarnessDiagnosticCheck(
+            id="profile",
+            status="warning",
+            message=(
+                f"Profile {profile} is missing; legacy profile {legacy} will be used"
+            ),
+            hint=(
+                "Copy harness/profiles/cobble-sdk to $DSH_HOME/profiles/cobble-sdk "
+                "(or run pnpm install there), then restart"
+            ),
+        )
+    if current.is_dir():
+        return HarnessDiagnosticCheck(
+            id="profile",
+            status="ok",
+            message=f"Profile {profile} directory exists",
+        )
+    return HarnessDiagnosticCheck(
+        id="profile",
+        status="ok",
+        message="Profile directory is not present under this DSH home yet",
     )
 
 

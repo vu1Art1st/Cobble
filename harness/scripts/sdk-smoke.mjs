@@ -7,13 +7,13 @@ import { DeepSeekHarness } from "@deepseek-ai/dsh-sdk-client";
 const repoRoot = path.resolve(import.meta.dirname, "..", "..");
 const sessionId = `session-${randomUUID().replaceAll("-", "")}`;
 const harness = new DeepSeekHarness({
-  profile: "cairn-sdk",
-  patches: [path.join(repoRoot, "harness", "patches", "cairn-sdk-fake-provider.yml")],
+  profile: "cobble-sdk",
+  patches: [path.join(repoRoot, "harness", "patches", "cobble-sdk-fake-provider.yml")],
   dshHome: path.join(repoRoot, ".runtime", "dsh-home"),
   cwd: repoRoot,
   processCwd: repoRoot,
-  provider: "cairn-mock",
-  model: "cairn-mock",
+  provider: "cobble-mock",
+  model: "cobble-mock",
   maxTokens: 4096,
 });
 

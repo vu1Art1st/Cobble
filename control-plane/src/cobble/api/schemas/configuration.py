@@ -28,16 +28,20 @@ class _ResourceBase(BaseModel):
 
 class ModelProfileCreate(_ResourceBase):
     provider: str = Field(min_length=1, max_length=128)
+    format: Literal["openai", "anthropic", "openai-responses"] = "openai"
     base_url: str = Field(min_length=1, max_length=2048)
     model: str = Field(min_length=1, max_length=256)
     context_window: int = Field(default=32768, ge=1024, le=10_000_000)
     max_tokens: int = Field(default=4096, ge=1, le=1_000_000)
     reasoning_effort: str | None = Field(default=None, max_length=32)
+    thinking_type: Literal["disabled", "enabled"] = "enabled"
     request_timeout_seconds: float = Field(default=600, gt=0, le=3600)
     idle_timeout_seconds: float = Field(default=60, gt=0, le=3600)
     max_retries: int = Field(default=0, ge=0, le=10)
     rate_limit_per_minute: int | None = Field(default=None, ge=1, le=100_000)
+    rate_per_second: int | None = Field(default=None, ge=1, le=100_000)
     proxy: str | None = Field(default=None, max_length=2048)
+    is_default: bool = False
     api_key: SecretStr | None = None
 
 
@@ -46,16 +50,20 @@ class ModelProfileUpdate(BaseModel):
 
     name: str | None = Field(default=None, min_length=1, max_length=120)
     provider: str | None = Field(default=None, min_length=1, max_length=128)
+    format: Literal["openai", "anthropic", "openai-responses"] | None = None
     base_url: str | None = Field(default=None, min_length=1, max_length=2048)
     model: str | None = Field(default=None, min_length=1, max_length=256)
     context_window: int | None = Field(default=None, ge=1024, le=10_000_000)
     max_tokens: int | None = Field(default=None, ge=1, le=1_000_000)
     reasoning_effort: str | None = Field(default=None, max_length=32)
+    thinking_type: Literal["disabled", "enabled"] | None = None
     request_timeout_seconds: float | None = Field(default=None, gt=0, le=3600)
     idle_timeout_seconds: float | None = Field(default=None, gt=0, le=3600)
     max_retries: int | None = Field(default=None, ge=0, le=10)
     rate_limit_per_minute: int | None = Field(default=None, ge=1, le=100_000)
+    rate_per_second: int | None = Field(default=None, ge=1, le=100_000)
     proxy: str | None = Field(default=None, max_length=2048)
+    is_default: bool | None = None
     enabled: bool | None = None
     api_key: SecretStr | None = None
 
@@ -67,16 +75,20 @@ class ModelProfileResponse(BaseModel):
     kind: Literal["model_profile"]
     name: str
     provider: str
+    format: str
     base_url: str
     model: str
     context_window: int
     max_tokens: int
     reasoning_effort: str | None
+    thinking_type: str
     request_timeout_seconds: float
     idle_timeout_seconds: float
     max_retries: int
     rate_limit_per_minute: int | None
+    rate_per_second: int | None
     proxy: str | None
+    is_default: bool = False
     enabled: bool
     scope: str
     project_id: str | None
@@ -86,6 +98,7 @@ class ModelProfileResponse(BaseModel):
     last_error: str | None = None
     checked_at: str | None = None
     latency_ms: int | None = None
+    cooldown_until: str | None = None
     credential_configured: bool
     credential_hint: str | None
     created_at: str
@@ -152,6 +165,7 @@ class McpServerResponse(BaseModel):
     last_error: str | None = None
     checked_at: str | None = None
     latency_ms: int | None = None
+    cooldown_until: str | None = None
     created_at: str
     updated_at: str
 
@@ -248,6 +262,7 @@ class ConfigurationHealthResponse(BaseModel):
     latency_ms: int | None
     checked_at: str | None
     check_kind: str | None
+    cooldown_until: str | None = None
 
 
 class ConfigurationValidationResponse(BaseModel):

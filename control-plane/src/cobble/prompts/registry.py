@@ -27,7 +27,7 @@ _VARIABLE_PATTERN = r"^[a-z][a-z0-9_]*$"
 
 
 class PromptRole(StrEnum):
-    """Stable Prompt roles used by CairnRE Agent turns."""
+    """Stable Prompt roles used by Cobble Agent turns."""
 
     planner = "planner"
     device_worker = "device_worker"

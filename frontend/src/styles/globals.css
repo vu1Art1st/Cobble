@@ -93,3 +93,5 @@ html:lang(zh) .nav-label{font-size:10px}
 .graph-asset{border-top:1px solid #eef3f0;padding:7px 0;display:flex;flex-direction:column;gap:3px;font-size:10px}
 .graph-asset small{color:var(--muted)}
 @media(max-width:1023px){.graph-layout{grid-template-columns:1fr}}
+.field-with-action{display:flex;gap:6px;align-items:center}.field-with-action input{flex:1;min-width:0}
+.config-status{display:flex;align-items:center;gap:3px;flex-shrink:0}

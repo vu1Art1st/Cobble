@@ -187,7 +187,7 @@ def _manager(
 def _leases(work_tmp_path: Path) -> tuple[LeaseRepository, str]:
     data_root = work_tmp_path / "data"
     migrations = Path(__file__).resolve().parents[1] / "migrations"
-    database = SqliteDatabase(data_root / "cairnre.sqlite3", 2500)
+    database = SqliteDatabase(data_root / "cobble.sqlite3", 2500)
     MigrationRunner(database, migrations).apply_pending()
     case = CaseRepository(database).create(name="Frida session", scope="CTF sample")
     return LeaseRepository(database), case.id

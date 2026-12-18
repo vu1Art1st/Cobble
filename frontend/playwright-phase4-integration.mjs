@@ -13,7 +13,7 @@ import {fileURLToPath} from "node:url";
  * a fixture that the page invented.
  *
  * Requirements: the control-plane was built and started with
- *   CAIRNRE_HARNESS_ENABLED=1
+ *   COBBLE_HARNESS_ENABLED=1
  *   COBBLE_PLATFORM_URL=http://127.0.0.1:18080 COBBLE_UID=cobble
  *   COBBLE_PASSWORD=0123456789abcdef0123456789abcdef
  * so submissions and turns can reach the mock platform and the mock provider.
@@ -75,7 +75,7 @@ try{
  // A provider left over from an earlier run is usable; a genuinely missing one is not.
  try{await startProvider()}catch(error){const alive=await fetch(`${provider.url}/`).then(()=>true).catch(()=>false);if(!alive)throw error;results.notes.push("reused an existing mock provider on "+provider.url)}
  try{await startPlatform()}catch(error){const alive=await fetch(`${platform.url}/`).then(()=>true).catch(()=>false);if(!alive)throw error;results.notes.push("reused an existing mock platform on "+platform.url)}
- const model=await api("/api/v1/workbench/model-profiles",{method:"POST",key:randomUUID(),json:{name:`Phase 4 mock ${suffix}`,provider:"cairn-mock",base_url:provider.url,model:"cairn-mock",max_tokens:2048,environment:"production",api_key:"phase4-test-key"}}).then(value=>{assert(value.response.status===201,`model create: ${value.response.status} ${JSON.stringify(value.payload)}`);return value.payload});
+ const model=await api("/api/v1/workbench/model-profiles",{method:"POST",key:randomUUID(),json:{name:`Phase 4 mock ${suffix}`,provider:"cobble-mock",base_url:provider.url,model:"cobble-mock",max_tokens:2048,environment:"production",api_key:"phase4-test-key"}}).then(value=>{assert(value.response.status===201,`model create: ${value.response.status} ${JSON.stringify(value.payload)}`);return value.payload});
  const bound=await api(`/api/v1/workbench/projects/${project.id}`,{method:"PATCH",key:randomUUID(),headers:{"If-Match":`"${project.revision}"`},json:{default_model_id:model.id}});
  assert(bound.response.ok,`project default model: ${bound.response.status} ${JSON.stringify(bound.payload)}`);
  results.seeded={project:project.id,challenge:challenge.id,case:casePayload.id,task:task.id,model:model.id};

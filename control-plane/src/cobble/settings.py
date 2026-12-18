@@ -1,5 +1,6 @@
 """Validated application settings loaded through a single store."""
 
+import logging
 import shutil
 from collections.abc import Mapping
 from ipaddress import ip_address
@@ -11,72 +12,74 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_valida
 
 from cobble.errors import ConfigurationError
 
+_LOGGER = logging.getLogger(__name__)
+
 MODEL_ONLY_PATCH = (
     Path(__file__).resolve().parents[3] / "harness" / "patches" / "cobble-model-only.yml"
 )
 DEFAULT_CONFIG_PATH = Path(__file__).resolve().parents[2] / "config" / "app.yaml"
 
 _ENV_BINDINGS: dict[str, tuple[str, ...]] = {
-    "CAIRNRE_SERVER_HOST": ("server", "host"),
-    "CAIRNRE_SERVER_PORT": ("server", "port"),
-    "CAIRNRE_SERVER_LOG_LEVEL": ("server", "log_level"),
-    "CAIRNRE_SERVER_ACCESS_LOG": ("server", "access_log"),
-    "CAIRNRE_SERVER_REQUIRE_IDEMPOTENCY_KEY": ("server", "require_idempotency_key"),
-    "CAIRNRE_STORAGE_DATA_ROOT": ("storage", "data_root"),
-    "CAIRNRE_STORAGE_SQLITE_PATH": ("storage", "sqlite_path"),
-    "CAIRNRE_STORAGE_MIGRATIONS_PATH": ("storage", "migrations_path"),
-    "CAIRNRE_STORAGE_BUSY_TIMEOUT_MS": ("storage", "busy_timeout_ms"),
-    "CAIRNRE_STORAGE_ARTIFACT_READ_LIMIT_BYTES": (
+    "COBBLE_SERVER_HOST": ("server", "host"),
+    "COBBLE_SERVER_PORT": ("server", "port"),
+    "COBBLE_SERVER_LOG_LEVEL": ("server", "log_level"),
+    "COBBLE_SERVER_ACCESS_LOG": ("server", "access_log"),
+    "COBBLE_SERVER_REQUIRE_IDEMPOTENCY_KEY": ("server", "require_idempotency_key"),
+    "COBBLE_STORAGE_DATA_ROOT": ("storage", "data_root"),
+    "COBBLE_STORAGE_SQLITE_PATH": ("storage", "sqlite_path"),
+    "COBBLE_STORAGE_MIGRATIONS_PATH": ("storage", "migrations_path"),
+    "COBBLE_STORAGE_BUSY_TIMEOUT_MS": ("storage", "busy_timeout_ms"),
+    "COBBLE_STORAGE_ARTIFACT_READ_LIMIT_BYTES": (
         "storage",
         "artifact_read_limit_bytes",
     ),
-    "CAIRNRE_STORAGE_ARTIFACT_INGEST_LIMIT_BYTES": (
+    "COBBLE_STORAGE_ARTIFACT_INGEST_LIMIT_BYTES": (
         "storage",
         "artifact_ingest_limit_bytes",
     ),
-    "CAIRNRE_STORAGE_CHUNK_MAX_CHARS": ("storage", "chunk_max_chars"),
-    "CAIRNRE_STORAGE_SEARCH_DEFAULT_LIMIT": ("storage", "search_default_limit"),
-    "CAIRNRE_STORAGE_SEARCH_MAX_LIMIT": ("storage", "search_max_limit"),
-    "CAIRNRE_EVENTS_KEEPALIVE_SECONDS": ("events", "keepalive_seconds"),
-    "CAIRNRE_EVENTS_RETRY_MS": ("events", "retry_ms"),
-    "CAIRNRE_DEVICE_ADB_EXECUTABLE": ("device", "adb_executable"),
-    "CAIRNRE_DEVICE_FRIDA_EXECUTABLE": ("device", "frida_executable"),
-    "CAIRNRE_DEVICE_FRIDA_PS_EXECUTABLE": ("device", "frida_ps_executable"),
-    "CAIRNRE_DEVICE_FRIDA_SERVER_PATH": ("device", "frida_server_path"),
-    "CAIRNRE_DEVICE_FRIDA_TEMPLATES_PATH": ("device", "frida_templates_path"),
-    "CAIRNRE_DEVICE_FRIDA_TEMPLATES_LOCK_PATH": (
+    "COBBLE_STORAGE_CHUNK_MAX_CHARS": ("storage", "chunk_max_chars"),
+    "COBBLE_STORAGE_SEARCH_DEFAULT_LIMIT": ("storage", "search_default_limit"),
+    "COBBLE_STORAGE_SEARCH_MAX_LIMIT": ("storage", "search_max_limit"),
+    "COBBLE_EVENTS_KEEPALIVE_SECONDS": ("events", "keepalive_seconds"),
+    "COBBLE_EVENTS_RETRY_MS": ("events", "retry_ms"),
+    "COBBLE_DEVICE_ADB_EXECUTABLE": ("device", "adb_executable"),
+    "COBBLE_DEVICE_FRIDA_EXECUTABLE": ("device", "frida_executable"),
+    "COBBLE_DEVICE_FRIDA_PS_EXECUTABLE": ("device", "frida_ps_executable"),
+    "COBBLE_DEVICE_FRIDA_SERVER_PATH": ("device", "frida_server_path"),
+    "COBBLE_DEVICE_FRIDA_TEMPLATES_PATH": ("device", "frida_templates_path"),
+    "COBBLE_DEVICE_FRIDA_TEMPLATES_LOCK_PATH": (
         "device",
         "frida_templates_lock_path",
     ),
-    "CAIRNRE_DEVICE_FRIDA_EXPECTED_VERSION": ("device", "frida_expected_version"),
-    "CAIRNRE_DEVICE_FRIDA_SERVER_SHA256": ("device", "frida_server_sha256"),
-    "CAIRNRE_DEVICE_DEFAULT_SERIAL": ("device", "default_serial"),
-    "CAIRNRE_DEVICE_ADB_SERVER_HOST": ("device", "adb_server_host"),
-    "CAIRNRE_DEVICE_ADB_SERVER_PORT": ("device", "adb_server_port"),
-    "CAIRNRE_DEVICE_EMULATOR_HOST": ("device", "emulator_host"),
-    "CAIRNRE_DEVICE_EMULATOR_PORT": ("device", "emulator_port"),
-    "CAIRNRE_DEVICE_FRIDA_SERVER_PORT": ("device", "frida_server_port"),
-    "CAIRNRE_DEVICE_FRIDA_SESSION_READY_SECONDS": (
+    "COBBLE_DEVICE_FRIDA_EXPECTED_VERSION": ("device", "frida_expected_version"),
+    "COBBLE_DEVICE_FRIDA_SERVER_SHA256": ("device", "frida_server_sha256"),
+    "COBBLE_DEVICE_DEFAULT_SERIAL": ("device", "default_serial"),
+    "COBBLE_DEVICE_ADB_SERVER_HOST": ("device", "adb_server_host"),
+    "COBBLE_DEVICE_ADB_SERVER_PORT": ("device", "adb_server_port"),
+    "COBBLE_DEVICE_EMULATOR_HOST": ("device", "emulator_host"),
+    "COBBLE_DEVICE_EMULATOR_PORT": ("device", "emulator_port"),
+    "COBBLE_DEVICE_FRIDA_SERVER_PORT": ("device", "frida_server_port"),
+    "COBBLE_DEVICE_FRIDA_SESSION_READY_SECONDS": (
         "device",
         "frida_session_ready_seconds",
     ),
-    "CAIRNRE_DEVICE_FRIDA_SESSION_LEASE_SECONDS": (
+    "COBBLE_DEVICE_FRIDA_SESSION_LEASE_SECONDS": (
         "device",
         "frida_session_lease_seconds",
     ),
-    "CAIRNRE_DEVICE_FRIDA_JAVA_SMOKE_TIMEOUT_SECONDS": (
+    "COBBLE_DEVICE_FRIDA_JAVA_SMOKE_TIMEOUT_SECONDS": (
         "device",
         "frida_java_smoke_timeout_seconds",
     ),
-    "CAIRNRE_REVERSE_JADX_EXECUTABLE": ("reverse", "jadx_executable"),
-    "CAIRNRE_REVERSE_JADX_EXPECTED_VERSION": ("reverse", "jadx_expected_version"),
-    "CAIRNRE_REVERSE_JADX_MAX_SOURCE_BYTES": ("reverse", "jadx_max_source_bytes"),
-    "CAIRNRE_TOOLS_CATALOG_PATH": ("tools", "catalog_path"),
-    "CAIRNRE_TOOLS_LOCK_PATH": ("tools", "lock_path"),
-    "CAIRNRE_PROMPTS_TEMPLATES_PATH": ("prompts", "templates_path"),
-    "CAIRNRE_PROMPTS_LOCK_PATH": ("prompts", "lock_path"),
-    "CAIRNRE_CONTEXT_POLICY_PATH": ("context_policy", "policy_path"),
-    "CAIRNRE_CONTEXT_POLICY_LOCK_PATH": ("context_policy", "lock_path"),
+    "COBBLE_REVERSE_JADX_EXECUTABLE": ("reverse", "jadx_executable"),
+    "COBBLE_REVERSE_JADX_EXPECTED_VERSION": ("reverse", "jadx_expected_version"),
+    "COBBLE_REVERSE_JADX_MAX_SOURCE_BYTES": ("reverse", "jadx_max_source_bytes"),
+    "COBBLE_TOOLS_CATALOG_PATH": ("tools", "catalog_path"),
+    "COBBLE_TOOLS_LOCK_PATH": ("tools", "lock_path"),
+    "COBBLE_PROMPTS_TEMPLATES_PATH": ("prompts", "templates_path"),
+    "COBBLE_PROMPTS_LOCK_PATH": ("prompts", "lock_path"),
+    "COBBLE_CONTEXT_POLICY_PATH": ("context_policy", "policy_path"),
+    "COBBLE_CONTEXT_POLICY_LOCK_PATH": ("context_policy", "lock_path"),
     "COBBLE_AUTOMATION_SHELL_ENABLED": ("automation", "shell", "enabled"),
     "COBBLE_AUTOMATION_SHELL_EXECUTABLE": ("automation", "shell", "executable"),
     "COBBLE_AUTOMATION_SHELL_MODE": ("automation", "shell", "mode"),
@@ -84,22 +87,22 @@ _ENV_BINDINGS: dict[str, tuple[str, ...]] = {
     "COBBLE_AUTOMATION_WEB_ALLOW_PRIVATE": ("automation", "web", "allow_private"),
     "COBBLE_AUTOMATION_WEB_ALLOW_PUBLIC": ("automation", "web", "allow_public"),
     "COBBLE_AUTOMATION_SUBAGENT_ENABLED": ("automation", "subagent", "enabled"),
-    "CAIRNRE_HARNESS_ENABLED": ("harness", "enabled"),
-    "CAIRNRE_HARNESS_MODE": ("harness", "mode"),
-    "CAIRNRE_HARNESS_PROFILE": ("harness", "profile"),
-    "CAIRNRE_HARNESS_PROMPT_STATE_PATCH": ("harness", "prompt_state_patch"),
-    "CAIRNRE_HARNESS_DSH_HOME": ("harness", "dsh_home"),
-    "CAIRNRE_HARNESS_WORKSPACE": ("harness", "workspace"),
-    "CAIRNRE_HARNESS_PROVIDER": ("harness", "provider"),
-    "CAIRNRE_HARNESS_MODEL": ("harness", "model"),
-    "CAIRNRE_HARNESS_REASONING_EFFORT": ("harness", "reasoning_effort"),
-    "CAIRNRE_HARNESS_MAX_TOKENS": ("harness", "max_tokens"),
-    "CAIRNRE_HARNESS_INITIALIZE_TIMEOUT_SECONDS": (
+    "COBBLE_HARNESS_ENABLED": ("harness", "enabled"),
+    "COBBLE_HARNESS_MODE": ("harness", "mode"),
+    "COBBLE_HARNESS_PROFILE": ("harness", "profile"),
+    "COBBLE_HARNESS_PROMPT_STATE_PATCH": ("harness", "prompt_state_patch"),
+    "COBBLE_HARNESS_DSH_HOME": ("harness", "dsh_home"),
+    "COBBLE_HARNESS_WORKSPACE": ("harness", "workspace"),
+    "COBBLE_HARNESS_PROVIDER": ("harness", "provider"),
+    "COBBLE_HARNESS_MODEL": ("harness", "model"),
+    "COBBLE_HARNESS_REASONING_EFFORT": ("harness", "reasoning_effort"),
+    "COBBLE_HARNESS_MAX_TOKENS": ("harness", "max_tokens"),
+    "COBBLE_HARNESS_INITIALIZE_TIMEOUT_SECONDS": (
         "harness",
         "initialize_timeout_seconds",
     ),
-    "CAIRNRE_HARNESS_REQUEST_TIMEOUT_SECONDS": ("harness", "request_timeout_seconds"),
-    "CAIRNRE_HARNESS_SHUTDOWN_TIMEOUT_SECONDS": ("harness", "shutdown_timeout_seconds"),
+    "COBBLE_HARNESS_REQUEST_TIMEOUT_SECONDS": ("harness", "request_timeout_seconds"),
+    "COBBLE_HARNESS_SHUTDOWN_TIMEOUT_SECONDS": ("harness", "shutdown_timeout_seconds"),
 }
 
 
@@ -455,14 +458,19 @@ def _process_environment() -> Mapping[str, str]:
 def _select_config_file(config_file: Path | None, environ: Mapping[str, str]) -> Path:
     if config_file is not None:
         selected = config_file
-    elif config_file_value := environ.get("CAIRNRE_CONFIG_FILE"):
+    elif config_file_value := environ.get("COBBLE_CONFIG_FILE"):
         selected = Path(config_file_value)
+    elif legacy_config_file := environ.get("CAIRNRE_CONFIG_FILE"):
+        _LOGGER.warning(
+            "environment variable CAIRNRE_CONFIG_FILE is deprecated; use COBBLE_CONFIG_FILE"
+        )
+        selected = Path(legacy_config_file)
     else:
         selected = DEFAULT_CONFIG_PATH
     if not selected.is_file():
         raise ConfigurationError(
             "Application configuration file was not found",
-            hint="Set CAIRNRE_CONFIG_FILE or create backend/config/app.yaml",
+            hint="Set COBBLE_CONFIG_FILE or create backend/config/app.yaml",
         )
     return selected.resolve()
 
@@ -489,8 +497,25 @@ def _apply_environment(
 ) -> dict[str, Any]:
     merged = _deep_copy_mapping(raw_settings)
     for environment_name, path in _ENV_BINDINGS.items():
-        if environment_name in environ:
-            _set_nested(merged, path, environ[environment_name])
+        legacy_name = f"CAIRNRE_{environment_name.removeprefix('COBBLE_')}"
+        current = environ.get(environment_name)
+        legacy = environ.get(legacy_name)
+        if current is not None:
+            if legacy is not None and legacy != current:
+                _LOGGER.warning(
+                    "both %s and deprecated %s are set; %s wins",
+                    environment_name,
+                    legacy_name,
+                    environment_name,
+                )
+            _set_nested(merged, path, current)
+        elif legacy is not None:
+            _LOGGER.warning(
+                "environment variable %s is deprecated; use %s",
+                legacy_name,
+                environment_name,
+            )
+            _set_nested(merged, path, legacy)
     return merged
 
 
@@ -520,6 +545,17 @@ def _resolve_paths(settings: AppSettings, config_directory: Path) -> AppSettings
     data_root = _resolve_path(config_directory, storage.data_root)
     sqlite_path = _resolve_path(config_directory, storage.sqlite_path)
     migrations_path = _resolve_path(config_directory, storage.migrations_path)
+    # ADR-0032: a fresh install uses cobble.sqlite3. If only the Cairn-era file
+    # exists, keep reading it and warn instead of silently opening an empty DB.
+    if sqlite_path.name == "cobble.sqlite3" and not sqlite_path.exists():
+        legacy = sqlite_path.with_name("cairnre.sqlite3")
+        if legacy.is_file():
+            _LOGGER.warning(
+                "legacy SQLite database %s found; using it. Copy it to %s after backing up",
+                legacy,
+                sqlite_path,
+            )
+            sqlite_path = legacy
     if not sqlite_path.is_relative_to(data_root):
         raise ConfigurationError(
             "SQLite path must be inside the configured data root",

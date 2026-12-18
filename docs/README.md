@@ -29,6 +29,7 @@
 ## 迁移记录
 
 - `docs/migration/2026-11-build-restore/`：2026-11-28 构建恢复与目录治理的实施方案与验收报告（一次性记录，不再指导实现）。
+- `docs/migration/2026-12-phase5-naming/`：第五阶段 Cairn→Cobble 命名迁移记录、兼容别名与验证结果（一次性记录）。
 
 ## 历史文档
 

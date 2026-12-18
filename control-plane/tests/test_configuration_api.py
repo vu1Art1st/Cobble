@@ -100,6 +100,61 @@ def test_model_profile_real_probe_credentials_versions_and_audit(
     assert all("super-secret-key" not in str(row["payload_json"]) for row in audit_rows)
 
 
+def test_model_profile_default_is_unique_and_deletion_requires_a_new_default(
+    settings_store: SettingsStore,
+) -> None:
+    app = create_app(settings_store)
+    payload = {
+        "name": "Model",
+        "provider": "openai-compatible",
+        "format": "openai",
+        "base_url": "http://127.0.0.1:9/v1",
+        "model": "mock-model",
+        "thinking_type": "disabled",
+        "request_timeout_seconds": 30,
+        "rate_limit_per_minute": 60,
+        "rate_per_second": 2,
+        "proxy": "http://127.0.0.1:8080",
+        "is_default": True,
+    }
+    with TestClient(app) as client:
+        first = client.post(
+            "/api/v1/workbench/model-profiles",
+            headers=_headers(),
+            json={**payload, "name": "First"},
+        )
+        second = client.post(
+            "/api/v1/workbench/model-profiles",
+            headers=_headers(),
+            json={**payload, "name": "Second"},
+        )
+        first_after = client.get(f"/api/v1/workbench/model-profiles/{first.json()['id']}")
+        refused_delete = client.delete(
+            f"/api/v1/workbench/model-profiles/{second.json()['id']}",
+            headers={**_headers(), "If-Match": '"1"'},
+        )
+        refused_clear = client.patch(
+            f"/api/v1/workbench/model-profiles/{second.json()['id']}",
+            headers={**_headers(), "If-Match": '"1"'},
+            json={"is_default": False},
+        )
+
+    assert first.status_code == 201
+    assert first.json()["is_default"] is True
+    assert first.json()["format"] == "openai"
+    assert first.json()["thinking_type"] == "disabled"
+    assert first.json()["request_timeout_seconds"] == 30
+    assert first.json()["rate_per_second"] == 2
+    assert first.json()["proxy"] == "http://127.0.0.1:8080"
+    assert second.status_code == 201
+    assert second.json()["is_default"] is True
+    assert first_after.json()["is_default"] is False
+    assert refused_delete.status_code == 409
+    assert refused_delete.json()["error"]["code"] == "configuration.in_use"
+    assert refused_clear.status_code == 409
+    assert refused_clear.json()["error"]["code"] == "model.default_required"
+
+
 def test_mcp_discovery_uses_http_rpc_and_keeps_tools_non_executable(
     settings_store: SettingsStore,
 ) -> None:

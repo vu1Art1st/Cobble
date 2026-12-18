@@ -4,6 +4,7 @@ import json
 import logging
 import sqlite3
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from hashlib import sha256
 from time import perf_counter
 from typing import TYPE_CHECKING, cast
@@ -98,6 +99,7 @@ class ConfigurationRecord:
     project_id: str | None
     environment: str
     enabled: bool
+    is_default: bool
     revision: int
     config: JsonObject
     secrets: JsonObject
@@ -150,6 +152,7 @@ class ConfigurationHealth:
     latency_ms: int | None
     checked_at: str | None
     check_kind: str | None
+    cooldown_until: str | None = None
 
 
 class ConfigurationService:
@@ -183,6 +186,7 @@ class ConfigurationService:
         project_id: str | None,
         environment: str,
         enabled: bool,
+        is_default: bool = False,
         actor: str = "local_admin",
     ) -> ConfigurationRecord:
         resource_id = f"{_prefix(kind)}_{uuid4().hex}"
@@ -193,14 +197,22 @@ class ConfigurationService:
         secret_refs_json, _ = encode_json_object(secret_refs)
         try:
             with self._database.transaction() as connection:
+                if kind == "model_profile" and is_default:
+                    connection.execute(
+                        """
+                        UPDATE configuration_resources SET is_default = 0
+                        WHERE kind = 'model_profile' AND environment = ? AND is_default = 1
+                        """,
+                        (environment,),
+                    )
                 connection.execute(
                     """
                     INSERT INTO configuration_resources (
                         id, schema_version, kind, name, scope, project_id, environment,
-                        enabled, revision, config_json, secret_json, secret_refs_json,
+                        enabled, is_default, revision, config_json, secret_json, secret_refs_json,
                         created_at, updated_at
                     )
-                    VALUES (?, '1.0', ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
+                    VALUES (?, '1.0', ?, ?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?, ?)
                     """,
                     (
                         resource_id,
@@ -210,6 +222,7 @@ class ConfigurationService:
                         project_id,
                         environment,
                         int(enabled),
+                        int(is_default) if kind == "model_profile" else 0,
                         config_json,
                         secret_json,
                         secret_refs_json,
@@ -283,6 +296,7 @@ class ConfigurationService:
         secrets_patch: JsonObject,
         name: str | None,
         enabled: bool | None,
+        is_default: bool | None = None,
         actor: str = "local_admin",
     ) -> ConfigurationRecord:
         now = utc_now_text()
@@ -298,19 +312,45 @@ class ConfigurationService:
                     resource_id, secrets_patch, current=current.secret_refs
                 )
                 next_revision = current.revision + 1
+                next_default = current.is_default if is_default is None else is_default
+                if current.kind == "model_profile":
+                    if next_default and not current.is_default:
+                        connection.execute(
+                            """
+                            UPDATE configuration_resources SET is_default = 0
+                            WHERE kind = 'model_profile' AND environment = ? AND id <> ? AND is_default = 1
+                            """,
+                            (current.environment, resource_id),
+                        )
+                    if current.is_default and not next_default:
+                        other = connection.execute(
+                            """
+                            SELECT 1 FROM configuration_resources
+                            WHERE kind = 'model_profile' AND environment = ? AND is_default = 1 AND id <> ?
+                            LIMIT 1
+                            """,
+                            (current.environment, resource_id),
+                        ).fetchone()
+                        if other is None:
+                            raise ConflictError(
+                                code="model.default_required",
+                                message="At least one ModelProfile should remain the environment default",
+                                hint="Set another ModelProfile as default before clearing this one",
+                            )
                 config_json, _ = encode_json_object(merged)
                 secret_json, _ = encode_json_object({})
                 secret_refs_json, _ = encode_json_object(merged_refs)
                 connection.execute(
                     """
                     UPDATE configuration_resources
-                    SET name = ?, enabled = ?, revision = ?, config_json = ?,
+                    SET name = ?, enabled = ?, is_default = ?, revision = ?, config_json = ?,
                         secret_json = ?, secret_refs_json = ?, updated_at = ?
                     WHERE id = ?
                     """,
                     (
                         name or current.name,
                         int(current.enabled if enabled is None else enabled),
+                        int(next_default) if current.kind == "model_profile" else 0,
                         next_revision,
                         config_json,
                         secret_json,
@@ -423,6 +463,15 @@ class ConfigurationService:
                 """,
                 (record.id,),
             ).fetchone()
+            recent = connection.execute(
+                """
+                SELECT status FROM configuration_health_checks
+                WHERE resource_id = ?
+                ORDER BY checked_at DESC, rowid DESC
+                LIMIT 10
+                """,
+                (record.id,),
+            ).fetchall()
         if row is None:
             return ConfigurationHealth(
                 status="unknown",
@@ -430,6 +479,7 @@ class ConfigurationService:
                 latency_ms=None,
                 checked_at=None,
                 check_kind=None,
+                cooldown_until=None,
             )
         decoded = decode_json_object(str(row["error_codes_json"]))
         items = decoded.get("items")
@@ -446,6 +496,9 @@ class ConfigurationService:
             latency_ms=int(row["latency_ms"]),
             checked_at=str(row["checked_at"]),
             check_kind=str(row["check_kind"]),
+            cooldown_until=_cooldown_until(
+                str(row["status"]), tuple(recent), str(row["checked_at"])
+            ),
         )
 
     def list_models(self, resource_id: str) -> tuple[str, ...]:
@@ -1328,6 +1381,12 @@ class ConfigurationService:
         """
 
         record = self.get(resource_id)
+        if record.is_default:
+            raise ConflictError(
+                code="configuration.in_use",
+                message="This ModelProfile is the environment default",
+                hint="Set another ModelProfile as default before deleting this one",
+            )
         if record.revision != expected_revision:
             raise _revision_conflict()
         dependents = self._project_dependents(record)
@@ -1582,7 +1641,7 @@ def _read_resource(
 ) -> ConfigurationRecord:
     row = connection.execute(
         """
-        SELECT id, kind, name, scope, project_id, environment, enabled, revision,
+        SELECT id, kind, name, scope, project_id, environment, enabled, is_default, revision,
                config_json, secret_refs_json, created_at, updated_at
         FROM configuration_resources
         WHERE id = ?
@@ -1603,6 +1662,7 @@ def _read_resource(
         project_id=None if project_id is None else str(project_id),
         environment=str(row["environment"]),
         enabled=bool(row["enabled"]),
+        is_default=bool(row["is_default"]),
         revision=int(row["revision"]),
         config=decode_json_object(str(row["config_json"])),
         # Never served from the database: secrets are resolved on demand.
@@ -1611,6 +1671,27 @@ def _read_resource(
         created_at=str(row["created_at"]),
         updated_at=str(row["updated_at"]),
     )
+
+
+def _cooldown_until(
+    latest_status: str,
+    recent_rows: tuple[sqlite3.Row, ...],
+    checked_at: str,
+) -> str | None:
+    if latest_status == "succeeded":
+        return None
+    failures = 0
+    for item in recent_rows:
+        if str(item["status"]) == "succeeded":
+            break
+        failures += 1
+    schedule = (60, 300, 1800)
+    seconds = schedule[min(max(failures - 1, 0), len(schedule) - 1)]
+    try:
+        checked = datetime.fromisoformat(checked_at.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return (checked + timedelta(seconds=seconds)).astimezone(UTC).isoformat().replace("+00:00", "Z")
 
 
 def _revision_conflict() -> ConflictError:

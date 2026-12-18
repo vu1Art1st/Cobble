@@ -7,7 +7,7 @@ import { subscribeWorkbench, type StreamEvent, type StreamState } from "./workbe
 import { WorkbenchApiError, WORKBENCH_ENVIRONMENT } from "./workbench/http";
 import { artifactContent, decideApproval, listApprovals, listEvidence, listToolRuns } from "./workbench/evidence";
 import { callMcpTool, decideMcpTool, discoverMcp, getGlobalAudit, getMcpToolDefinition, listMcp, saveMcp } from "./workbench/mcp";
-import { listModels, saveModel, testModel } from "./workbench/models";
+import { listModels, listProfileModels, saveModel, testModel } from "./workbench/models";
 import { createReport, listReports, reportContent, retryReport } from "./workbench/reports";
 import { getSettings, saveSettings } from "./workbench/settings";
 import { cancelTurn, getSession, listSessionTurns, listSessions, listTurnMessages, renameSession, sendMessage } from "./workbench/sessions";
@@ -206,10 +206,17 @@ async function loadRemote(signal?: AbortSignal): Promise<WorkbenchData> {
     id: value.id, name: value.name, provider: value.provider, baseUrl: value.base_url, model: value.model,
     credentialHint: value.credential_hint ?? (value.credential_configured ? t("models.credentialConfigured") : t("models.noCredential")),
     contextWindow: value.context_window, maxTokens: value.max_tokens, reasoning: reasoning(value.reasoning_effort),
-    timeout: value.idle_timeout_seconds, retries: value.max_retries, isDefault: false, enabled: value.enabled,
+    format: value.format === "anthropic" || value.format === "openai-responses" ? value.format : "openai",
+    thinkingType: value.thinking_type === "disabled" ? "disabled" : "enabled",
+    requestTimeout: value.request_timeout_seconds ?? 600,
+    timeout: value.idle_timeout_seconds, retries: value.max_retries,
+    rateLimit: value.rate_limit_per_minute ?? null, ratePerSecond: value.rate_per_second ?? null,
+    proxy: value.proxy ?? "", scope: value.scope === "project" ? "project" : "global", projectId: value.project_id ?? "",
+    isDefault: value.is_default === true, enabled: value.enabled,
     status: value.status === "healthy" || value.status === "degraded" || value.status === "failing" ? value.status : "unknown",
     revision: value.revision, lastError: value.last_error ?? undefined,
     checkedAt: value.checked_at ? dateLabel(value.checked_at) : null, latencyMs: value.latency_ms ?? null,
+    cooldownUntil: value.cooldown_until ? dateLabel(value.cooldown_until) : null,
   }));
   const mcp: McpServer[] = mcpDtos.map((value: McpServerDto) => ({ id: value.id, name: value.name, transport: transport(value.transport), endpoint: value.url ?? (value.command_configured ? t("api.mcp.commandConfigured") : t("api.mcp.noCommandConfigured")), enabled: value.enabled, status: value.status === "healthy" || value.status === "degraded" || value.status === "failing" ? value.status : "unknown", tools: [], calls: null, failureRate: null, revision: value.revision, commandConfigured: value.command_configured, lastError: value.last_error ?? undefined, checkedAt: value.checked_at ? dateLabel(value.checked_at) : null, latencyMs: value.latency_ms ?? null }));
   const agents: AgentProfile[] = agentDtos.map((value: AgentProfileDto) => ({ id: value.id, name: value.name, role: value.role, description: t("api.agent.backendProfile"), modelId: value.model_profile_id, prompt: value.system_prompt, tools: value.tool_allowlist, tokenBudget: value.budget_tokens, timeout: value.timeout_seconds, concurrency: value.max_concurrency, subagents: value.max_children, readonly: permission(value.permission_mode) === "read_only", version: value.revision, revision: value.revision, enabled: value.enabled }));
@@ -253,7 +260,7 @@ async function loadMock(): Promise<WorkbenchData> {
     challenges: value.challenges.map(challenge => ({...challenge, projectId: projectIdFor(challenge.project), description: t("api.mock.challengeDescription"), caseIds: [challenge.id], revision: 0, externalId: null, environment: challenge.environment === "test" ? "test" : "production"})),
     reports: value.reports.map(report => ({...report, caseId: report.challengeId, taskId: "", generationMode: "deterministic_fallback", attemptCount: 1, status: report.status === "ready" ? "completed" : report.status === "generating" ? "running" : report.status})),
     evidence: value.evidence.map(item => ({...item, caseId: item.challengeId, artifactId: item.id})),
-    models: value.models.map(model => ({...model, enabled: true, status: "unknown", revision: 0})),
+    models: value.models.map(model => ({...model, format: model.provider.toLowerCase().includes("anthropic") ? "anthropic" as const : "openai" as const, thinkingType: "enabled" as const, requestTimeout: 600, rateLimit: null, ratePerSecond: null, proxy: "", scope: "global" as const, projectId: "", cooldownUntil: null, enabled: true, status: "unknown" as const, revision: 0})),
     mcp: value.mcp.map(server => ({...server, status: "unknown", revision: 0, commandConfigured: server.transport === "stdio"})),
     agents: value.agents.map(agent => ({...agent, revision: agent.version, enabled: true})),
     tools: value.tools, toolRuns: [], settings: null, dashboard: null, approvals: [], capabilities: []
@@ -285,7 +292,7 @@ export const workbenchApi = {
     submitFlag(challengeId, candidateId, { idempotencyKey }).then(row => ({ id: row.id, flag: row.flag, status: row.status, score: row.score })),
   /** Import a Challenge bundle: the route takes base64 file contents, not multipart. */
   importBundle: (request: Parameters<typeof importBundle>[0], idempotencyKey?: string) => importBundle(request, idempotencyKey ? { idempotencyKey } : undefined),
-  saveModel, testModel, saveMcp, discoverMcp, saveAgent, validateAgent, retryReport, createReport,
+  saveModel, testModel, listProfileModels, saveMcp, discoverMcp, saveAgent, validateAgent, retryReport, createReport,
   // The decision is bound to the reviewed arguments, so it takes the hash the
   // approval was listed with rather than an id alone.
   decideApproval: (approval: { id: string; argumentsSha256: string }, decision: "approved" | "rejected") => decideApproval(approval.id, decision, approval.argumentsSha256).then(() => undefined),

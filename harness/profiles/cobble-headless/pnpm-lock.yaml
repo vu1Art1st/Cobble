@@ -8,9 +8,9 @@ importers:
 
   .:
     dependencies:
-      '@cairnre/dsh-prompt':
-        specifier: link:../../../../harness/plugins/cairn-prompt
-        version: link:../../../../harness/plugins/cairn-prompt
+      '@cobble/dsh-prompt':
+        specifier: link:../../../../harness/plugins/cobble-prompt
+        version: link:../../../../harness/plugins/cobble-prompt
       '@deepseek-ai/dsh-llm-pi-ai':
         specifier: 0.2.1-rc.2
         version: 0.2.1-rc.2(@aws-sdk/credential-provider-node@3.972.87)(@smithy/signature-v4@5.7.4)(ws@8.22.0)

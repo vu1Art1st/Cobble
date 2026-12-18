@@ -62,7 +62,10 @@ def create_model_profile(
         config=_model_config(
             request.model_dump(
                 mode="json",
-                exclude={"api_key", "name", "enabled", "scope", "project_id", "environment"},
+                exclude={
+                    "api_key", "name", "enabled", "scope", "project_id", "environment",
+                    "is_default",
+                },
             )
         ),
         secrets=secrets,
@@ -70,6 +73,7 @@ def create_model_profile(
         project_id=request.project_id,
         environment=request.environment,
         enabled=request.enabled,
+        is_default=request.is_default,
     )
     return _model_response(record, service)
 
@@ -91,12 +95,15 @@ def update_model_profile(
 ) -> ModelProfileResponse:
     # SecretStr dumps as "**********", so the value must be read off the field
     # itself; sending the mask through would replace a working credential.
-    payload = request.model_dump(mode="json", exclude_none=True, exclude={"api_key"})
+    payload = request.model_dump(
+        mode="json", exclude_none=True, exclude={"api_key", "is_default"}
+    )
     secrets: JsonObject = {}
     if request.api_key is not None:
         secrets["api_key"] = request.api_key.get_secret_value()
     name = cast("str | None", payload.pop("name", None))
     enabled = cast("bool | None", payload.pop("enabled", None))
+    is_default = request.is_default
     record = service.update(
         resource_id=profile_id,
         expected_revision=_revision(if_match),
@@ -104,6 +111,7 @@ def update_model_profile(
         secrets_patch=secrets,
         name=name,
         enabled=enabled,
+        is_default=is_default,
     )
     return _model_response(record, service)
 
@@ -186,6 +194,7 @@ def get_model_profile_health(
         latency_ms=health.latency_ms,
         checked_at=health.checked_at,
         check_kind=health.check_kind,
+        cooldown_until=health.cooldown_until,
     )
 
 
@@ -304,6 +313,7 @@ def get_mcp_server_health(
         latency_ms=health.latency_ms,
         checked_at=health.checked_at,
         check_kind=health.check_kind,
+        cooldown_until=health.cooldown_until,
     )
 
 
@@ -480,16 +490,20 @@ def _model_response(
         kind="model_profile",
         name=record.name,
         provider=_text(config, "provider"),
+        format=_text(config, "format") if isinstance(config.get("format"), str) else "openai",
         base_url=_text(config, "base_url"),
         model=_text(config, "model"),
         context_window=_integer(config, "context_window", 32768),
         max_tokens=_integer(config, "max_tokens", 4096),
         reasoning_effort=_optional_text(config, "reasoning_effort"),
+        thinking_type=_text(config, "thinking_type") if isinstance(config.get("thinking_type"), str) else "enabled",
         request_timeout_seconds=_number(config, "request_timeout_seconds", 600),
         idle_timeout_seconds=_number(config, "idle_timeout_seconds", 60),
         max_retries=_integer(config, "max_retries", 0),
         rate_limit_per_minute=_optional_integer(config, "rate_limit_per_minute"),
+        rate_per_second=_optional_integer(config, "rate_per_second"),
         proxy=_optional_text(config, "proxy"),
+        is_default=record.is_default,
         enabled=record.enabled,
         scope=record.scope,
         project_id=record.project_id,
@@ -501,6 +515,7 @@ def _model_response(
         last_error=health.last_error,
         checked_at=health.checked_at,
         latency_ms=health.latency_ms,
+        cooldown_until=health.cooldown_until,
         credential_configured=service.credential_configured(record),
         credential_hint=service.credential_hint(record),
         created_at=record.created_at,
@@ -538,6 +553,7 @@ def _mcp_response(record: ConfigurationRecord, service: ConfigurationService) ->
         last_error=health.last_error,
         checked_at=health.checked_at,
         latency_ms=health.latency_ms,
+        cooldown_until=health.cooldown_until,
         created_at=record.created_at,
         updated_at=record.updated_at,
     )

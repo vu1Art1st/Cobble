@@ -34,8 +34,12 @@
 | 配置 P0 · 任务详情 Tab | 概览/对话/意图/证据/报告 + `can_*` 门控 | **已实现** | 任务列表可打开详情面板；控制按钮复用后端 `can_*` 标志；意图页显式标注“非双图事实源” |
 | 配置 P0 · 对话 Markdown + 工具卡 | Markdown 渲染、工具调用卡片 | **已实现** | 无依赖安全 Markdown 组件；对话消息按 Markdown 渲染；按 `toolRunIds` 展示工具卡并可跳转到工具页 |
 | 双图 M1 | v16 schema、Go API、BFF 图路由、hint 写入口、前端图视图 | **已实现** | `internal/blackboard/graph.go`（v16、边校验、hint/asset/anchor、`GraphSnapshot`）、`cobble graph export`/`wb-graph`/`wb-hint-add`；BFF `GET /api/v1/workbench/graph` 与 `POST /api/v1/workbench/hints`；前端“图谱”路由（分层 SVG + 检视器 + 提示表单）；reason/recovery/bootstrap prompt 注入 Hints/Graph；测试见 `internal/blackboard/graph_test.go`、`control-plane/tests/test_workbench_graph.py`、`internal/state/orchestrator_test.go` |
-| 配置 P1 | 模型字段补齐（format/thinking/request timeout/限速/代理/is_default/scope）、模型发现、分层覆盖、工具 Schema 表格、滚动三件套 | **未开始** | 下一波次（W3） |
-| 命名 P4–P8 | harness 目录/profile、npm scope、env 别名、DB 复制迁移、提示词/文档收尾 | **未开始** | 按 W2–W4 推进；旧 DB 与旧 profile 不删除 |
+| 配置 P1（部分） | 模型字段补齐（format/thinking/request timeout/限速/代理/is_default/scope）、模型发现、分层覆盖、工具 Schema 表格、滚动三件套 | **部分实现** | 已实现后端 `format`/`thinking_type`/`rate_per_second`/`is_default`/`scope` 字段与 migration `0030`（默认唯一部分索引、默认配置删除/取消需先指定新默认）、模型健康 `cooldown_until`（60s/5min/30min 退避，按最近检查推算）、前端口径补齐与模型发现按钮（复用 `GET /model-profiles/{id}/models`）；report 执行路径已使用 `thinking_type` 与请求超时。**未完成**：`format` 在 core gateway/harness 两条路径的协议映射、Agent/任务级分层覆盖解析、工具参数 JSON Schema 表格、滚动三件套与 project/Agent 覆盖 UI |
+| 命名 P4 | harness 目录、patch、插件名、provider id | **已实现** | 目录/文件已 `git mv` 为 `cobble-*`；插件 `@cobble/dsh-prompt`；provider/model `cobble-mock`；旧 `CAIRN_*` harness 环境变量在 `start.sh` 与 patch 中回退并 WARN |
+| 命名 P5 | npm scope/包名 + lockfile | **已实现** | `cobble-frontend`、`cobble-harness`、`dsh-profile-cobble-*`、`@cobble/dsh-prompt` 与 2 份 profile lockfile 原子切换 |
+| 命名 P6 | control-plane env 别名层、`start.sh` 双前缀反查 | **已实现** | `COBBLE_<GROUP>_<KEY>` 为主、`CAIRNRE_*` 回退并 WARN；`COBBLE_CONFIG_FILE`；`/proc/<pid>/environ` 读两种端口前缀；测试见 `tests/test_settings.py` |
+| 命名 P7 | DB 文件名复制迁移、prompt state 目录、迁移记录 | **已实现** | 默认 `control-plane/data/cobble.sqlite3`，旧库回退并 WARN；`scripts/migrate_control_plane_db.sh` 先备份到 `var/backup/` 再复制并校验哈希、不删旧库；prompt state 新默认 `cobble-prompt/` 且旧路径回退；旧 DSH profile `cairn-sdk` 运行时回退并 diagnostics 提示；记录见 `docs/migration/2026-12-phase5-naming/` |
+| 命名 P8 | 提示词模板、操作文档、发布说明 | **已实现** | `prompts/templates/common/1.0.0.yaml` 产品名改为 Cobble，`prompts.lock.json` 与 prompt golden 哈希同步；`WORKBENCH_FRONTEND.md`、`WORKBENCH_API_CONTRACT.md`、`ARCHITECTURE_REALIGNMENT.md`、`AGENTS.md` 更新 |
 | DSH 基座 | 不迁基座、不 fork、只读镜像 | **决策已落** | ADR-0033；无代码变更 |
 
 ## 本轮门禁结果
@@ -49,8 +53,8 @@
 
 ## 明确未做 / 风险
 
-- 命名 P4–P8 未做：harness 目录/profile/patch、npm scope 与 lockfile、control-plane env 别名层、DB 文件名复制迁移、提示词与操作文档仍在旧命名。当前 `rg -i cairn` 仍会命中这些未迁移面，最终白名单要到 P8 后才能生效。
+- 命名别名层按 ADR-0032 保留一个发布周期；`rg -i cairn` 剩余命中集中在历史文档、方案/状态文档以及别名兼容代码与测试（见 `docs/migration/2026-12-phase5-naming/`）。移除别名需等弃用窗口结束并单独确认。
 - Playwright 5 个脚本尚未替换文本选择器，中文界面下旧断言会失效（P5）。
 - 双图 M2/M3 未开始；BFF `task_intents` 仍作为执行日志保留，未接入图视图。M1 的图视图暂用分层 SVG 与全量快照，游标分页和交互增强属于 M2。
-- 模型 P1 字段（format/thinking/is_default/限速/代理/scope 表单、模型发现、分层覆盖）未实现。
+- 模型 P1 的分层覆盖（任务/会话 > Agent > 项目 > 全局）与 `format` 执行映射尚未实现；`is_default` 目前是每环境一个全局默认，项目默认仍由 `projects.default_model_id` 单独保存。
 - 旧 DB、旧 profile、旧 env 的兼容迁移（P4/P6/P7）未实施；当前不主动删除任何历史数据。

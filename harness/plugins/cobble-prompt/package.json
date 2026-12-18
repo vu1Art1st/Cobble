@@ -1,5 +1,5 @@
 {
-  "name": "@cairnre/dsh-prompt",
+  "name": "@cobble/dsh-prompt",
   "version": "0.1.0",
   "private": true,
   "type": "module",

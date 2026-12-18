@@ -8,7 +8,7 @@ import test from "node:test";
 import { apply, inject, name } from "./index.js";
 
 test("registers one stable PromptSection and one required PromptContext", () => {
-  const directory = mkdtempSync(path.join(tmpdir(), "cairn-prompt-"));
+  const directory = mkdtempSync(path.join(tmpdir(), "cobble-prompt-"));
   const statePath = path.join(directory, "state.json");
   try {
     writeState(statePath);
@@ -28,12 +28,12 @@ test("registers one stable PromptSection and one required PromptContext", () => 
 
     apply(ctx, { statePath });
 
-    assert.equal(name, "cairn-prompt");
+    assert.equal(name, "cobble-prompt");
     assert.deepEqual(inject, ["systemPrompt"]);
-    assert.equal(registrations.section.name, "cairn:stable-prefix");
+    assert.equal(registrations.section.name, "cobble:stable-prefix");
     assert.equal(registrations.section.interpolate, false);
     assert.match(registrations.section.text(), /COBBLE_STABLE_PREFIX_MARKER/);
-    assert.equal(registrations.context.name, "cairn:dynamic-context");
+    assert.equal(registrations.context.name, "cobble:dynamic-context");
     assert.equal(registrations.context.required, true);
     assert.match(registrations.context.text(), /COBBLE_DYNAMIC_CONTEXT_MARKER/);
   } finally {
@@ -42,7 +42,7 @@ test("registers one stable PromptSection and one required PromptContext", () => 
 });
 
 test("fails closed when dynamic context is modified after publication", () => {
-  const directory = mkdtempSync(path.join(tmpdir(), "cairn-prompt-"));
+  const directory = mkdtempSync(path.join(tmpdir(), "cobble-prompt-"));
   const statePath = path.join(directory, "state.json");
   try {
     writeState(statePath);

@@ -55,7 +55,7 @@ try{
   if(!alive)throw error;
   results.notes.push("reused an existing mock provider on "+provider.url);
  }
- const model=await api("/api/v1/workbench/model-profiles",{method:"POST",key:randomUUID(),json:{name:`Phase 3 mock ${suffix}`,provider:"cairn-mock",base_url:provider.url,model:"cairn-mock",max_tokens:2048,environment:"production",api_key:"phase3-test-key"}}).then(value=>{assert(value.response.status===201,`model create: ${value.response.status} ${JSON.stringify(value.payload)}`);return value.payload});
+ const model=await api("/api/v1/workbench/model-profiles",{method:"POST",key:randomUUID(),json:{name:`Phase 3 mock ${suffix}`,provider:"cobble-mock",base_url:provider.url,model:"cobble-mock",max_tokens:2048,environment:"production",api_key:"phase3-test-key"}}).then(value=>{assert(value.response.status===201,`model create: ${value.response.status} ${JSON.stringify(value.payload)}`);return value.payload});
  const bound=await api(`/api/v1/workbench/projects/${project.id}`,{method:"PATCH",key:randomUUID(),headers:{'If-Match':`"${project.revision}"`},json:{default_model_id:model.id}});
  assert(bound.response.ok,`project default model: ${bound.response.status} ${JSON.stringify(bound.payload)}`);
  results.seeded={project:project.id,challenge:challenge.id,case:casePayload.id,task:task.id,model:model.id};

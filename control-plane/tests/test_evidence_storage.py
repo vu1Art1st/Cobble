@@ -96,7 +96,7 @@ def test_artifact_store_detects_corrupted_blob(settings_store: SettingsStore) ->
 def test_artifact_store_enforces_configured_read_limit(settings_store: SettingsStore) -> None:
     limited_store = SettingsStore.load(
         settings_store.config_file,
-        environ={"CAIRNRE_STORAGE_ARTIFACT_READ_LIMIT_BYTES": "1024"},
+        environ={"COBBLE_STORAGE_ARTIFACT_READ_LIMIT_BYTES": "1024"},
     )
     cases, artifacts, _, _ = _build_stores(limited_store)
     case = cases.create(name="Limit case", scope="CTF sample")

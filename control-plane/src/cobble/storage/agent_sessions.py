@@ -10,7 +10,7 @@ from cobble.storage.values import require_text, utc_now_text
 
 @dataclass(frozen=True, slots=True)
 class AgentSessionRecord:
-    """One CairnRE-visible DSH Session binding."""
+    """One Cobble-visible DSH Session binding."""
 
     id: str
     case_id: str

@@ -71,7 +71,7 @@ server:
   require_idempotency_key: false
 storage:
   data_root: "../data"
-  sqlite_path: "../data/cairnre.sqlite3"
+  sqlite_path: "../data/cobble.sqlite3"
   migrations_path: "../migrations"
   busy_timeout_ms: 2500
   artifact_read_limit_bytes: 1048576
@@ -116,13 +116,13 @@ context_policy:
 harness:
   enabled: false
   mode: "diagnostic"
-  profile: "cairn-sdk"
+  profile: "cobble-sdk"
   patches: []
   prompt_state_patch: null
   dsh_home: "."
   workspace: "."
-  provider: "cairn-mock"
-  model: "cairn-mock"
+  provider: "cobble-mock"
+  model: "cobble-mock"
   reasoning_effort: null
   max_tokens: 4096
   initialize_timeout_seconds: 30

@@ -30,7 +30,7 @@ CREATE TABLE items (
 def _build_runner(work_tmp_path: Path) -> tuple[MigrationRunner, Path, SqliteDatabase]:
     migrations_path = work_tmp_path / "migrations"
     up_path = _write_migration(migrations_path)
-    database = SqliteDatabase(work_tmp_path / "cairnre.sqlite3", 2500)
+    database = SqliteDatabase(work_tmp_path / "cobble.sqlite3", 2500)
     return MigrationRunner(database, migrations_path), up_path, database
 
 
@@ -86,7 +86,7 @@ def test_migration_requires_down_script(work_tmp_path: Path) -> None:
         encoding="utf-8",
     )
     runner = MigrationRunner(
-        SqliteDatabase(work_tmp_path / "cairnre.sqlite3", 2500),
+        SqliteDatabase(work_tmp_path / "cobble.sqlite3", 2500),
         migrations_path,
     )
 
@@ -104,7 +104,7 @@ def test_latest_migrations_roll_back_and_reapply(
     runner = MigrationRunner(database, Path(__file__).resolve().parents[1] / "migrations")
     runner.apply_pending()
 
-    for expected_version in (29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16):
+    for expected_version in (30, 29, 28, 27, 26, 25, 24, 23, 22, 21, 20, 19, 18, 17, 16):
         phase_two_rollback = runner.rollback_latest()
         assert phase_two_rollback is not None
         assert phase_two_rollback.version == expected_version
@@ -213,7 +213,7 @@ def test_latest_migrations_roll_back_and_reapply(
     assert plan_table is None
 
     reapplied = runner.apply_pending()
-    assert reapplied[-1].version == 29
+    assert reapplied[-1].version == 30
     assert reapplied[-1].applied_at is not None
 
 
@@ -224,8 +224,8 @@ def test_project_challenge_backfill_is_stable_and_replay_safe(
     database = SqliteDatabase.from_settings(storage)
     runner = MigrationRunner(database, Path(__file__).resolve().parents[1] / "migrations")
     runner.apply_pending()
-    # Roll back to before the Project/Challenge migration: 29..16 must go.
-    for _ in range(14):
+    # Roll back to before the Project/Challenge migration: 30..16 must go.
+    for _ in range(15):
         runner.rollback_latest()
 
     with database.connect() as connection:

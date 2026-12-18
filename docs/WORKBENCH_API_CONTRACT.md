@@ -1233,7 +1233,7 @@ from the routing table.
 
 The requirement is a deployment policy, not a hard-coded one
 (`server.require_idempotency_key`, default true, override with
-`CAIRNRE_SERVER_REQUIRE_IDEMPOTENCY_KEY`). Production keeps the default; a local
+`COBBLE_SERVER_REQUIRE_IDEMPOTENCY_KEY`). Production keeps the default; a local
 development configuration may relax it. Relaxing it removes only the requirement -
 a caller who volunteers a key still gets replay protection, and the deprecation
 headers are unaffected.
@@ -1489,13 +1489,13 @@ the outcome.
 Enable path (all three must hold):
 
 1. `harness.enabled = true` in `control-plane/config/app.yaml`, or
-   `CAIRNRE_HARNESS_ENABLED=1`.
+   `COBBLE_HARNESS_ENABLED=1`.
 2. `harness.mode = "agent"` (a `diagnostic` harness refuses task turns with
    `400 harness.mode_agent_required`).
 3. A reachable provider: `harness.provider` / `harness.model` must name a provider
    whose route resolves to a credential, and the endpoint must answer. The default
-   `cairn-mock` route points at `CAIRN_MOCK_BASE_URL`
-   (default `http://127.0.0.1:18082`) with `apiKeyEnv: CAIRN_MOCK_API_KEY`.
+   `cobble-mock` route points at `COBBLE_MOCK_BASE_URL`
+   (default `http://127.0.0.1:18082`) with `apiKeyEnv: COBBLE_MOCK_API_KEY`.
 
 `./start.sh check` reports this as a WARN line, never a FAIL — a build without the
 model runtime is a supported read-only workbench:
@@ -1652,3 +1652,16 @@ and `internal/state/orchestrator_test.go::TestHintsAndGraphContextAreInjectedInt
 - `POST /api/v1/workbench/model-profiles/{id}/test` returns `details` with
   `latency_ms`, `reply`, `model`, `models` and `effective` (`model`,
   `max_tokens`, `reasoning_effort`).
+
+### 16.3 ModelProfile P1 fields
+
+- Migration `0030` adds `is_default` to `configuration_resources` with a partial
+  unique index per environment for `kind='model_profile'`. Setting a new default
+  clears the previous one; deleting or clearing the last default is refused with
+  `configuration.in_use` / `model.default_required`.
+- `ModelProfileCreate/Update/Response` additionally carry `format`
+  (`openai|anthropic|openai-responses`), `thinking_type`
+  (`disabled|enabled`), `rate_per_second`, `is_default`, and health
+  `cooldown_until`.
+- `GET /api/v1/workbench/model-profiles/{id}/models` is the discovery read used
+  by the Models page; a probe/test returns latency, reply and effective params.

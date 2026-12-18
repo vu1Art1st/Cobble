@@ -1,0 +1,5 @@
+- insert:
+    - id: cobble-prompt
+      name: '@cobble/dsh-prompt'
+      config:
+        statePath: !!js process.env.COBBLE_PROMPT_STATE_PATH ?? process.env.CAIRN_PROMPT_STATE_PATH ?? dshHomePath('cobble-prompt/state.json')

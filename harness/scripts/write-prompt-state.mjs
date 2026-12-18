@@ -10,7 +10,7 @@ if (!outputPath) {
 const stablePrefixText = [
   "<system_policy>",
   "COBBLE_STABLE_PREFIX_MARKER",
-  "CairnRE local CTF policy only.",
+  "Cobble local CTF policy only.",
   "</system_policy>",
 ].join("\n");
 const dynamicContext = [

@@ -20,18 +20,18 @@
       name: '@deepseek-ai/dsh-llm-pi-ai'
       config:
         providers:
-          cairn-mock:
-            displayName: Cairn Mock Provider
+          cobble-mock:
+            displayName: Cobble Mock Provider
             api: anthropic-messages
-            baseURL: !!js process.env.CAIRN_MOCK_BASE_URL ?? 'http://127.0.0.1:18082'
-            apiKeyEnv: CAIRN_MOCK_API_KEY
+            baseURL: !!js process.env.COBBLE_MOCK_BASE_URL ?? process.env.CAIRN_MOCK_BASE_URL ?? 'http://127.0.0.1:18082'
+            apiKeyEnv: COBBLE_MOCK_API_KEY
             defaultContextWindow: 32768
             defaultMaxTokens: 4096
             defaultInput:
               - text
             models:
-              - id: cairn-mock
-                name: Cairn Mock
+              - id: cobble-mock
+                name: Cobble Mock
                 contextWindow: 32768
                 maxTokens: 4096
                 reasoningEfforts: false

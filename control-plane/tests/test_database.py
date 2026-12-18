@@ -4,7 +4,7 @@ from cobble.storage.database import SqliteDatabase
 
 
 def test_database_applies_sqlite_safety_pragmas(work_tmp_path: Path) -> None:
-    database = SqliteDatabase(work_tmp_path / "cairnre.sqlite3", 2500)
+    database = SqliteDatabase(work_tmp_path / "cobble.sqlite3", 2500)
 
     with database.connect() as connection:
         foreign_keys = connection.execute("PRAGMA foreign_keys").fetchone()[0]

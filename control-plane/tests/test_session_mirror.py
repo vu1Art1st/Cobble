@@ -45,8 +45,8 @@ def _session_events(*, include_final: bool = True) -> list[dict[str, object]]:
             "data": {
                 "header": {
                     "config": {
-                        "provider": "cairn-mock",
-                        "model": "cairn-mock",
+                        "provider": "cobble-mock",
+                        "model": "cobble-mock",
                         "maxTokens": 4096,
                     },
                     "tools": [{"name": "working_directory"}],
@@ -127,7 +127,7 @@ def test_session_mirror_is_incremental_and_redacted(
     assert second.new_event_count == 0
     assert mirror.get(_SESSION_ID).last_seq == 4
     assert _SECRET_PROMPT not in json.dumps([event.meta for event in events])
-    assert events[2].meta["provider"] == "cairn-mock"
+    assert events[2].meta["provider"] == "cobble-mock"
     assert events[2].meta["tool_count"] == 1
     assert events[3].meta["usage"]["inputTokens"] == 3
     assert mirror.verify(_SESSION_ID).ok is True
@@ -252,13 +252,13 @@ def test_turn_api_mirrors_and_exposes_redacted_events(
     settings = HarnessSettings(
         enabled=True,
         mode="diagnostic",
-        profile="cairn-sdk",
+        profile="cobble-sdk",
         patches=(patch,),
         prompt_state_patch=None,
         dsh_home=dsh_home,
         workspace=workspace,
-        provider="cairn-mock",
-        model="cairn-mock",
+        provider="cobble-mock",
+        model="cobble-mock",
         reasoning_effort=None,
         max_tokens=4096,
         initialize_timeout_seconds=30,

@@ -1,8 +1,8 @@
 {
-  "name": "dsh-profile-cairn-headless",
+  "name": "dsh-profile-cobble-headless",
   "private": true,
   "dependencies": {
-    "@cairnre/dsh-prompt": "link:../../../../harness/plugins/cairn-prompt",
+    "@cobble/dsh-prompt": "link:../../../../harness/plugins/cobble-prompt",
     "@deepseek-ai/dsh-llm-pi-ai": "0.2.1-rc.2"
   },
   "dsh": {

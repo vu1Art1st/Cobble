@@ -69,7 +69,7 @@
 当前至少存在三套运行状态：
 
 - Cobble：`var/data/cobble.db`
-- control-plane：`control-plane/data/cairnre.sqlite3`
+- control-plane：`control-plane/data/cobble.sqlite3`
 - DSH：Session JSONL/Zstd 与镜像表
 
 三者没有唯一写入者，也没有可重放投影。

@@ -74,6 +74,7 @@ class DshReporterRunner:
         patches = tuple(dict.fromkeys((*self._settings.effective_patches, MODEL_ONLY_PATCH)))
         request_timeout = model.config.get("request_timeout_seconds", 600)
         timeout = float(request_timeout) if isinstance(request_timeout, (int, float)) else 600.0
+        thinking_disabled = model.config.get("thinking_type") == "disabled"
         return DshRuntimeConfig(
             profile=self._settings.profile,
             patches=patches,
@@ -81,7 +82,9 @@ class DshReporterRunner:
             workspace=self._settings.workspace,
             provider=provider,
             model=_text(model.config.get("model"), self._settings.model),
-            reasoning_effort=_optional(model.config.get("reasoning_effort")),
+            reasoning_effort=None
+            if thinking_disabled
+            else _optional(model.config.get("reasoning_effort")),
             max_tokens=max_tokens,
             env=environment,
             initialize_timeout_seconds=self._settings.initialize_timeout_seconds,

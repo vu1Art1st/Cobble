@@ -80,14 +80,14 @@ def _config(work_tmp_path: Path) -> DshRuntimeConfig:
     patch = work_tmp_path / "fake.yml"
     patch.write_text("[]\n", encoding="utf-8")
     return DshRuntimeConfig(
-        profile="cairn-sdk",
+        profile="cobble-sdk",
         patches=(patch,),
         dsh_home=dsh_home,
         workspace=workspace,
-        provider="cairn-mock",
-        model="cairn-mock",
+        provider="cobble-mock",
+        model="cobble-mock",
         max_tokens=4096,
-        env={"CAIRN_MOCK_API_KEY": "mock-key"},
+        env={"COBBLE_MOCK_API_KEY": "mock-key"},
     )
 
 

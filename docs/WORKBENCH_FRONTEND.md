@@ -84,7 +84,7 @@ cd frontend
 ./node_modules/.bin/vite build
 grep -oE "mock|fixture|demo" dist/assets/*.js   # must print nothing
 # from the repository root, with the harness runtime enabled:
-CAIRNRE_HARNESS_ENABLED=1 CAIRN_MOCK_API_KEY=mock-key \
+COBBLE_HARNESS_ENABLED=1 COBBLE_MOCK_API_KEY=mock-key \
 COBBLE_PLATFORM_URL=http://127.0.0.1:18080 COBBLE_UID=cobble \
 COBBLE_PASSWORD=0123456789abcdef0123456789abcdef \
   ./start.sh workbench --no-build --port 18766
@@ -122,13 +122,13 @@ Phase 4 verified outcomes (`var/evidence/frontend/playwright-phase4/`):
 
 A real turn requires all of:
 
-1. `CAIRNRE_HARNESS_ENABLED=1` (`harness.enabled`).
-2. The `cairn-sdk` profile installed under `$DSH_HOME/profiles` (copy
-   `harness/profiles/cairn-sdk` there and run `pnpm install`; updates are network
+1. `COBBLE_HARNESS_ENABLED=1` (`harness.enabled`).
+2. The `cobble-sdk` profile installed under `$DSH_HOME/profiles` (copy
+   `harness/profiles/cobble-sdk` there and run `pnpm install`; updates are network
    work and are not vendored).
-3. A reachable provider: the default `cairn-mock` route points at `CAIRN_MOCK_BASE_URL`
+3. A reachable provider: the default `cobble-mock` route points at `COBBLE_MOCK_BASE_URL`
    (default `http://127.0.0.1:18082`) and resolves its credential through
-   `CAIRN_MOCK_API_KEY`. Without the key the turn fails with
+   `COBBLE_MOCK_API_KEY`. Without the key the turn fails with
    `model.provider_turn_failed` naming the missing credential; that is a
    configuration failure, not a frontend guess.
 4. For submissions, `COBBLE_PLATFORM_URL`/`COBBLE_UID`/`COBBLE_PASSWORD` point core

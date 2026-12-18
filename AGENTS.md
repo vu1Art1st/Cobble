@@ -82,7 +82,7 @@
 | `var/runs/` | 整轮运行快照（`.tar.gz`） | 归档 |
 | `var/archive/` | 历史归档（`.tar.gz`） | 归档 |
 | `var/backup/` | 迁移与回滚快照 | 运维 |
-| `control-plane/data/` | 控制面数据（`cairnre.sqlite3`、`artifacts/`） | control-plane |
+| `control-plane/data/` | 控制面数据（`cobble.sqlite3`，旧库 `cairnre.sqlite3` 回退并 WARN；`artifacts/`） | control-plane |
 | `bin/`、`frontend/dist/` | 构建产物 | 构建 |
 | `*node_modules/`、`control-plane/.venv/` | 本地依赖 | 依赖 |
 | `tools/{python,rootfs,opt,static-cli,downloads,.build,logs,run}/` | 工具链内容与缓存 | 工具链 |

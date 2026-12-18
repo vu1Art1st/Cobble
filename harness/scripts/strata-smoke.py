@@ -9,8 +9,8 @@ from cobble.harness.dsh_runtime import DshRuntimeAdapter, DshRuntimeConfig
 def main() -> None:
     repo_root = Path(__file__).resolve().parents[2]
     config = DshRuntimeConfig(
-        profile="cairn-sdk",
-        patches=(repo_root / "harness" / "patches" / "cairn-strata.yml",),
+        profile="cobble-sdk",
+        patches=(repo_root / "harness" / "patches" / "cobble-strata.yml",),
         dsh_home=repo_root / "var" / "dsh-home",
         workspace=repo_root,
         provider="local-strata",
@@ -18,7 +18,7 @@ def main() -> None:
         reasoning_effort="minimal",
         max_tokens=128,
         env={
-            "CAIRN_STRATA_API_KEY": "cairn-local-placeholder",
+            "COBBLE_STRATA_API_KEY": "cobble-local-placeholder",
             "DSH_TELEMETRY_MODE": "DISABLED",
         },
         initialize_timeout_seconds=60,

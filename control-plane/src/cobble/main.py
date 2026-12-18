@@ -28,7 +28,7 @@ def main(argv: Sequence[str] | None = None) -> None:
 
 
 def _build_parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(description="Run the CairnRE local control plane")
+    parser = argparse.ArgumentParser(description="Run the Cobble local control plane")
     parser.add_argument(
         "--reload",
         action="store_true",

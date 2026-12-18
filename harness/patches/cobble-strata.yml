@@ -23,8 +23,8 @@
           local-strata:
             displayName: Strata Local
             api: openai-responses
-            baseURL: !!js process.env.CAIRN_STRATA_BASE_URL ?? 'http://127.0.0.1:8080/v1'
-            apiKeyEnv: CAIRN_STRATA_API_KEY
+            baseURL: !!js process.env.COBBLE_STRATA_BASE_URL ?? process.env.CAIRN_STRATA_BASE_URL ?? 'http://127.0.0.1:8080/v1'
+            apiKeyEnv: COBBLE_STRATA_API_KEY
             defaultContextWindow: 32768
             defaultMaxTokens: 4096
             defaultInput:

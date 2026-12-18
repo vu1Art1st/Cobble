@@ -1,4 +1,4 @@
-"""CairnRE error envelope and request correlation."""
+"""Cobble error envelope and request correlation."""
 
 import asyncio
 import logging

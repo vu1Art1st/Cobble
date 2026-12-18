@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from importlib import import_module
@@ -16,6 +17,35 @@ from pydantic import BaseModel, ConfigDict, Field, model_validator
 from cobble.errors import DshRuntimeError, ModelTurnError
 
 _DSH_AVAILABLE = find_spec("deepseek_harness") is not None
+_LOGGER = logging.getLogger(__name__)
+
+_LEGACY_PROFILES = {
+    "cobble-sdk": "cairn-sdk",
+    "cobble-headless": "cairn-headless",
+}
+
+
+def effective_profile_name(profile: str, dsh_home: Path) -> str:
+    """Prefer the Cobble profile directory, falling back to the legacy name.
+
+    ADR-0032 keeps the old profile directory for one release cycle. Returning
+    the old name lets an existing installation keep starting, while callers
+    diagnose the migration hint.
+    """
+
+    legacy = _LEGACY_PROFILES.get(profile)
+    if legacy is None:
+        return profile
+    current_dir = dsh_home / "profiles" / profile
+    legacy_dir = dsh_home / "profiles" / legacy
+    if not current_dir.is_dir() and legacy_dir.is_dir():
+        _LOGGER.warning(
+            "DSH profile %s is missing; using legacy profile %s for this release",
+            profile,
+            legacy,
+        )
+        return legacy
+    return profile
 
 
 def dsh_import_available() -> bool:
@@ -244,7 +274,7 @@ class DshRuntimeAdapter:
 
         return DshRuntimeStatus(
             running=self._harness is not None,
-            profile=self._config.profile,
+            profile=effective_profile_name(self._config.profile, self._config.dsh_home),
             provider=self._config.provider,
             model=self._config.model,
             sdk_version=dsh_sdk_version(),

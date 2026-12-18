@@ -34,7 +34,7 @@ WRITABLE_FIELDS: Final = ("retentionDays",)
 READ_ONLY_FIELDS: Final[tuple[tuple[str, str], ...]] = (
     (
         "logLevel",
-        "process configuration read at startup (CAIRNRE_SERVER_LOG_LEVEL); "
+        "process configuration read at startup (COBBLE_SERVER_LOG_LEVEL); "
         "changing it requires a restart, so it is not writable at runtime",
     ),
 )
