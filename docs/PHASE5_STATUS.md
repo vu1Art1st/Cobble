@@ -7,8 +7,8 @@
 
 1. 中文先做中文单语，保留 `en.ts` 的字典结构；运行时切换不做。
 2. 遗留中文树按方案建议删除（已确认 main 不可达，删除前已核对 import 图）。
-3. 数据库文件名迁移采用“复制 + 旧库保留 + WARN”，不 rename、不删旧库（P7 待实施）。
-4. 双图按 Challenge 建图，Case 通过 scope 关联，不建跨题边（M1 待实施）。
+3. 数据库文件名迁移采用“复制 + 旧库保留 + WARN”，不 rename、不删旧库（P7 已实施，旧库保留）。
+4. 双图按 Challenge 建图，Case 通过 scope 关联，不建跨题边（M1 已实施；M2 部分实施）。
 5. 图只认 core intents；BFF `task_intents` 不是图事实（ADR-0031）。
 6. 已立三份 ADR：0031、0032、0033。
 7. 命名弃用窗口：一个发布周期（约 4–6 周），旧 env/旧头/旧 localStorage 可用并 WARN。
@@ -54,7 +54,7 @@
 ## 明确未做 / 风险
 
 - 命名别名层按 ADR-0032 保留一个发布周期；`rg -i cairn` 剩余命中集中在历史文档、方案/状态文档以及别名兼容代码与测试（见 `docs/migration/2026-12-phase5-naming/`）。移除别名需等弃用窗口结束并单独确认。
-- Playwright 5 个脚本尚未替换文本选择器，中文界面下旧断言会失效（P5）。
+- Playwright 5 个脚本的主要文本选择器已同步中文；批量 `data-testid` 与旧 `playwright-workbench.mjs` 的当前页重写仍待完成（P5）。
 - 双图 M2（部分）：已实现 artifact 链接时自动 upsert `artifact` 资产并锚定 fact、challenge 导入附件自动 upsert `attachment` 资产；finding 节点来自 `flag_candidates`，并按其 `source_fact_id` 对应的 `yields` 边自动补 `proves` 边。**未完成**：通用工具产出自动提取（非 artifact 文件/端点/服务/凭据）、reopen 语义（solved→active 的显式外部反馈路径）、游标分页与图交互增强。M3（覆盖度/冷压缩/多目标/新 hint 唤醒）按方案后置评估，未承诺实现。BFF `task_intents` 仍作为执行日志保留，未接入图视图。
 - 模型 P1 的分层覆盖（任务/会话 > Agent > 项目 > 全局）与 `format` 执行映射尚未实现；`is_default` 目前是每环境一个全局默认，项目默认仍由 `projects.default_model_id` 单独保存。
-- 旧 DB、旧 profile、旧 env 的兼容迁移（P4/P6/P7）未实施；当前不主动删除任何历史数据。
+- 旧 DB、旧 profile、旧 env 的兼容层已实施；当前不主动删除任何历史数据，别名层待发布窗口结束后单独移除。
