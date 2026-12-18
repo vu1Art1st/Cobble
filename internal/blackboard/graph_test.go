@@ -155,3 +155,44 @@ func TestGraphHintsResolveRuntimePID(t *testing.T) {
 		t.Fatalf("hints=%+v err=%v", hints, err)
 	}
 }
+
+func TestGraphAutoCreatesArtifactAssetAndAnchor(t *testing.T) {
+	b, err := Open(filepath.Join(t.TempDir(), "graph-assets.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer b.Close()
+	pid := "platform-asset-1"
+	seedGraphChallenge(t, b, "chal_asset", pid)
+	if err := b.UpsertChallenge(Challenge{PID: pid, Title: "runtime", Status: "active"}); err != nil {
+		t.Fatal(err)
+	}
+	intentID, err := b.AddChallengeIntent(pid, "explore", "run_tool", `{"tool":"file"}`, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	artifactID := "intent-1-file-stdout"
+	if _, err := b.AddArtifact(Artifact{
+		ArtifactID: artifactID, ChallengeID: pid, IntentID: intentID, Kind: "tool_stdout",
+		Path: "var/data/out.txt", SHA256: strings.Repeat("c", 64), Bytes: 10,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	factID, err := b.AddFactReturningID(pid, "tool output", fmt.Sprintf("intent#%d", intentID), 0.8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := b.LinkFactToArtifacts(pid, factID, intentID); err != nil {
+		t.Fatal(err)
+	}
+	snapshot, err := b.GraphSnapshot("chal_asset")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(snapshot.Assets) != 1 || snapshot.Assets[0].Kind != "artifact" || snapshot.Assets[0].IdentityKey != strings.Repeat("c", 64) {
+		t.Fatalf("unexpected assets: %+v", snapshot.Assets)
+	}
+	if len(snapshot.Anchors) != 1 || snapshot.Anchors[0].NodeKind != "fact" || snapshot.Anchors[0].NodeID != fmt.Sprint(factID) {
+		t.Fatalf("unexpected anchors: %+v", snapshot.Anchors)
+	}
+}

@@ -391,7 +391,7 @@ func (b *Blackboard) ListEdges(challengeID string) ([]GraphEdge, error) {
 
 // AddHint appends one operator hint. Hints never create edges.
 func (b *Blackboard) AddHint(challengeID, content, author string) (Hint, error) {
-	challenge, found, err := b.getWorkbenchChallenge(b.db, challengeID)
+	challenge, found, err := b.findWorkbenchChallenge(b.db, challengeID)
 	if err != nil {
 		return Hint{}, err
 	}
@@ -454,7 +454,7 @@ func (b *Blackboard) ListHints(challengeID string, limit int) ([]Hint, error) {
 
 // UpsertAsset deduplicates a challenge-scoped asset by its program-computed identity.
 func (b *Blackboard) UpsertAsset(challengeID, kind, identityKey, label, payloadJSON string) (ChallengeAsset, error) {
-	challenge, found, err := b.getWorkbenchChallenge(b.db, challengeID)
+	challenge, found, err := b.findWorkbenchChallenge(b.db, challengeID)
 	if err != nil {
 		return ChallengeAsset{}, err
 	}

@@ -1571,6 +1571,21 @@ func (b *Blackboard) LinkFactToArtifacts(challengeID string, factID, intentID in
 			VALUES(?, ?, ?, 0, 'produced', ?)`, challengeID, factID, artifactID, now); err != nil {
 			return err
 		}
+		if _, found, findErr := b.findWorkbenchChallenge(b.db, challengeID); findErr == nil && found {
+			artifact, artifactErr := b.GetArtifact(artifactID)
+			if artifactErr == nil {
+				identity := strings.TrimSpace(artifact.SHA256)
+				if identity == "" {
+					identity = artifact.ArtifactID
+				}
+				payload, _ := json.Marshal(map[string]any{
+					"artifact_id": artifact.ArtifactID, "kind": artifact.Kind, "bytes": artifact.Bytes,
+				})
+				if asset, assetErr := b.UpsertAsset(challengeID, "artifact", identity, artifact.ArtifactID, string(payload)); assetErr == nil {
+					_ = b.AnchorAsset(asset.ID, "fact", fmt.Sprint(factID))
+				}
+			}
+		}
 	}
 	return nil
 }

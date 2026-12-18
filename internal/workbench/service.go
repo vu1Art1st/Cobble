@@ -69,6 +69,7 @@ type Store interface {
 
 	UpsertWorkbenchCaseScope(blackboard.WorkbenchCaseScope) error
 	ListWorkbenchCaseScopes(challengeID string) ([]blackboard.WorkbenchCaseScope, error)
+	UpsertAsset(challengeID, kind, identityKey, label, payloadJSON string) (blackboard.ChallengeAsset, error)
 
 	ListFlagCandidates(challengeID string, limit int) ([]blackboard.FlagCandidate, error)
 	ListFlagDerivationsByCandidate(candidateID int64, limit int) ([]blackboard.FlagDerivation, error)
@@ -460,6 +461,17 @@ func (s *Service) applyChallengeChildren(record blackboard.WorkbenchChallenge, i
 		}
 		if err := s.store.ReplaceWorkbenchChallengeAttachments(record.ID, items); err != nil {
 			return err
+		}
+		for _, item := range items {
+			payload, err := json.Marshal(map[string]any{
+				"artifact_id": item.ArtifactID, "filename": item.Filename, "ordinal": item.Ordinal,
+			})
+			if err != nil {
+				return err
+			}
+			if _, err := s.store.UpsertAsset(record.ID, "attachment", item.ArtifactID+":"+item.Filename, item.Filename, string(payload)); err != nil {
+				return err
+			}
 		}
 	}
 	for _, caseID := range in.CaseIDs {

@@ -9,6 +9,8 @@ import { zh } from "./zh";
  */
 const messages: Record<string, string> = {
   // Client and transport
+  "auth.required": "需要登录认证。",
+  "auth.forbidden": "没有权限执行该操作。",
   "client.timeout": "请求超时，后端未及时响应。",
   "client.network_unavailable": "无法连接工作台后端。",
   "client.unavailable": "后端暂不可用。",

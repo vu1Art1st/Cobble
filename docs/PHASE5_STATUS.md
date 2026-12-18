@@ -25,7 +25,7 @@
 | 中文 P1–P2 | Shell/Primitives/NewConversationDialog/http/contracts + 概览/对话/任务/证据/设置/报告 | **已实现** | 所有在线视图接入 `t()`；日期/数字统一 `Intl` zh-CN；在线路径无裸英文 UI 文案（mock 夹具与测试除外） |
 | 中文 P3 | 题目页、配置页（Models/MCP/Agents/Tools） | **已实现** | 同步修复了表单选项与状态枚举映射 |
 | 中文 P4 | errors 码表、`turn.status/finish_reason` 枚举、`Intl` 收敛 | **部分实现** | 错误码表约 180 条 + 前缀回退；枚举字典已覆盖状态/角色/关系；`Workspace ApiError` 与 ErrorState 有“技术详情”折叠，其余页面的 `message/hint/request_id` 仍随错误文本字符串展示，需在后续批次补全折叠区 |
-| 中文 P5 | `data-testid`、Playwright 文本选择器替换 | **未开始** | 中文文案变更后现有 Playwright 脚本的文本选择器需要同步替换 |
+| 中文 P5 | `data-testid`、Playwright 文本选择器替换 | **部分实现** | 5 个 Playwright 脚本的主要文本选择器/断言已改为中文（phase2/3/4/remote/workbench）；`data-testid` 尚未批量添加，`playwright-workbench.mjs` 的旧 demo 断言仍需按当前页面重写 |
 | 中文 P6 | 遗留树处置 | **已实现（删除）** | 删除 21 个不可达遗留视图/组件（含 2 个间接依赖）；`format.ts`/`tool-config.ts` 接入字典；中文 grep 门禁 `scripts/check_i18n.sh` |
 | 中文验收 grep 门禁 | 裸汉字只在字典与测试夹具 | **已实现** | `./scripts/check_i18n.sh` 输出 `i18n gate: OK` |
 | 配置 P0 · 健康徽章 | 模型/MCP 健康四档 | **已实现** | 后端新增 `status`（unknown/healthy/degraded/failing）、`last_error`、`checked_at`、`latency_ms` 与 `/model-profiles/{id}/health`、`/mcp-servers/{id}/health`；前端列表与编辑器显示 |
@@ -55,6 +55,6 @@
 
 - 命名别名层按 ADR-0032 保留一个发布周期；`rg -i cairn` 剩余命中集中在历史文档、方案/状态文档以及别名兼容代码与测试（见 `docs/migration/2026-12-phase5-naming/`）。移除别名需等弃用窗口结束并单独确认。
 - Playwright 5 个脚本尚未替换文本选择器，中文界面下旧断言会失效（P5）。
-- 双图 M2/M3 未开始；BFF `task_intents` 仍作为执行日志保留，未接入图视图。M1 的图视图暂用分层 SVG 与全量快照，游标分页和交互增强属于 M2。
+- 双图 M2（部分）：已实现 artifact 链接时自动 upsert `artifact` 资产并锚定 fact、challenge 导入附件自动 upsert `attachment` 资产；finding 节点来自 `flag_candidates`。**未完成**：通用工具产出自动提取（非 artifact 文件/端点/服务/凭据）、finding 的 `proves` 边自动生成、reopen 语义（solved→active 的显式外部反馈路径）、游标分页与图交互增强。M3（覆盖度/冷压缩/多目标/新 hint 唤醒）按方案后置评估，未承诺实现。BFF `task_intents` 仍作为执行日志保留，未接入图视图。
 - 模型 P1 的分层覆盖（任务/会话 > Agent > 项目 > 全局）与 `format` 执行映射尚未实现；`is_default` 目前是每环境一个全局默认，项目默认仍由 `projects.default_model_id` 单独保存。
 - 旧 DB、旧 profile、旧 env 的兼容迁移（P4/P6/P7）未实施；当前不主动删除任何历史数据。
