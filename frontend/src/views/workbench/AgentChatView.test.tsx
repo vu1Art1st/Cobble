@@ -39,6 +39,46 @@ describe("AgentChatView transcript builder", () => {
     expect(approval.kind === "approval" && approval.decidedBy).toBe("operator");
   });
 
+  it("renders research, experiment, outcome and delegation events", () => {
+    const events: AgentEvent[] = [
+      ev(1, "message.user", { text: "solve", attachments: [] }),
+      ev(2, "run.started", {}),
+      ev(3, "research.state", { status: "active", objective: "find flag", summary: "started", continuations: 0, requests: 1 }),
+      ev(4, "research.state", { status: "completed", objective: "find flag", summary: "goal met", evidence_ids: ["t000001"], continuations: 0, requests: 2 }),
+      ev(5, "research.continuation", { continuation: 1, idle_stops: 0 }),
+      ev(6, "research.experiment", { experiment_id: "exp-abc", hypothesis: "h", changed_variable: "v", prediction: "p" }),
+      ev(7, "outcome.updated", {
+        outcome_id: "out-1",
+        state: "verified",
+        verification_level: "observed",
+        summary: "flag verified",
+        criterion: "flag",
+        verification: "reproduced with the checker",
+        evidence: [{ session_id: "s-1", id: "t000001" }],
+        artifacts: ["workspace/WRITEUP.md"],
+      }),
+      ev(8, "delegation.created", { child_session_id: "s-child", agent_key: "solver", state: "running", task: "solve A" }),
+      ev(9, "delegation.updated", { child_session_id: "s-child", agent_key: "solver", state: "completed", result_preview: "A done" }),
+      ev(10, "run.finished", { status: "stalled", terminal_reason: "stalled" }),
+    ];
+    const items = buildTranscript(events);
+    const research = items.filter(item => item.kind === "research");
+    expect(research.length).toBe(1);
+    expect(research[0].kind === "research" && research[0].status).toBe("completed");
+    expect(research[0].kind === "research" && research[0].evidenceIds).toEqual(["t000001"]);
+    expect(items.filter(item => item.kind === "notice" && item.status === "continuation").length).toBe(1);
+    const experiment = items.find(item => item.kind === "experiment");
+    expect(experiment?.kind === "experiment" && experiment?.experimentId).toBe("exp-abc");
+    const outcome = items.find(item => item.kind === "outcome");
+    expect(outcome?.kind === "outcome" && outcome?.outcome.state).toBe("verified");
+    expect(outcome?.kind === "outcome" && outcome?.outcome.artifacts).toEqual(["workspace/WRITEUP.md"]);
+    const delegation = items.filter(item => item.kind === "delegation");
+    expect(delegation.length).toBe(1);
+    expect(delegation[0].kind === "delegation" && delegation[0].state).toBe("completed");
+    expect(delegation[0].kind === "delegation" && delegation[0].resultPreview).toBe("A done");
+    expect(items.some(item => item.kind === "notice" && item.status === "stalled")).toBe(true);
+  });
+
   it("surfaces failed and cancelled runs without inventing success", () => {
     const failed = buildTranscript([
       ev(1, "message.user", { text: "x" }),
@@ -62,6 +102,7 @@ describe("AgentChatView shell", () => {
     expect(html).toContain('data-testid="agent-session-list"');
     expect(html).toContain('data-testid="agent-composer-input"');
     expect(html).toContain('data-testid="agent-session-new"');
+    expect(html).toContain('data-testid="agent-role-select"');
     expect(html).not.toContain('data-testid="agent-approval-allow"');
   });
 });

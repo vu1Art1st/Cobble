@@ -222,6 +222,69 @@
 .agent-subagent-rail { width: 280px; flex-shrink: 0; border-left: 1px solid var(--agent-border, #314145); border-top: 2px solid var(--agent-signal, #e3a62d); background: var(--agent-card, #141d20); padding: 12px; min-height: 0; overflow-y: auto; }
 .agent-chat-shell .agent-overview-actions button[data-testid="agent-overview-stop"] { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 9px; border: 1px solid #6d3131; border-radius: 2px; background: #2a1717; color: var(--agent-danger, #f87171); font-size: 11px; }
 
+/* Phase 2: roles, research/outcome panels, transcript cards and sub-agent rail. */
+.agent-pill.role { display: inline-flex; align-items: center; gap: 4px; color: var(--agent-cyan, #4bb6b1); border-color: #28504e; text-transform: none; }
+.agent-role-chip { display: inline-flex; align-items: center; gap: 5px; height: 28px; padding: 0 8px; border: 1px solid var(--agent-border, #314145); border-radius: 2px; background: #0e1416; color: var(--agent-fg, #e5ece8); font-size: 11px; white-space: nowrap; }
+.agent-role-picker select { max-width: 240px; }
+.agent-role-hint { white-space: normal !important; overflow: visible !important; text-overflow: clip !important; max-width: 620px; }
+.agent-role-mini { color: var(--agent-cyan, #4bb6b1); }
+.agent-research-panel { flex-shrink: 0; margin: 8px 16px 0; border: 1px solid var(--agent-border, #314145); border-left: 2px solid var(--agent-cyan, #4bb6b1); border-radius: 2px; background: #11191b; color: var(--agent-fg, #e5ece8); font-size: 11px; }
+.agent-research-panel > summary { display: flex; align-items: center; gap: 7px; padding: 7px 10px; cursor: pointer; list-style: none; }
+.agent-research-panel > summary::-webkit-details-marker { display: none; }
+.agent-research-panel > summary svg { color: var(--agent-cyan, #4bb6b1); }
+.agent-research-meta { margin-left: auto; font-family: ui-monospace, Consolas, monospace; font-size: 10px; color: var(--agent-muted, #98aaa6); }
+.agent-research-body { border-top: 1px solid var(--agent-border, #314145); padding: 9px 10px; display: flex; flex-direction: column; gap: 7px; max-height: 220px; overflow-y: auto; }
+.agent-research-summary { margin: 0; color: #cfdcd8; line-height: 1.6; overflow-wrap: anywhere; }
+.agent-research-list { margin: 0; padding-left: 18px; color: #b9c8c4; line-height: 1.65; }
+.agent-research-entries { display: flex; flex-direction: column; gap: 4px; }
+.agent-research-entry { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; padding: 4px 0; border-bottom: 1px solid #1e2c2f; font-size: 11px; }
+.agent-research-entry code { font-family: ui-monospace, Consolas, monospace; font-size: 10px; color: var(--agent-cyan, #4bb6b1); }
+.agent-research-entry-text { flex: 1; min-width: 160px; color: #cfdcd8; overflow-wrap: anywhere; }
+.agent-research-evidence { font-family: ui-monospace, Consolas, monospace; font-size: 10px; color: var(--agent-muted, #98aaa6); }
+.agent-outcome-panel { flex-shrink: 0; margin: 8px 16px 0; border: 1px solid var(--agent-border, #314145); border-left: 2px solid var(--agent-signal, #e3a62d); border-radius: 2px; background: #141a16; padding: 8px 10px; display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: var(--agent-fg, #e5ece8); }
+.agent-outcome-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.agent-outcome-head svg { color: var(--agent-signal, #e3a62d); }
+.agent-outcome-head code { font-family: ui-monospace, Consolas, monospace; font-size: 10px; color: var(--agent-muted, #98aaa6); }
+.agent-outcome-summary { margin: 0; line-height: 1.6; color: #cfdcd8; overflow-wrap: anywhere; }
+.agent-detail-grid span > span { white-space: pre-wrap; overflow-wrap: anywhere; }
+.agent-research-card, .agent-experiment-card, .agent-outcome-card { border: 1px solid var(--agent-border, #314145); border-left: 2px solid #4a5f63; border-radius: 2px; background: #11191b; padding: 9px 11px; display: flex; flex-direction: column; gap: 7px; font-size: 11px; color: var(--agent-fg, #e5ece8); }
+.agent-research-card.tone-ok, .agent-outcome-card.tone-ok { border-left-color: var(--agent-ok, #6fb38a); }
+.agent-research-card.tone-warn, .agent-outcome-card.tone-warn { border-left-color: var(--agent-signal, #e3a62d); }
+.agent-research-card.tone-bad, .agent-outcome-card.tone-bad { border-left-color: var(--agent-danger, #f87171); }
+.agent-research-head, .agent-experiment-head, .agent-outcome-head { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; }
+.agent-research-head svg { color: var(--agent-cyan, #4bb6b1); }
+.agent-experiment-head svg { color: var(--agent-cyan, #4bb6b1); }
+.agent-experiment-head code { font-family: ui-monospace, Consolas, monospace; font-size: 10px; color: var(--agent-cyan, #4bb6b1); }
+.agent-delegation-card { width: 100%; display: flex; flex-direction: column; gap: 5px; padding: 8px 10px; border: 1px solid var(--agent-border, #314145); border-left: 2px solid #4a5f63; border-radius: 2px; background: #11191b; color: var(--agent-fg, #e5ece8); text-align: left; font-size: 11px; }
+.agent-delegation-card:hover { background: #162124; }
+.agent-delegation-card.tone-ok { border-left-color: var(--agent-ok, #6fb38a); }
+.agent-delegation-card.tone-warn { border-left-color: var(--agent-signal, #e3a62d); }
+.agent-delegation-card.tone-bad { border-left-color: var(--agent-danger, #f87171); }
+.agent-delegation-head { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.agent-delegation-head code { font-family: ui-monospace, Consolas, monospace; font-size: 10px; color: var(--agent-muted, #98aaa6); }
+.agent-delegation-role { color: var(--agent-cyan, #4bb6b1); }
+.agent-delegation-task, .agent-delegation-result, .agent-delegation-error { overflow-wrap: anywhere; line-height: 1.55; color: #b9c8c4; }
+.agent-delegation-error { color: var(--agent-danger, #f87171); }
+.agent-rail-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 8px; }
+.agent-rail-list { display: flex; flex-direction: column; gap: 8px; }
+.agent-rail-card { border: 1px solid var(--agent-border, #314145); border-left: 2px solid #4a5f63; border-radius: 2px; background: #11191b; padding: 9px; display: flex; flex-direction: column; gap: 6px; font-size: 11px; color: var(--agent-fg, #e5ece8); }
+.agent-rail-card.tone-ok { border-left-color: var(--agent-ok, #6fb38a); }
+.agent-rail-card.tone-warn { border-left-color: var(--agent-signal, #e3a62d); }
+.agent-rail-card.tone-bad { border-left-color: var(--agent-danger, #f87171); }
+.agent-rail-card-head { display: flex; align-items: center; gap: 6px; }
+.agent-rail-card-head strong { font-size: 11px; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.agent-rail-card-head svg { color: var(--agent-cyan, #4bb6b1); }
+.agent-rail-task { color: #cfdcd8; line-height: 1.5; overflow-wrap: anywhere; }
+.agent-rail-outcome { font-family: ui-monospace, Consolas, monospace; font-size: 10px; color: var(--agent-signal, #e3a62d); }
+.agent-rail-result, .agent-rail-error-text { font-family: ui-monospace, Consolas, monospace; font-size: 10px; color: var(--agent-muted, #98aaa6); line-height: 1.5; overflow-wrap: anywhere; }
+.agent-rail-error-text { color: var(--agent-danger, #f87171); }
+.agent-rail-approval { display: inline-flex; align-items: center; gap: 5px; padding: 4px 7px; border: 1px solid #6b5521; border-radius: 2px; background: #1a1a14; color: var(--agent-signal, #e3a62d); font-size: 10px; text-align: left; }
+.agent-rail-approval:hover { border-color: var(--agent-signal, #e3a62d); }
+.agent-rail-meta { font-family: ui-monospace, Consolas, monospace; font-size: 9px; color: var(--agent-muted, #98aaa6); }
+.agent-rail-actions { display: flex; gap: 5px; }
+.agent-rail-actions button { height: 26px; padding: 0 8px; border: 1px solid var(--agent-border, #314145); border-radius: 2px; font-size: 10px; display: inline-flex; align-items: center; gap: 4px; }
+.agent-file-child { font-size: 9px; color: var(--agent-signal, #e3a62d); white-space: nowrap; }
+
 @keyframes agent-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
 @media (prefers-reduced-motion: reduce) {
   .agent-receiving .agent-status-dot { animation: none; }

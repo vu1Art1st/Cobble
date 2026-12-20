@@ -8,10 +8,116 @@ export interface AgentSession {
   title: string;
   model_profile_id: string;
   status: string;
+  agent_key: string;
+  parent_session_id: string;
+  root_session_id: string;
+  depth: number;
   created_at: number;
   updated_at: number;
   turn_count?: number;
   tokens?: number;
+}
+
+export interface AgentRole {
+  key: string;
+  name: string;
+  description: string;
+  run_seconds: number;
+  max_turns: number;
+  default_model_profile_id: string;
+  enabled: boolean;
+  builtin: boolean;
+}
+
+export interface AgentOutcomeEvidenceRef {
+  session_id?: string;
+  id: string;
+}
+
+export interface AgentOutcome {
+  id?: string;
+  session_id?: string;
+  run_id?: string;
+  turn_id?: string;
+  state: string;
+  verification_level: string;
+  summary: string;
+  criterion: string;
+  verification: string;
+  evidence: AgentOutcomeEvidenceRef[];
+  artifacts: string[];
+  experiment_id?: string;
+  baseline_evidence?: AgentOutcomeEvidenceRef | null;
+  result_evidence?: AgentOutcomeEvidenceRef | null;
+  acceptance_evidence?: AgentOutcomeEvidenceRef | null;
+  created_at?: number;
+  updated_at?: number;
+}
+
+export interface AgentResearchEntry {
+  id: string;
+  kind: string;
+  summary: string;
+  scope?: string;
+  evidence_ids?: string[];
+  created_at?: string;
+}
+
+export interface AgentResearchRun {
+  status: string;
+  objective: string;
+  summary?: string;
+  evidence_ids?: string[];
+  blocker?: string;
+  resume_when?: string;
+  requests?: number;
+  continuations?: number;
+  idle_stops?: number;
+  deadline?: string;
+  role?: string;
+}
+
+export interface AgentResearchOverview {
+  run?: AgentResearchRun;
+  objective?: string;
+  completion_criteria?: string[];
+  next_steps?: string[];
+  entries?: AgentResearchEntry[];
+  revision?: number;
+  records?: number;
+  tool_observations?: number;
+  more?: boolean;
+  error?: string;
+}
+
+export interface AgentWorkflowOverview {
+  root_session_id?: string;
+  state?: string;
+  model_calls_used?: number;
+  model_call_budget?: number;
+  deadline_at?: number;
+  active_children?: number;
+  total_children?: number;
+  direct_children?: number;
+  active_direct_children?: number;
+  child_pending_approvals?: number;
+}
+
+export interface AgentChild {
+  session_id: string;
+  agent_key: string;
+  title: string;
+  state: string;
+  task?: string;
+  result?: string;
+  error?: string;
+  outcome?: AgentOutcome | null;
+  delivered: boolean;
+  pending_approvals: number;
+  pending_approval_ids?: string[];
+  last_activity?: string;
+  updated_at: number;
+  depth: number;
 }
 
 export interface AgentModelProfile {
@@ -119,6 +225,8 @@ export interface AgentFile {
   kind: string;
   size: number;
   modified_at: number;
+  session_id?: string;
+  session_role?: string;
 }
 
 export interface AgentFileContent {
@@ -150,6 +258,11 @@ export interface AgentOverview {
   pending_approvals: number;
   evidence_count: number;
   turns: number;
+  agent_key?: string;
+  role?: { key: string; name: string; description: string; run_seconds: number; max_turns: number };
+  research?: AgentResearchOverview;
+  latest_outcome?: AgentOutcome | null;
+  workflow?: AgentWorkflowOverview;
 }
 
 interface AgentErrorEnvelope {
@@ -204,8 +317,9 @@ const jsonBody = (value: unknown): RequestInit => ({ body: JSON.stringify(value)
 
 export const agentApi = {
   listModels: (signal?: AbortSignal) => agentJson<{ profiles: AgentModelProfile[] }>("/models", {}, signal).then(r => r.profiles),
+  listRoles: (signal?: AbortSignal) => agentJson<{ roles: AgentRole[] }>("/roles", {}, signal).then(r => r.roles),
   listSessions: (signal?: AbortSignal) => agentJson<{ sessions: AgentSession[] }>("/sessions", {}, signal).then(r => r.sessions),
-  createSession: (body: { title?: string; model_profile_id?: string }, signal?: AbortSignal) =>
+  createSession: (body: { title?: string; model_profile_id?: string; agent_key?: string }, signal?: AbortSignal) =>
     agentJson<{ session: AgentSession }>("/sessions", { method: "POST", ...jsonBody(body) }, signal).then(r => r.session),
   getSession: (id: string, signal?: AbortSignal) =>
     agentJson<{ session: AgentSession; running: boolean }>(`/sessions/${encodeURIComponent(id)}`, {}, signal),
@@ -234,8 +348,12 @@ export const agentApi = {
     agentJson<{ approvals: AgentApproval[] }>(`/sessions/${encodeURIComponent(id)}/approvals`, {}, signal).then(r => r.approvals),
   decideApproval: (approvalId: string, decision: "approve" | "reject", note = "") =>
     agentJson<{ approval: AgentApproval }>(`/approvals/${encodeURIComponent(approvalId)}/decision`, { method: "POST", ...jsonBody({ decision, note }) }),
-  listFiles: (id: string, signal?: AbortSignal) =>
-    agentJson<{ files: AgentFile[] }>(`/sessions/${encodeURIComponent(id)}/files`, {}, signal).then(r => r.files),
+  listFiles: (id: string, includeChildren = false, signal?: AbortSignal) =>
+    agentJson<{ files: AgentFile[] }>(`/sessions/${encodeURIComponent(id)}/files${includeChildren ? "?include_children=1" : ""}`, {}, signal).then(r => r.files),
+  listChildren: (id: string, signal?: AbortSignal) =>
+    agentJson<{ children: AgentChild[] }>(`/sessions/${encodeURIComponent(id)}/children`, {}, signal).then(r => r.children),
+  cancelChild: (id: string, childId: string) =>
+    agentJson<{ child_session_id: string; run_id: string; stopping: boolean }>(`/sessions/${encodeURIComponent(id)}/children/${encodeURIComponent(childId)}/cancel`, { method: "POST" }),
   getFileContent: (id: string, path: string, signal?: AbortSignal) =>
     agentJson<AgentFileContent>(`/sessions/${encodeURIComponent(id)}/files/content?path=${encodeURIComponent(path)}`, {}, signal),
   uploadFiles: async (id: string, files: File[], signal?: AbortSignal): Promise<AgentAttachment[]> => {
