@@ -137,3 +137,119 @@ export const agentAdminApi = {
   cleanupTraffic: () => agentJson<{ deleted_entries: number; deleted_blobs: number }>("/traffic/cleanup", { method: "POST" }),
   purgeTraffic: () => agentJson<{ purged: boolean }>("/traffic", { method: "DELETE" }),
 };
+
+/* ------------------------------------------------------------------ */
+/* Phase 4: role editing, prompt versions, visibility, workspace, library */
+/* ------------------------------------------------------------------ */
+
+export interface AgentRoleDetail {
+  key: string; name: string; description: string; system_prompt: string;
+  run_seconds: number; max_turns: number; default_model_profile_id: string;
+  enabled: boolean; builtin: boolean; version: number; created_at: number; updated_at: number;
+  default_name?: string; default_description?: string; default_run_seconds?: number;
+  default_max_turns?: number; default_system_prompt?: string; is_default?: boolean;
+}
+export interface AgentRoleVersion {
+  id: number; role_key: string; version: number; name: string; description: string;
+  system_prompt: string; run_seconds: number; max_turns: number; default_model_profile_id: string;
+  enabled: boolean; note: string; source: string; created_at: number;
+}
+export interface RolePreview {
+  role_key: string; effective_prompt: string; editable_prompt: string;
+  fixed_sections: { method_card: string; evidence_priority: string; collaboration: string; research_protocol: boolean; research_gate_text: string; runtime_prompt: string };
+  variables_supported: boolean; variables: Record<string, string>; note: string;
+}
+export interface RoleVisibilityResource { name: string; allowed: boolean; roles: string[]; enabled?: boolean; hidden?: boolean; key?: string; kind?: string; transport?: string }
+export interface RoleVisibility {
+  role_key: string; mcp: RoleVisibilityResource[]; skills: RoleVisibilityResource[];
+  custom_tools: RoleVisibilityResource[]; builtin_tools: Array<{ name: string; source: string }>;
+  worker_tools_readonly: boolean;
+}
+export interface WorkspaceEntry { name: string; path: string; type: "dir" | "file" | "symlink" | "other" | string; size: number; modified: number; blocked?: boolean }
+export interface WorkspaceListing {
+  root: string; session_id: string; path: string; readonly: boolean; entries: WorkspaceEntry[];
+  roots: Array<{ root: string; readonly: boolean }>; read_limit_bytes: number; write_limit_bytes: number;
+}
+export interface WorkspaceFile {
+  root: string; session_id: string; path: string; readonly: boolean; size: number;
+  truncated: boolean; binary: boolean; read_limit_bytes: number; sha256: string; content: string;
+}
+export interface LibraryFile { name: string; size: number; sha256: string }
+export interface LibraryChallenge {
+  id: string; title: string; description: string; source: string; category: string;
+  flag_format: string; tags: string[]; files: LibraryFile[]; created_at: number; updated_at: number;
+  files_base?: string;
+}
+
+const workspaceQuery = (root: string, path: string, extra?: Record<string, string>) => {
+  const params = new URLSearchParams();
+  if (root) params.set("root", root);
+  if (path) params.set("path", path);
+  for (const [key, value] of Object.entries(extra ?? {})) params.set(key, value);
+  const qs = params.toString();
+  return qs ? `?${qs}` : "";
+};
+const workspaceBase = (sessionId: string | null) =>
+  sessionId ? `/sessions/${encodeURIComponent(sessionId)}/workspace` : "/workspace";
+
+export const phase4AdminApi = {
+  listRoles: (signal?: AbortSignal) => agentJson<{ roles: AgentRoleDetail[] }>("/roles", {}, signal).then(r => r.roles),
+  putRole: (key: string, body: Partial<AgentRoleDetail> & { note?: string }) =>
+    agentJson<{ role: AgentRoleDetail; version: AgentRoleVersion }>(`/roles/${encodeURIComponent(key)}`, { method: "PUT", body: JSON.stringify(body) }),
+  listRoleVersions: (key: string, signal?: AbortSignal) =>
+    agentJson<{ role_key: string; versions: AgentRoleVersion[]; current_version: number; current_prompt_sha256: string }>(`/roles/${encodeURIComponent(key)}/versions`, {}, signal),
+  getRoleVersion: (key: string, version: number, signal?: AbortSignal) =>
+    agentJson<{ version: AgentRoleVersion }>(`/roles/${encodeURIComponent(key)}/versions/${version}`, {}, signal).then(r => r.version),
+  restoreRoleVersion: (key: string, version: number, note?: string) =>
+    agentJson<{ role: AgentRoleDetail; version: AgentRoleVersion }>(`/roles/${encodeURIComponent(key)}/versions/${version}/restore`, { method: "POST", body: JSON.stringify({ note: note ?? "" }) }),
+  restoreRoleDefault: (key: string) =>
+    agentJson<{ role: AgentRoleDetail; version: AgentRoleVersion }>(`/roles/${encodeURIComponent(key)}/restore-default`, { method: "POST", body: JSON.stringify({}) }),
+  previewRolePrompt: (key: string, systemPrompt?: string) =>
+    agentJson<RolePreview>(`/roles/${encodeURIComponent(key)}/prompt/preview`, { method: "POST", body: JSON.stringify(systemPrompt === undefined ? {} : { system_prompt: systemPrompt }) }),
+  getRoleVisibility: (key: string, signal?: AbortSignal) =>
+    agentJson<RoleVisibility>(`/roles/${encodeURIComponent(key)}/visibility`, {}, signal),
+  setRoleVisibility: (key: string, body: { kind: "mcp" | "skill" | "custom_tool"; name: string; allowed: boolean }) =>
+    agentJson<{ role_key: string; kind: string; name: string; allowed: boolean; roles: string[] }>(`/roles/${encodeURIComponent(key)}/visibility`, { method: "POST", body: JSON.stringify(body) }),
+
+  listWorkspace: (sessionId: string | null, root: string, path: string, signal?: AbortSignal) =>
+    agentJson<WorkspaceListing>(`${workspaceBase(sessionId)}${workspaceQuery(root, path)}`, {}, signal),
+  readWorkspaceFile: (sessionId: string | null, root: string, path: string, signal?: AbortSignal) =>
+    agentJson<WorkspaceFile>(`${workspaceBase(sessionId)}/file${workspaceQuery(root, path)}`, {}, signal),
+  writeWorkspaceFile: (sessionId: string | null, root: string, path: string, content: string) =>
+    agentJson<{ ok: boolean; path: string; size: number; sha256: string }>(
+      `${workspaceBase(sessionId)}/file${workspaceQuery(root, "")}`,
+      { method: "PUT", body: JSON.stringify({ path, content }) },
+    ),
+  mkdirWorkspace: (sessionId: string | null, root: string, path: string) =>
+    agentJson<{ ok: boolean; path: string }>(`${workspaceBase(sessionId)}/mkdir${workspaceQuery(root, "")}`, { method: "POST", body: JSON.stringify({ path }) }),
+  renameWorkspace: (sessionId: string | null, root: string, from: string, to: string) =>
+    agentJson<{ ok: boolean; from: string; to: string }>(`${workspaceBase(sessionId)}/rename${workspaceQuery(root, from)}`, { method: "POST", body: JSON.stringify({ from, to }) }),
+  deleteWorkspace: (sessionId: string | null, root: string, path: string, recursive: boolean) =>
+    agentJson<{ ok: boolean }>(`${workspaceBase(sessionId)}${workspaceQuery(root, path, recursive ? { recursive: "1" } : undefined)}`, { method: "DELETE" }),
+  uploadWorkspace: (sessionId: string | null, root: string, path: string, files: File[]) => {
+    const form = new FormData();
+    for (const file of files) form.append("files", file, file.name);
+    return agentJson<{ root: string; path: string; uploads: Array<{ name: string; path: string; size: number; sha256: string }> }>(
+      `${workspaceBase(sessionId)}/upload${workspaceQuery(root, path)}`,
+      { method: "POST", body: form },
+    );
+  },
+  workspaceDownloadUrl: (sessionId: string | null, root: string, path: string) =>
+    `/api/v1/agent${workspaceBase(sessionId)}/download${workspaceQuery(root, path)}`,
+
+  listLibrary: (query: string, signal?: AbortSignal) =>
+    agentJson<{ challenges: LibraryChallenge[] }>(`/library${query ? `?q=${encodeURIComponent(query)}` : ""}`, {}, signal).then(r => r.challenges),
+  getLibrary: (id: string, signal?: AbortSignal) =>
+    agentJson<{ challenge: LibraryChallenge }>(`/library/${encodeURIComponent(id)}`, {}, signal).then(r => r.challenge),
+  importLibraryForm: (form: FormData) => agentJson<{ challenge: LibraryChallenge }>("/library/import", { method: "POST", body: form }),
+  importLibraryJson: (body: { title: string; description?: string; source?: string; category?: string; flag_format?: string; tags?: string[]; files?: Array<{ filename: string; content_base64: string }> }) =>
+    agentJson<{ challenge: LibraryChallenge }>("/library/import", { method: "POST", body: JSON.stringify(body) }),
+  deleteLibrary: (id: string) => agentJson<{ deleted: boolean }>(`/library/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  libraryFileUrl: (id: string, name: string, inline = false) =>
+    `/api/v1/agent/library/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}${inline ? "?inline=1" : ""}`,
+  attachLibraryFiles: (sessionId: string, challengeId: string, files?: string[]) =>
+    agentJson<{ uploads: Array<{ id: string; name: string; original_name?: string; size: number; path: string; sha256?: string }> }>(
+      `/sessions/${encodeURIComponent(sessionId)}/uploads/from-library`,
+      { method: "POST", body: JSON.stringify({ challenge_id: challengeId, files: files ?? [] }) },
+    ),
+};

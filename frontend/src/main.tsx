@@ -6,7 +6,12 @@ import { createRoot } from "react-dom/client";
 import { App } from "@/App";
 import "@/styles/globals.css";
 import "@/styles/agent-chat.css";
+import "@/styles/theme.css";
 import { t } from "@/i18n";
+import { installAuthFetch } from "@/lib/auth";
+
+// Same-origin fetch wrapper: CSRF header, cookie credentials and 401 session-expiry event.
+installAuthFetch();
 
 const queryClient = new QueryClient({
   defaultOptions: {

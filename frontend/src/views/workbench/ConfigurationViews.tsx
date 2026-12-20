@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/Button";
 import { ErrorNotice } from "@/components/workbench/ErrorNotice";
 import { Badge, Empty, Field, Notice, PageHeader, Status } from "@/components/workbench/Primitives";
 import { errorDetails, errorFromCode } from "@/lib/workbench/error";
-import { newIdempotencyKey } from "@/lib/workbench/http";
+import { newIdempotencyKey, WorkbenchApiError } from "@/lib/workbench/http";
 import { dateLabel, failureText, jsonText } from "@/lib/workbench/contracts";
 import { enumLabel, errorMessage, formatNumber, t, zh, type MessageKey } from "@/i18n";
 import {
@@ -106,7 +106,7 @@ function LifecyclePanel({ kind, id, revision, lifecycle }: { kind: string; id: s
  * as reviewable-but-not-executable rather than looking callable, and observed
  * ToolRun counts stay separate from the catalog's declarations.
  */
-export function ToolsView({ data, listToolDefinitions, getMcpTool, decideMcpTool, callMcpTool, getGlobalAudit, focusRunId, onClearFocus, onChanged }: {
+export function ToolsView({ data, listToolDefinitions, getMcpTool, decideMcpTool, callMcpTool, getGlobalAudit, focusRunId, onClearFocus, onChanged, embedded = false }: {
   data: WorkbenchData;
   listToolDefinitions: (signal?: AbortSignal) => Promise<ToolDefinitionDto[]>;
   getMcpTool: (definitionId: string, signal?: AbortSignal) => Promise<McpToolDecisionDto>;
@@ -114,6 +114,7 @@ export function ToolsView({ data, listToolDefinitions, getMcpTool, decideMcpTool
   callMcpTool: (request: McpToolCallRequest, idempotencyKey: string) => Promise<ToolCallResultDto>;
   getGlobalAudit: (signal?: AbortSignal) => Promise<GlobalAuditDto>;
   focusRunId: string; onClearFocus: () => void; onChanged: () => Promise<void>;
+  embedded?: boolean;
 }) {
   const [definitions, setDefinitions] = useState<ToolDefinitionDto[] | null>(null);
   const [error, setError] = useState<unknown>(null);
@@ -227,8 +228,9 @@ export function ToolsView({ data, listToolDefinitions, getMcpTool, decideMcpTool
     return parsed.error.code === "missing" ? t("tools.schema.notProvided") : t("tools.schema.invalidSchema");
   };
   return (
-    <div className="page">
-      <PageHeader testId="page-tools" title={t("tools.title")} description={t("tools.description")} />
+    <div className={embedded ? "agent-admin-embedded" : "page"} data-testid={embedded ? "tools-legacy-section" : undefined}>
+      {!embedded && <PageHeader testId="page-tools" title={t("tools.title")} description={t("tools.description")} />}
+      {embedded && <p className="muted-copy">{t("tools.legacyHint")}</p>}
       {error !== null && <ErrorNotice error={error} retry={() => void load()} />}
       <div className="config-summary">
         <div><strong>{definitions === null ? t("tools.loading") : catalog.length}</strong><span>{t("tools.catalogDefinitions")}</span></div>
@@ -416,7 +418,10 @@ function ModelResolutionPanel({ data, lifecycle, resolveModel, saveProjectDefaul
   clearSessionOverride: (sessionId: string, idempotencyKey?: string) => Promise<unknown>;
   onCreateGlobal: () => void;
 }) {
-  const [projectId, setProjectId] = useState(data.projects[0]?.id ?? "");
+  // Start on the global scope: the BFF project list can include legacy
+  // placeholders that core's resolution endpoint does not know. The operator
+  // selects a concrete core-backed project explicitly.
+  const [projectId, setProjectId] = useState("");
   const [taskId, setTaskId] = useState("");
   const [sessionId, setSessionId] = useState("");
   const [agentId, setAgentId] = useState("");
@@ -444,7 +449,18 @@ function ModelResolutionPanel({ data, lifecycle, resolveModel, saveProjectDefaul
   if (sessionId) params.session_id = sessionId;
   if (agentId) params.agent_profile_id = agentId;
   const paramsKey = `${params.project_id ?? ""}|${params.task_id ?? ""}|${params.session_id ?? ""}|${params.agent_profile_id ?? ""}|${ticket}`;
+  const modelCount = data.models.length;
+  const hasDefaultModel = data.models.some(model => model.isDefault);
   useEffect(() => {
+    // Without any profile/default the resolution route correctly answers
+    // model.default_missing; avoid a pointless failing request and show the
+    // same "create global default" state locally.
+    if (modelCount === 0 || !hasDefaultModel) {
+      setLoading(false);
+      setResolution(null);
+      setError(new WorkbenchApiError("", 404, "model.default_missing", ""));
+      return;
+    }
     const controller = new AbortController();
     setLoading(true);
     setError(null);
@@ -455,7 +471,7 @@ function ModelResolutionPanel({ data, lifecycle, resolveModel, saveProjectDefaul
     return () => controller.abort();
     // paramsKey captures the selected scope and the refresh ticket.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paramsKey, resolveModel]);
+  }, [paramsKey, resolveModel, modelCount, hasDefaultModel]);
   useEffect(() => { setProjectChoice(project?.defaultModelId ?? ""); setProjectKey(""); }, [project?.id, project?.defaultModelId]);
   const overrideScope: "task" | "session" | null = selectedSession ? "session" : selectedTask ? "task" : null;
   const overrideScopeId = selectedSession?.id ?? selectedTask?.id ?? "";
@@ -679,6 +695,7 @@ export function ModelsView({ data, saveModel, testModel, discoverModels, lifecyc
     return (
       <div className="page">
         <PageHeader testId="page-models" title={t("models.title")} description={t("models.description")} action={<Button data-testid="model-create" onClick={create}><CirclePlus size={15} />{t("models.new")}</Button>} />
+        <Notice testId="models-two-stacks"><strong>{t("models.twoStacks.title")}</strong><br />{t("models.twoStacks.description")}</Notice>
         <Empty title={t("models.noProfiles")} detail={t("models.noProfilesDetail")} action={<Button data-testid="model-create-empty" onClick={create}><CirclePlus size={15} />{t("models.create")}</Button>} />
         <ModelResolutionPanel data={data} lifecycle={lifecycle} resolveModel={resolveModel} saveProjectDefault={saveProjectDefault} saveTaskOverride={saveTaskOverride} clearTaskOverride={clearTaskOverride} saveSessionOverride={saveSessionOverride} clearSessionOverride={clearSessionOverride} onCreateGlobal={create} />
       </div>
@@ -721,6 +738,7 @@ export function ModelsView({ data, saveModel, testModel, discoverModels, lifecyc
   return (
     <div className="page">
       <PageHeader testId="page-models" title={t("models.title")} description={t("models.description")} action={<Button data-testid="model-create" onClick={create}><CirclePlus size={15} />{t("models.new")}</Button>} />
+      <Notice testId="models-two-stacks"><strong>{t("models.twoStacks.title")}</strong><br />{t("models.twoStacks.description")}</Notice>
       <Notice testId="models-agent-bridge-note">{t("agent.models.bridgeNote")}</Notice>
       <div className="configuration-layout">
         <aside className="config-list">
@@ -903,7 +921,7 @@ export function McpView({ data, saveMcp, discoverMcp, lifecycle }: { data: Workb
   );
 }
 
-export function AgentsView({ data, saveAgent, lifecycle }: { data: WorkbenchData; saveAgent: (a: AgentProfile, requestKey?: string) => Promise<{ id: string }>; lifecycle: ConfigLifecycle }) {
+export function AgentsView({ data, saveAgent, lifecycle, embedded = false }: { data: WorkbenchData; saveAgent: (a: AgentProfile, requestKey?: string) => Promise<{ id: string }>; lifecycle: ConfigLifecycle; embedded?: boolean }) {
   const [id, setId] = useState(data.agents[0]?.id ?? "");
   const selected = data.agents.find(a => a.id === id) ?? data.agents[0];
   const [draft, setDraft] = useState(selected);
@@ -914,8 +932,8 @@ export function AgentsView({ data, saveAgent, lifecycle }: { data: WorkbenchData
   useEffect(() => { setDraft(selected); setState(current => current === "saved" ? current : "idle"); setError(null); setSaveKey(newIdempotencyKey()); }, [selected]);
   if (!draft) {
     return (
-      <div className="page">
-        <PageHeader testId="page-agents" title={t("agents.title")} description={t("agents.description")} action={<Button data-testid="agent-create" disabled={!data.models[0]} onClick={create}><CirclePlus size={15} />{t("agents.new")}</Button>} />
+      <div className={embedded ? "agent-admin-embedded" : "page"}>
+        {!embedded && <PageHeader testId="page-agents" title={t("agents.title")} description={t("agents.description")} action={<Button data-testid="agent-create" disabled={!data.models[0]} onClick={create}><CirclePlus size={15} />{t("agents.new")}</Button>} />}
         <Empty title={t("agents.noAgents")} detail={t("agents.noAgentsDetail")} action={<Button data-testid="agent-create-empty" disabled={!data.models[0]} onClick={create}><CirclePlus size={15} />{t("agents.create")}</Button>} />
       </div>
     );
@@ -927,8 +945,8 @@ export function AgentsView({ data, saveAgent, lifecycle }: { data: WorkbenchData
   };
   const change = <K extends keyof AgentProfile>(key: K, value: AgentProfile[K]) => { setDraft({ ...draft, [key]: value }); setSaveKey(newIdempotencyKey()); };
   return (
-    <div className="page">
-      <PageHeader testId="page-agents" title={t("agents.title")} description={t("agents.description")} action={<Button data-testid="agent-create" disabled={!data.models[0]} onClick={create}><CirclePlus size={15} />{t("agents.new")}</Button>} />
+    <div className={embedded ? "agent-admin-embedded" : "page"}>
+      {!embedded && <PageHeader testId="page-agents" title={t("agents.title")} description={t("agents.description")} action={<Button data-testid="agent-create" disabled={!data.models[0]} onClick={create}><CirclePlus size={15} />{t("agents.new")}</Button>} />}
       <div className="configuration-layout">
         <aside className="config-list">
           <div className="list-heading">{t("agents.list")}<Badge>{data.agents.length}</Badge></div>

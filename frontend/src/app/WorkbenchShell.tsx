@@ -1,10 +1,37 @@
-import { Activity, Bot, BookOpen, BrainCircuit, CircleGauge, Database, FileText, GitBranch, ListChecks, Menu, MessageSquare, Network, Plus, ScrollText, Search, Settings, ShieldCheck, SlidersHorizontal, Wrench, X } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import {
+  Activity,
+  Bot,
+  BookOpen,
+  BrainCircuit,
+  CircleGauge,
+  Database,
+  FileText,
+  FolderOpen,
+  GitBranch,
+  Library,
+  ListChecks,
+  LogOut,
+  Menu,
+  MessageSquare,
+  Monitor,
+  Moon,
+  Network,
+  Plus,
+  ScrollText,
+  Search,
+  Settings,
+  ShieldCheck,
+  Sun,
+  Wrench,
+  X,
+} from "lucide-react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { apiSource } from "@/lib/workbench-api";
 import type { Route, WorkbenchData } from "@/lib/workbench-types";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
 import { Status } from "@/components/workbench/Primitives";
+import type { ThemeMode } from "@/lib/theme";
 import { t } from "@/i18n";
 
 const navigation: Array<{ route: Route; label: string; icon: typeof CircleGauge; group: "workspace" | "capabilities" | "system" }> = [
@@ -12,16 +39,16 @@ const navigation: Array<{ route: Route; label: string; icon: typeof CircleGauge;
   { route: "conversations", label: t("nav.conversations"), icon: MessageSquare, group: "workspace" },
   { route: "tasks", label: t("nav.tasks"), icon: ListChecks, group: "workspace" },
   { route: "challenges", label: t("nav.challenges"), icon: ShieldCheck, group: "workspace" },
+  { route: "contest-import", label: t("nav.contestImport"), icon: Library, group: "workspace" },
   { route: "graph", label: t("nav.graph"), icon: GitBranch, group: "workspace" },
   { route: "reports", label: t("nav.reports"), icon: FileText, group: "workspace" },
   { route: "evidence", label: t("nav.evidence"), icon: Database, group: "workspace" },
+  { route: "workspace", label: t("nav.workspace"), icon: FolderOpen, group: "workspace" },
   { route: "tools", label: t("nav.tools"), icon: Wrench, group: "capabilities" },
-  { route: "agent-tools", label: t("nav.agentTools"), icon: Wrench, group: "capabilities" },
-  { route: "models", label: t("nav.models"), icon: BrainCircuit, group: "capabilities" },
-  { route: "mcp", label: t("nav.mcp"), icon: Network, group: "capabilities" },
   { route: "skills", label: t("nav.skills"), icon: BookOpen, group: "capabilities" },
+  { route: "mcp", label: t("nav.mcp"), icon: Network, group: "capabilities" },
+  { route: "models", label: t("nav.models"), icon: BrainCircuit, group: "capabilities" },
   { route: "agents", label: t("nav.agents"), icon: Bot, group: "capabilities" },
-  { route: "agent-settings", label: t("nav.agentSettings"), icon: SlidersHorizontal, group: "system" },
   { route: "settings", label: t("nav.settings"), icon: Settings, group: "system" },
   { route: "audit", label: t("nav.audit"), icon: ScrollText, group: "system" },
 ];
@@ -31,14 +58,68 @@ const groups: Array<{ id: "workspace" | "capabilities" | "system"; label: string
   { id: "system", label: t("nav.group.system") },
 ];
 
-export function WorkbenchShell({ route, data, navigate, newSession, projects, activeProject, onSelectProject, children }: { route: Route; data: WorkbenchData; navigate: (r: Route) => void; newSession: () => void; projects: WorkbenchData["projects"]; activeProject: WorkbenchData["projects"][number] | undefined; onSelectProject: (id: string) => void; children: ReactNode }) {
+export function WorkbenchShell({
+  route,
+  data,
+  navigate,
+  newSession,
+  projects,
+  activeProject,
+  onSelectProject,
+  children,
+  username,
+  onLogout,
+  themeMode,
+  onCycleTheme,
+}: {
+  route: Route;
+  data: WorkbenchData;
+  navigate: (r: Route) => void;
+  newSession: () => void;
+  projects: WorkbenchData["projects"];
+  activeProject: WorkbenchData["projects"][number] | undefined;
+  onSelectProject: (id: string) => void;
+  children: ReactNode;
+  username: string | null;
+  onLogout: () => void;
+  themeMode: ThemeMode;
+  onCycleTheme: () => void;
+}) {
   const [drawer, setDrawer] = useState(false);
   const [search, setSearch] = useState(false);
+  const [userMenu, setUserMenu] = useState(false);
+  const menuRef = useRef<HTMLDivElement | null>(null);
   const pending = data.approvals.filter(a => a.status === "pending").length;
+  const activeNav = navigation.find(item => item.route === (route === "agent-settings" ? "settings" : route === "agent-tools" ? "tools" : route));
+  const pageTitle = activeNav?.label ?? t("nav.overview");
+
+  useEffect(() => {
+    if (!userMenu) return;
+    const onClick = (event: MouseEvent) => {
+      if (menuRef.current && !menuRef.current.contains(event.target as Node)) setUserMenu(false);
+    };
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setUserMenu(false);
+      if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "b") {
+        event.preventDefault();
+        document.body.classList.toggle("sidebar-collapsed");
+      }
+    };
+    document.addEventListener("mousedown", onClick);
+    document.addEventListener("keydown", onKey);
+    return () => {
+      document.removeEventListener("mousedown", onClick);
+      document.removeEventListener("keydown", onKey);
+    };
+  }, [userMenu]);
+
+  const themeIcon = themeMode === "light" ? <Sun size={16} /> : themeMode === "dark" ? <Moon size={16} /> : <Monitor size={16} />;
+  const themeLabel = themeMode === "light" ? t("theme.light") : themeMode === "dark" ? t("theme.dark") : t("theme.system");
+
   const sidebar = (
     <>
       <div className="brand">
-        <div className="brand-mark"><span /><span /><span /></div>
+        <div className="brand-mark" aria-hidden="true"><span /><span /><span /></div>
         <div><strong>Cobble</strong><small>{t("shell.tagline")}</small></div>
         <Button variant="ghost" size="icon-sm" className="ml-auto lg:hidden" aria-label={t("shell.closeNavigation")} onClick={() => setDrawer(false)}><X size={18} /></Button>
       </div>
@@ -57,8 +138,9 @@ export function WorkbenchShell({ route, data, navigate, newSession, projects, ac
             <span className="nav-label">{group.label}</span>
             {navigation.filter(i => i.group === group.id).map(item => {
               const Icon = item.icon;
+              const active = route === item.route || (item.route === "tools" && route === "agent-tools") || (item.route === "settings" && route === "agent-settings");
               return (
-                <button key={item.route} data-testid={`nav-${item.route}`} aria-current={route === item.route ? "page" : undefined} className={cn("nav-item", route === item.route && "active")} onClick={() => { navigate(item.route); setDrawer(false); }}>
+                <button key={item.route} data-testid={`nav-${item.route}`} aria-current={active ? "page" : undefined} className={cn("nav-item", active && "active")} onClick={() => { navigate(item.route); setDrawer(false); }}>
                   <Icon size={17} /><span>{item.label}</span>
                   {item.route === "conversations" && pending > 0 && <span className="nav-count">{pending}</span>}
                 </button>
@@ -85,8 +167,25 @@ export function WorkbenchShell({ route, data, navigate, newSession, projects, ac
       <section className="main-shell">
         <div className="topbar">
           <Button variant="ghost" size="icon" className="lg:hidden" data-testid="open-navigation" aria-label={t("shell.openNavigation")} onClick={() => setDrawer(true)}><Menu size={20} /></Button>
+          <span className="topbar-title">{pageTitle}</span>
           <button className="global-search" data-testid="global-search" onClick={() => setSearch(!search)}><Search size={16} /><span>{t("shell.searchWorkspace")}</span><kbd>⌘ K</kbd></button>
-          <div className="topbar-meta"><Status value="remote" /><span className="topbar-time">{t("shell.remoteApi")}</span><div className="avatar">XU</div></div>
+          <div className="topbar-meta">
+            <Status value="remote" />
+            <span className="topbar-mono">COBBLE // CTF</span>
+            <Button variant="ghost" size="icon-sm" data-testid="theme-toggle" aria-label={t("theme.label")} title={`${t("theme.label")}: ${themeLabel}`} onClick={onCycleTheme}>{themeIcon}</Button>
+            <div className="user-menu" ref={menuRef}>
+              <button type="button" className="avatar" data-testid="shell-user-menu" aria-label={t("shell.userMenu")} aria-haspopup="menu" aria-expanded={userMenu} onClick={() => setUserMenu(current => !current)}>
+                {(username ?? "CO").slice(0, 2).toUpperCase()}
+              </button>
+              {userMenu && (
+                <div className="user-menu-panel" role="menu" data-testid="shell-user-panel">
+                  <span className="user-menu-name">{t("shell.connectedAs", { username: username ?? "—" })}</span>
+                  <button type="button" role="menuitem" data-testid="shell-user-settings" onClick={() => { setUserMenu(false); navigate("settings"); }}>{t("shell.account")}</button>
+                  <button type="button" role="menuitem" data-testid="shell-user-logout" onClick={() => { setUserMenu(false); onLogout(); }}><LogOut size={14} />{t("shell.logout")}</button>
+                </div>
+              )}
+            </div>
+          </div>
         </div>
         {search && (
           <div className="command-search">

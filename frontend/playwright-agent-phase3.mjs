@@ -154,8 +154,9 @@ try {
   results.checks.mcpDeleted = true;
 
   // ---- Agent settings: save approval timeout, create a write-only secret, rule CRUD.
-  await page.getByTestId("nav-agent-settings").click();
-  await page.getByTestId("page-agent-settings").waitFor({ timeout: 20_000 });
+  await page.getByTestId("nav-settings").click();
+  await page.getByTestId("page-settings").waitFor({ timeout: 20_000 });
+  await page.getByTestId("settings-tab-agent").click();
   await page.getByTestId("settings-network").waitFor();
   await page.getByTestId("settings-approval-timeout").fill("600");
   await page.getByTestId("settings-approval-save").click();
@@ -165,7 +166,7 @@ try {
   await page.getByTestId("secret-value").fill("ui-plaintext-must-not-leak");
   await page.getByTestId("secret-save").click();
   await page.getByTestId("secret-row-ui-secret").waitFor({ timeout: 15_000 });
-  const settingsText = await page.locator('[data-testid="page-agent-settings"]').innerText();
+  const settingsText = await page.locator('[data-testid="page-settings"]').innerText();
   assert(!settingsText.includes("ui-plaintext-must-not-leak"), "secret plaintext rendered in settings page");
   results.checks.secretWriteOnly = true;
   await page.getByTestId("policy-rule-name").fill("ui-deny-probe");

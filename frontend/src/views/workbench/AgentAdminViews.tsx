@@ -65,7 +65,7 @@ function defaultToolDraft(): CustomTool {
   };
 }
 
-export function AgentToolsView() {
+export function AgentToolsView({ embedded = false }: { embedded?: boolean } = {}) {
   const [tools, setTools] = useState<CustomTool[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<unknown>(null);
@@ -202,8 +202,9 @@ export function AgentToolsView() {
   };
 
   return (
-    <div className="page" data-testid="page-agent-tools">
-      <PageHeader title={t("nav.agentTools")} description={t("admin.tools.description")} action={<Button data-testid="custom-tool-new" onClick={startCreate}>{t("common.new")}</Button>} />
+    <div className={embedded ? "agent-admin-embedded" : "page"} data-testid={embedded ? "agent-tools-section" : "page-agent-tools"}>
+      {!embedded && <PageHeader title={t("nav.agentTools")} description={t("admin.tools.description")} action={<Button data-testid="custom-tool-new" onClick={startCreate}>{t("common.new")}</Button>} />}
+      {embedded && <div className="section-actions"><Button data-testid="custom-tool-new" onClick={startCreate}>{t("common.new")}</Button></div>}
       {error !== null && <ErrorNotice error={error} dismiss={() => setError(null)} />}
       {message && <Notice tone="success" testId="admin-message">{message}</Notice>}
       <div className="admin-split">
@@ -766,7 +767,7 @@ export function AgentMcpView() {
 
 // ---------- Agent settings (settings + rules + secrets) ----------
 
-export function AgentSettingsView() {
+export function AgentSettingsView({ embedded = false }: { embedded?: boolean } = {}) {
   const [snapshot, setSnapshot] = useState<SettingsSnapshot | null>(null);
   const [error, setError] = useState<unknown>(null);
   const [message, setMessage] = useState("");
@@ -919,8 +920,8 @@ export function AgentSettingsView() {
 
   if (!snapshot) {
     return (
-      <div className="page" data-testid="page-agent-settings">
-        <PageHeader title={t("nav.agentSettings")} description={t("admin.settings.description")} />
+      <div className={embedded ? "agent-admin-embedded" : "page"} data-testid={embedded ? "agent-settings-section" : "page-agent-settings"}>
+        {!embedded && <PageHeader title={t("nav.agentSettings")} description={t("admin.settings.description")} />}
         {error !== null ? <ErrorNotice error={error} retry={() => void load()} /> : <p>{t("common.loading")}</p>}
       </div>
     );
@@ -931,8 +932,8 @@ export function AgentSettingsView() {
   const trafficStats = (caps.traffic_stats ?? {}) as Record<string, unknown>;
 
   return (
-    <div className="page" data-testid="page-agent-settings">
-      <PageHeader title={t("nav.agentSettings")} description={t("admin.settings.description")} />
+    <div className={embedded ? "agent-admin-embedded" : "page"} data-testid={embedded ? "agent-settings-section" : "page-agent-settings"}>
+      {!embedded && <PageHeader title={t("nav.agentSettings")} description={t("admin.settings.description")} />}
       {error !== null && <ErrorNotice error={error} dismiss={() => setError(null)} />}
       {message && <Notice tone="success" testId="admin-message">{message}</Notice>}
 

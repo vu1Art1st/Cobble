@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  BookOpen,
   Bot,
   CheckCircle2,
   ChevronDown,
@@ -51,6 +52,14 @@ import {
   type AgentToolRun,
 } from "@/lib/agent-api";
 import { cn } from "@/lib/utils";
+import { phase4AdminApi, type LibraryChallenge } from "@/lib/agent-admin-api";
+import {
+  consumeLibraryDraft,
+  LIBRARY_DRAFT_EVENT,
+  peekLibraryDrafts,
+  type LibraryDraftItem,
+} from "@/lib/chat-draft-bridge";
+import { getSendKeyMode, SEND_KEY_EVENT, type SendKeyMode } from "@/lib/prefs";
 
 interface Props {
   sessionId: string;
@@ -620,6 +629,17 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
   const [overviewError, setOverviewError] = useState<unknown>(null);
 
   const [draft, setDraft] = useState("");
+  const [libraryDrafts, setLibraryDrafts] = useState<Array<{ id: string; challengeId: string; title: string; files: string[]; attachments: AgentAttachment[] }>>([]);
+  const [libraryOpen, setLibraryOpen] = useState(false);
+  const [libraryList, setLibraryList] = useState<LibraryChallenge[]>([]);
+  const [librarySearch, setLibrarySearch] = useState("");
+  const [libraryBusy, setLibraryBusy] = useState("");
+  const [libraryLoading, setLibraryLoading] = useState(false);
+  const [libraryNotice, setLibraryNotice] = useState("");
+  const [sendKeyMode, setSendKeyModeState] = useState<SendKeyMode>(() => getSendKeyMode());
+  const [draftLoadedKey, setDraftLoadedKey] = useState("");
+  const draftKey = sessionId || "draft";
+  const draftStorageKey = `cobble.composer.draft.${draftKey}`;
   const [files, setFiles] = useState<File[]>([]);
   const [pendingUploads, setPendingUploads] = useState<AgentAttachment[]>([]);
   const [uploadedForSession, setUploadedForSession] = useState<string | null>(null);
@@ -650,6 +670,87 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
   const autoSelectDone = useRef(false);
   const idemRef = useRef("");
   const nearBottomRef = useRef(true);
+
+  const applyLibraryDraft = useCallback((item: LibraryDraftItem) => {
+    const addition = item.text.trim();
+    if (addition) {
+      setDraft(current => (current.trim() ? `${current}\n\n${addition}` : addition));
+    }
+    setLibraryDrafts(current => [
+      ...current.filter(entry => entry.id !== item.id),
+      { id: item.id, challengeId: item.challengeId, title: item.title, files: item.files, attachments: item.attachments ?? [] },
+    ]);
+    setLibraryNotice(t("agent.composer.libraryPicked", { title: item.title, files: String(item.files.length) }));
+    consumeLibraryDraft(item.id);
+  }, []);
+
+  useEffect(() => {
+    const onChange = () => setSendKeyModeState(getSendKeyMode());
+    window.addEventListener(SEND_KEY_EVENT, onChange);
+    return () => window.removeEventListener(SEND_KEY_EVENT, onChange);
+  }, []);
+
+  // Composer draft persistence: restore when the session (or draft) changes and
+  // save only after the restore for that key has happened, so switching sessions
+  // never copies one session's draft into another.
+  useEffect(() => {
+    let saved = "";
+    try {
+      saved = window.localStorage.getItem(draftStorageKey) ?? "";
+    } catch {
+      saved = "";
+    }
+    setDraft(saved);
+    setDraftLoadedKey(draftKey);
+  }, [draftKey, draftStorageKey]);
+
+  useEffect(() => {
+    if (draftLoadedKey !== draftKey) return;
+    try {
+      if (draft) window.localStorage.setItem(draftStorageKey, draft);
+      else window.localStorage.removeItem(draftStorageKey);
+    } catch {
+      // Storage may be unavailable; the draft still lives in memory.
+    }
+  }, [draft, draftKey, draftLoadedKey, draftStorageKey]);
+
+  // Library selections belong to the session (or draft) they were queued for;
+  // switching sessions must not carry a queued statement/attachments across.
+  useEffect(() => {
+    setLibraryDrafts([]);
+    setLibraryNotice("");
+  }, [sessionId]);
+
+  useEffect(() => {
+    const applyQueued = () => {
+      for (const item of peekLibraryDrafts(sessionId)) applyLibraryDraft(item);
+    };
+    applyQueued();
+    window.addEventListener(LIBRARY_DRAFT_EVENT, applyQueued);
+    return () => window.removeEventListener(LIBRARY_DRAFT_EVENT, applyQueued);
+  }, [sessionId, applyLibraryDraft]);
+
+
+  useEffect(() => {
+    if (!libraryOpen) return;
+    const controller = new AbortController();
+    setLibraryLoading(true);
+    const timer = window.setTimeout(() => {
+      phase4AdminApi
+        .listLibrary(librarySearch.trim(), controller.signal)
+        .then(setLibraryList)
+        .catch((cause: unknown) => {
+          if (!controller.signal.aborted) setActionError(cause);
+        })
+        .finally(() => {
+          if (!controller.signal.aborted) setLibraryLoading(false);
+        });
+    }, 150);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [libraryOpen, librarySearch]);
 
   const session = useMemo(() => sessions.find(item => item.id === sessionId) ?? null, [sessions, sessionId]);
   const defaultModel = useMemo(() => models.find(item => item.is_default) ?? models[0], [models]);
@@ -898,6 +999,9 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
   }, [draft]);
 
   const startDraft = () => {
+    // The operator explicitly asked for a new draft; never let the initial
+    // auto-select effect pull an existing session back in while sessions load.
+    autoSelectDone.current = true;
     setDraft("");
     setFiles([]);
     setPendingUploads([]);
@@ -972,6 +1076,19 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
           setUploadedForSession(sid);
         }
       }
+      // Library materials: attach selected challenge files exactly once. An
+      // existing session already attached them when the challenge was picked;
+      // a new session attaches them here before the message is sent.
+      const libraryAttachments: AgentAttachment[] = [];
+      for (const item of libraryDrafts) {
+        if (item.attachments.length > 0) {
+          libraryAttachments.push(...item.attachments);
+        } else if (item.files.length > 0) {
+          const attached = await phase4AdminApi.attachLibraryFiles(sid, item.challengeId, item.files);
+          libraryAttachments.push(...attached.uploads);
+        }
+      }
+      attachments = [...attachments, ...libraryAttachments];
       if (!idemRef.current) {
         idemRef.current = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
       }
@@ -984,6 +1101,8 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
       });
       setDraft("");
       setFiles([]);
+      setLibraryDrafts([]);
+      setLibraryNotice("");
       setPendingUploads([]);
       setUploadedForSession(null);
       idemRef.current = "";
@@ -1013,9 +1132,41 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
 
   const onComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     if (event.nativeEvent.isComposing) return;
-    if (event.key === "Enter" && !event.shiftKey) {
+    const wantsSend = sendKeyMode === "ctrl"
+      ? event.key === "Enter" && (event.ctrlKey || event.metaKey)
+      : event.key === "Enter" && !event.shiftKey;
+    if (wantsSend) {
       event.preventDefault();
       void send();
+    }
+  };
+
+  const pickLibrary = async (challenge: LibraryChallenge) => {
+    setActionError(null);
+    setLibraryBusy(challenge.id);
+    try {
+      let attachments: AgentAttachment[] = [];
+      if (sessionId) {
+        const attached = await phase4AdminApi.attachLibraryFiles(sessionId, challenge.id);
+        attachments = attached.uploads;
+      }
+      const meta = [challenge.category, challenge.source, challenge.flag_format].filter(Boolean).join(" · ");
+      const text = `# ${challenge.title}${challenge.description.trim() ? `\n\n${challenge.description.trim()}` : ""}${meta ? `\n\n${meta}` : ""}`;
+      applyLibraryDraft({
+        id: `lib-pick-${Date.now()}`,
+        challengeId: challenge.id,
+        title: challenge.title,
+        text: `\n\n${text}\n`,
+        files: challenge.files.map(file => file.name),
+        attachments,
+        sessionId: sessionId || undefined,
+        createdAt: Date.now(),
+      });
+      setLibraryOpen(false);
+    } catch (cause) {
+      setActionError(cause);
+    } finally {
+      setLibraryBusy("");
     }
   };
 
@@ -1822,6 +1973,20 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
 
         <div className={cn("agent-composer-wrap", dragOver && "drag-over")} onDragOver={event => { event.preventDefault(); setDragOver(true); }} onDragLeave={() => setDragOver(false)} onDrop={onDrop}>
           <div className="agent-composer" data-testid="agent-composer">
+            {(libraryDrafts.length > 0 || libraryNotice) && (
+              <div className="agent-composer-files">
+                {libraryDrafts.map(item => (
+                  <span key={item.id} className="agent-attachment-chip" data-testid={`agent-library-chip-${item.id}`} title={item.files.join(", ")}>
+                    <BookOpen size={12} />
+                    {t("agent.composer.libraryChip", { title: item.title, count: String(item.files.length) })}
+                    <button type="button" aria-label={t("agent.composer.removeAttachment")} title={t("agent.composer.removeAttachment")} onClick={() => setLibraryDrafts(current => current.filter(entry => entry.id !== item.id))}>
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+                {libraryNotice && <span className="agent-composer-hint" data-testid="agent-library-notice" role="status">{libraryNotice}</span>}
+              </div>
+            )}
             {files.length > 0 && (
               <div className="agent-composer-files">
                 {files.map((file, index) => (
@@ -1851,6 +2016,9 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
             <div className="agent-composer-toolbar">
               <div className="agent-composer-left">
                 <input ref={fileInputRef} type="file" multiple hidden data-testid="agent-file-input" onChange={onFileInput} />
+                <Button variant="ghost" size="icon-sm" aria-label={t("agent.composer.library")} title={t("agent.composer.library")} disabled={sending} onClick={() => setLibraryOpen(true)} data-testid="agent-library-button">
+                  <BookOpen size={16} />
+                </Button>
                 <Button variant="ghost" size="icon-sm" aria-label={t("agent.composer.attach")} title={t("agent.composer.attach")} disabled={sending} onClick={() => fileInputRef.current?.click()} data-testid="agent-attach-button">
                   <Paperclip size={16} />
                 </Button>
@@ -1910,7 +2078,7 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                     </Button>
                   </>
                 )}
-                <Button className="agent-send-button" data-testid="agent-composer-send" disabled={!canSend} onClick={() => void send()} title={running ? t("agent.composer.runningHint") : t("agent.composer.send")}>
+                <Button className="agent-send-button" data-testid="agent-composer-send" disabled={!canSend} onClick={() => void send()} aria-label={running ? t("agent.composer.interruptSend") : t("agent.composer.send")} title={running ? t("agent.composer.interruptSend") : t("agent.composer.send")}>
                   {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
                   {sending ? t("agent.composer.sending") : t("agent.composer.send")}
                 </Button>
@@ -2000,6 +2168,52 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
             })}
           </div>
         </aside>
+      )}
+
+      {libraryOpen && (
+        <div className="agent-modal-layer" role="dialog" aria-modal="true" aria-label={t("agent.composer.libraryTitle")} data-testid="agent-library-dialog">
+          <button type="button" className="agent-modal-scrim" aria-label={t("common.close")} onClick={() => setLibraryOpen(false)} />
+          <div className="agent-modal">
+            <header className="agent-modal-head">
+              <div>
+                <span className="agent-mono-label">{t("agent.composer.libraryTitle")}</span>
+                <small>{libraryDrafts.length > 0 ? libraryDrafts.map(item => item.title).join(" · ") : ""}</small>
+              </div>
+              <div className="agent-modal-actions">
+                <Button variant="ghost" size="icon-sm" aria-label={t("common.close")} title={t("common.close")} onClick={() => setLibraryOpen(false)}>
+                  <X size={16} />
+                </Button>
+              </div>
+            </header>
+            <div className="agent-modal-body">
+              <div className="agent-library-picker">
+                <label className="roles-search">
+                  <Search size={15} />
+                  <input
+                    data-testid="agent-library-search"
+                    aria-label={t("agent.composer.librarySearch")}
+                    placeholder={t("agent.composer.librarySearch")}
+                    value={librarySearch}
+                    onChange={event => setLibrarySearch(event.target.value)}
+                  />
+                </label>
+                {libraryLoading && <div className="agent-state-line"><Loader2 size={14} className="animate-spin" />{t("common.loading")}</div>}
+                {!libraryLoading && libraryList.length === 0 && <div className="agent-empty-block"><p>{t("agent.composer.libraryEmpty")}</p></div>}
+                {libraryList.map(challenge => (
+                  <div key={challenge.id} className="agent-library-row" data-testid={`agent-library-row-${challenge.id}`}>
+                    <div>
+                      <strong>{challenge.title}</strong>
+                      <small>{[challenge.category, t("library.filesCount", { count: challenge.files.length })].filter(Boolean).join(" · ")}</small>
+                    </div>
+                    <Button size="sm" data-testid={`agent-library-pick-${challenge.id}`} disabled={libraryBusy === challenge.id} onClick={() => void pickLibrary(challenge)}>
+                      {t("agent.composer.libraryPick")}
+                    </Button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
       )}
 
       {filesOpen && (
