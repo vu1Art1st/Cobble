@@ -13,7 +13,7 @@ import (
 // the persistence shape.
 
 // currentSchemaVersion is the newest schema this package migrates to.
-const currentSchemaVersion = "16"
+const currentSchemaVersion = "17"
 
 const secretStoreSchema = `
 CREATE TABLE IF NOT EXISTS secrets (

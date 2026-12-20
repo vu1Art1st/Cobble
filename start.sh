@@ -280,9 +280,20 @@ prepare_defaults() {
   CP_LOG_FILE="$(resolve_root_path "${COBBLE_CP_LOG_FILE:-$COBBLE_WORKDIR/data/logs/control-plane.log}")"
   FE_PID_FILE="$(resolve_root_path "${COBBLE_FE_PID_FILE:-$COBBLE_WORKDIR/data/frontend.pid}")"
   FE_LOG_FILE="$(resolve_root_path "${COBBLE_FE_LOG_FILE:-$COBBLE_WORKDIR/data/logs/frontend.log}")"
+  AGENT_PID_FILE="$(resolve_root_path "${COBBLE_AGENT_PID_FILE:-$COBBLE_WORKDIR/data/agent-core.pid}")"
+  AGENT_LOG_FILE="$(resolve_root_path "${COBBLE_AGENT_LOG_FILE:-$COBBLE_WORKDIR/data/logs/agent-core.log}")"
+  AGENT_HOST="${COBBLE_AGENT_HOST:-127.0.0.1}"
+  AGENT_PORT="${COBBLE_AGENT_PORT:-8766}"
+  case "$AGENT_PORT" in
+    ''|*[!0-9]*) die "COBBLE_AGENT_PORT 必须是数字: $AGENT_PORT" ;;
+  esac
+  AGENT_ADDR="${COBBLE_AGENT_ADDR:-$AGENT_HOST:$AGENT_PORT}"
+  export COBBLE_AGENT_ADDR="$AGENT_ADDR"
+  export COBBLE_AGENT_CORE_URL="${COBBLE_AGENT_CORE_URL:-http://$AGENT_ADDR}"
 
   export COBBLE_BIN="$BIN"
   CORE_NEEDLE="$BIN"
+  AGENT_NEEDLE="$BIN"
   export COBBLE_DB="$DB"
   export COBBLE_STATE="$STATE"
   export COBBLE_WORKER="$WORKER"
@@ -294,6 +305,8 @@ prepare_defaults() {
   export COBBLE_CP_LOG_FILE="$CP_LOG_FILE"
   export COBBLE_FE_PID_FILE="$FE_PID_FILE"
   export COBBLE_FE_LOG_FILE="$FE_LOG_FILE"
+  export COBBLE_AGENT_PID_FILE="$AGENT_PID_FILE"
+  export COBBLE_AGENT_LOG_FILE="$AGENT_LOG_FILE"
   export COBBLE_COOKIE_PATH="$(resolve_root_path "${COBBLE_COOKIE_PATH:-$COBBLE_WORKDIR/data/cookies.json}")"
   export COBBLE_MODEL_AUDIT_PATH="$(resolve_root_path "${COBBLE_MODEL_AUDIT_PATH:-$COBBLE_WORKDIR/data/model-calls/model-calls.jsonl}")"
   export COBBLE_SELFHEAL_LOG_DIR="$(resolve_root_path "${COBBLE_SELFHEAL_LOG_DIR:-$COBBLE_WORKDIR/data/selfheal}")"
@@ -424,7 +437,33 @@ prepare_workbench_dirs() {
     "$(dirname "$CP_PID_FILE")" \
     "$(dirname "$CP_LOG_FILE")" \
     "$(dirname "$FE_PID_FILE")" \
-    "$(dirname "$FE_LOG_FILE")"
+    "$(dirname "$FE_LOG_FILE")" \
+    "$(dirname "$AGENT_PID_FILE")" \
+    "$(dirname "$AGENT_LOG_FILE")"
+}
+
+# Start the native Cobble core agent API (norma runtime + ToolBroker + SSE).
+# The control-plane proxies /api/v1/agent/** to this local process; core is the
+# only writer of agent/session/turn/tool/evidence facts (ADR-0034).
+start_agent_core() {
+  if [ ! -x "$BIN" ]; then
+    echo "警告: 未找到核心二进制 $BIN，跳过启动核心 Agent API（先运行 ./start.sh build）" >&2
+    return 0
+  fi
+  if proc_alive_file "$AGENT_PID_FILE" "$AGENT_NEEDLE"; then
+    echo "核心 Agent API 已在运行 (PID=$(pid_value_of "$AGENT_PID_FILE"))，跳过"
+    return 0
+  fi
+  mkdir -p "$(dirname "$AGENT_PID_FILE")" "$(dirname "$AGENT_LOG_FILE")"
+  start_detached "核心 Agent API" "$AGENT_PID_FILE" "$AGENT_LOG_FILE" "$ROOT_DIR" "$AGENT_NEEDLE" \
+    "$BIN" -db "$DB" serve -addr "$AGENT_ADDR" || return 1
+  if wait_http "$COBBLE_AGENT_CORE_URL/api/v1/agent/health"; then
+    echo "核心 Agent API 就绪: $COBBLE_AGENT_CORE_URL/api/v1/agent/health"
+  else
+    echo "核心 Agent API 未在 ${WORKBENCH_READY_TIMEOUT}s 内就绪" >&2
+    show_tail "$AGENT_LOG_FILE"
+    return 1
+  fi
 }
 
 build_frontend() {
@@ -631,6 +670,8 @@ workbench_env() {
 start_workbench() {
   workbench_env
 
+  start_agent_core || echo "警告: 核心 Agent API 启动失败，对话将返回 agent.core_unavailable；详见 $AGENT_LOG_FILE" >&2
+
   if [ "$WORKBENCH_DEV" -eq 0 ] && [ ! -f "$FE_DIR/dist/index.html" ]; then
     if [ "$BUILD_MODE" = "never" ]; then
       die "缺少前端构建产物 $FE_DIR/dist/index.html（去掉 --no-build 可自动构建，或改用 --dev）"
@@ -720,6 +761,8 @@ start_workbench() {
 
 run_workbench_foreground() {
   workbench_env
+
+  start_agent_core || echo "警告: 核心 Agent API 启动失败，对话将返回 agent.core_unavailable；详见 $AGENT_LOG_FILE" >&2
 
   if [ "$WORKBENCH_DEV" -eq 1 ]; then
     start_detached "前端(Vite :$FE_PORT)" "$FE_PID_FILE" "$FE_LOG_FILE" "$FE_DIR" "$FE_NEEDLE" "${FE_CMD[@]}" \
@@ -1005,6 +1048,7 @@ show_status() {
   echo "工作台"
   echo "  控制面:   $(proc_state "$CP_PID_FILE" "$CP_NEEDLE")"
   echo "  前端:     $(proc_state "$FE_PID_FILE" "$FE_NEEDLE")"
+  echo "  Agent API: $(proc_state "$AGENT_PID_FILE" "$AGENT_NEEDLE")"
   # Report the port the running control-plane actually uses, not the default.
   local _live_port=""
   _live_port="$(running_control_plane_port || true)"
@@ -1021,10 +1065,11 @@ show_status() {
 }
 
 stop_daemon() {
-  if [ ! -f "$PID_FILE" ] && [ ! -f "$CP_PID_FILE" ] && [ ! -f "$FE_PID_FILE" ]; then
+  if [ ! -f "$PID_FILE" ] && [ ! -f "$CP_PID_FILE" ] && [ ! -f "$FE_PID_FILE" ] && [ ! -f "$AGENT_PID_FILE" ]; then
     echo "没有找到 PID 文件，无需停止"
     return 0
   fi
+  stop_pidfile "核心 Agent API" "$AGENT_PID_FILE" "$AGENT_NEEDLE"
   stop_pidfile "Cobble core" "$PID_FILE" "$CORE_NEEDLE"
   stop_pidfile "控制面" "$CP_PID_FILE" "$CP_NEEDLE"
   stop_pidfile "前端(Vite)" "$FE_PID_FILE" "$FE_NEEDLE"

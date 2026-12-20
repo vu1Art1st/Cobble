@@ -275,7 +275,10 @@ func (b *Blackboard) migrate() error {
 		if err := b.migrateV15(); err != nil {
 			return err
 		}
-		return b.migrateV16()
+		if err := b.migrateV16(); err != nil {
+			return err
+		}
+		return b.migrateV17()
 	}
 
 	// Bring the DB to v1 shape (no-op for existing v1 databases).
@@ -380,7 +383,10 @@ func (b *Blackboard) migrate() error {
 	if err := b.migrateV15(); err != nil {
 		return err
 	}
-	return b.migrateV16()
+	if err := b.migrateV16(); err != nil {
+		return err
+	}
+	return b.migrateV17()
 }
 
 func (b *Blackboard) migrateV5() error {

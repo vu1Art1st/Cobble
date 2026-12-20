@@ -8,6 +8,7 @@ import (
 	"flag"
 	"fmt"
 	"log/slog"
+	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
@@ -16,12 +17,14 @@ import (
 	"syscall"
 	"time"
 
+	"cobble/internal/agent"
 	"cobble/internal/blackboard"
 	"cobble/internal/gateway"
 	"cobble/internal/harness"
 	"cobble/internal/mcp"
 	"cobble/internal/platform"
 	"cobble/internal/profiles"
+	"cobble/internal/secretstore"
 	"cobble/internal/selfheal"
 	"cobble/internal/skills"
 	"cobble/internal/state"
@@ -72,6 +75,8 @@ func main() {
 		cpuSeconds  = fs.Int64("cpu-limit", 60, "worker RLIMIT_CPU in seconds")
 		maxAttempts = fs.Int("max-attempts", 3, "attempts before an intent fails permanently")
 		once        = fs.Bool("once", false, "process at most one intent, then exit")
+		serveAddr   = fs.String("addr", envOr("COBBLE_AGENT_ADDR", "127.0.0.1:8766"), "agent HTTP/SSE listen address (serve)")
+		sessionsDir = fs.String("sessions-dir", "", "agent session workspace root (serve)")
 	)
 	if err := fs.Parse(os.Args[1:]); err != nil {
 		os.Exit(2)
@@ -112,6 +117,12 @@ func main() {
 	defer bb.Close()
 
 	switch fs.Arg(0) {
+	case "serve":
+		if err := runAgentServer(logger, bb, defaultRuntimeDir, *serveAddr, *sessionsDir); err != nil {
+			logger.Error("agent server", "err", err)
+			os.Exit(1)
+		}
+
 	case "add":
 		if fs.NArg() != 3 {
 			fmt.Fprintln(os.Stderr, "usage: cobble [-flags] add <kind> <payload-json>")
@@ -582,6 +593,62 @@ func main() {
 	default:
 		fmt.Fprintf(os.Stderr, "unknown subcommand %q\n", fs.Arg(0))
 		os.Exit(2)
+	}
+}
+
+// runAgentServer starts the native Cobble agent runtime API (norma loop +
+// ToolBroker + core-owned sessions/events/evidence). It is the only writer of
+// agent facts; the BFF proxies this API and keeps no second copy.
+func runAgentServer(logger *slog.Logger, bb *blackboard.Blackboard, workdir, addr, sessionsDir string) error {
+	cfg := agent.LoadConfig(bb, workdir)
+	if sessionsDir != "" {
+		if abs, err := filepath.Abs(sessionsDir); err == nil {
+			cfg.SessionsDir = abs
+		} else {
+			cfg.SessionsDir = sessionsDir
+		}
+	}
+	var secrets *secretstore.Store
+	keyPath := envOr("COBBLE_MASTER_KEY_FILE", filepath.Join(workdir, "data", "master.key"))
+	if os.Getenv("COBBLE_MASTER_KEY") != "" {
+		if key, err := secretstore.LoadOrCreateMasterKey(os.Getenv("COBBLE_MASTER_KEY"), keyPath); err == nil {
+			defer key.Zero()
+			secrets = secretstore.New(bb, key)
+		} else {
+			logger.Warn("agent secrets unavailable", "err", err)
+		}
+	} else if _, err := os.Stat(keyPath); err == nil {
+		if key, err := secretstore.LoadOrCreateMasterKey("", keyPath); err == nil {
+			defer key.Zero()
+			secrets = secretstore.New(bb, key)
+		} else {
+			logger.Warn("agent secrets unavailable", "err", err)
+		}
+	}
+	engine, err := agent.NewEngine(cfg, secrets)
+	if err != nil {
+		return err
+	}
+	handler := agent.NewServer(engine).Handler()
+	srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)
+	defer stop()
+	errCh := make(chan error, 1)
+	go func() {
+		logger.Info("agent core listening", "addr", addr, "sessions_dir", cfg.SessionsDir, "fake_provider", cfg.EnableFake)
+		errCh <- srv.ListenAndServe()
+	}()
+	select {
+	case <-ctx.Done():
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		_ = srv.Shutdown(shutdownCtx)
+		return nil
+	case err := <-errCh:
+		if errors.Is(err, http.ErrServerClosed) {
+			return nil
+		}
+		return err
 	}
 }
 

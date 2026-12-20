@@ -1,0 +1,134 @@
+package agent
+
+import (
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"cobble/internal/blackboard"
+)
+
+// Config is the resolved runtime configuration for the Cobble agent core.
+type Config struct {
+	Board              *blackboard.Blackboard
+	SessionsDir        string
+	RepoRoot           string
+	WorkerPath         string
+	MaxTurns           int
+	MaxDuration        time.Duration
+	MaxTokens          int
+	MaxOutputChars     int
+	ContextTokens      int
+	ShellTimeout       time.Duration
+	ShellMemMB         int64
+	ShellCPUSec        int64
+	ApprovalTimeout    time.Duration
+	AutoApproveShell   bool
+	EnableFake         bool
+	AllowLocalFetch    bool
+	Proxy              string
+	CACert             string
+	ModelBaseURL       string
+	ModelAPIKey        string
+	Model              string
+	ModelFormat        string
+	ModelMaxRetries    int
+	ReasoningEffort    string
+	ThinkingType       string
+	FakeProviderScript string
+}
+
+func envString(key, def string) string {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		return v
+	}
+	return def
+}
+
+func envInt(key string, def int) int {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+	}
+	return def
+}
+
+func envInt64(key string, def int64) int64 {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if n, err := strconv.ParseInt(v, 10, 64); err == nil && n > 0 {
+			return n
+		}
+	}
+	return def
+}
+
+func envBool(key string, def bool) bool {
+	v := strings.ToLower(strings.TrimSpace(os.Getenv(key)))
+	switch v {
+	case "1", "true", "yes", "on":
+		return true
+	case "0", "false", "no", "off":
+		return false
+	}
+	return def
+}
+
+func envDuration(key string, def time.Duration) time.Duration {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d > 0 {
+			return d
+		}
+	}
+	return def
+}
+
+// LoadConfig resolves agent runtime configuration from the same COBBLE_* model
+// environment the Contest Auto gateway uses, plus COBBLE_AGENT_* runtime knobs.
+func LoadConfig(board *blackboard.Blackboard, workdir string) Config {
+	if workdir == "" {
+		workdir = "var"
+	}
+	sessionsDir := envString("COBBLE_AGENT_SESSIONS_DIR", filepath.Join(workdir, "data", "sessions"))
+	if abs, err := filepath.Abs(sessionsDir); err == nil {
+		sessionsDir = abs
+	}
+	repoRoot := envString("COBBLE_ROOT", ".")
+	if abs, err := filepath.Abs(repoRoot); err == nil {
+		repoRoot = abs
+	}
+	proxy := envString("COBBLE_AGENT_PROXY", "")
+	if proxy == "" {
+		proxy = envString("HTTPS_PROXY", envString("https_proxy", ""))
+	}
+	return Config{
+		Board:              board,
+		SessionsDir:        sessionsDir,
+		RepoRoot:           repoRoot,
+		WorkerPath:         envString("COBBLE_WORKER", "worker/main.py"),
+		MaxTurns:           envInt("COBBLE_AGENT_MAX_TURNS", 24),
+		MaxDuration:        envDuration("COBBLE_AGENT_MAX_DURATION", 15*time.Minute),
+		MaxTokens:          envInt("COBBLE_AGENT_MAX_OUTPUT_TOKENS", 8192),
+		MaxOutputChars:     envInt("COBBLE_AGENT_MAX_TOOL_OUTPUT_CHARS", 30000),
+		ContextTokens:      envInt("COBBLE_MODEL_CONTEXT_TOKENS", 131072),
+		ShellTimeout:       envDuration("COBBLE_AGENT_SHELL_TIMEOUT", 30*time.Second),
+		ShellMemMB:         envInt64("COBBLE_AGENT_SHELL_MEM_MB", 1024),
+		ShellCPUSec:        envInt64("COBBLE_AGENT_SHELL_CPU_SEC", 60),
+		ApprovalTimeout:    envDuration("COBBLE_AGENT_APPROVAL_TIMEOUT", 10*time.Minute),
+		AutoApproveShell:   envBool("COBBLE_AGENT_AUTO_APPROVE_SHELL", false),
+		EnableFake:         envBool("COBBLE_AGENT_ENABLE_FAKE", false) || strings.EqualFold(strings.TrimSpace(os.Getenv("COBBLE_AGENT_FAKE_PROVIDER")), "1"),
+		AllowLocalFetch:    envBool("COBBLE_AGENT_ALLOW_LOCAL_FETCH", false),
+		Proxy:              proxy,
+		CACert:             envString("COBBLE_AGENT_CA_CERT", ""),
+		ModelBaseURL:       envString("COBBLE_MODEL_BASE_URL", "https://api.deepseek.com"),
+		ModelAPIKey:        os.Getenv("COBBLE_MODEL_API_KEY"),
+		Model:              envString("COBBLE_MODEL", "deepseek-v4.1-flash"),
+		ModelFormat:        strings.ToLower(envString("COBBLE_MODEL_FORMAT", "openai")),
+		ModelMaxRetries:    envInt("COBBLE_MODEL_MAX_RETRIES", 3),
+		ReasoningEffort:    envString("COBBLE_AGENT_REASONING_EFFORT", ""),
+		ThinkingType:       envString("COBBLE_AGENT_THINKING_TYPE", ""),
+		FakeProviderScript: envString("COBBLE_AGENT_FAKE_SCRIPT", ""),
+	}
+}
