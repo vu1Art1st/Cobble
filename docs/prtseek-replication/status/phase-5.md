@@ -1,11 +1,11 @@
 # 阶段 5 完成报告（P5 / M5，Tier 1 收口）
 
-> 日期：2026-12-20（Asia/Shanghai）  
-> 分支：`feat/prtseek-phase5`（基于 `feat/prtseek-phase4`）  
+> 日期：2026-12-20（Asia/Shanghai）
+> 分支：`feat/prtseek-phase5`（基于 `feat/prtseek-phase4`）
 > 范围：Cobble × prtseek 复刻的**最终阶段（5/5）**：模型配置统一/provider 韧性/思考/前缀/Flash/用量，
 > `/btw`、会话置顶删除、提示词变量、CTFd 取题与题库导出、自动 ZIP、compaction 长程、Traffic FTS5、MCP 长驻、
-> 代理流式 Tee、认证/安全加固、旧 BFF/DSH 清理、CTF 基准、CI/本地门禁、发布/迁移/合规审计。  
-> 未扩展到 Tier 2/渗透测试域；未实现条件项在 §5/§6 如实标注。  
+> 代理流式 Tee、认证/安全加固、旧 BFF/DSH 清理、CTF 基准、CI/本地门禁、发布/迁移/合规审计。
+> 未扩展到 Tier 2/渗透测试域；未实现条件项在 §5/§6 如实标注。
 > 相关决策：[ADR-0038](../../decisions/0038-phase5-model-resilience-tier1-closeout.md)；基准：
 > [`phase-5-benchmark.md`](phase-5-benchmark.md)；安全审计： [`docs/SECURITY_AUDIT_PHASE5.md`](../../SECURITY_AUDIT_PHASE5.md)；
 > 发布说明：[`docs/PHASE5_TIER1_RELEASE_NOTES.md`](../../PHASE5_TIER1_RELEASE_NOTES.md)；

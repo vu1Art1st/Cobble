@@ -1,8 +1,8 @@
 # 阶段 5 / Tier 1 收口发布说明
 
-> 版本：Cobble 0.1.0（Tier 1 RC，phase-5）  
-> 构建标识：`build_id` 取自当前 Git commit（工作台 About/健康/条款 API 展示）；发布归档名 `Cobble-<rev>-linux-<arch>.tar.gz`  
-> 日期：2026-12-20（Asia/Shanghai）  
+> 版本：Cobble 0.1.0（Tier 1 RC，phase-5）
+> 构建标识：`build_id` 取自当前 Git commit（工作台 About/健康/条款 API 展示）；发布归档名 `Cobble-<rev>-linux-<arch>.tar.gz`
+> 日期：2026-12-20（Asia/Shanghai）
 > 范围：Tier 1 收口（非 Tier 2/渗透测试域）。完整关账见 `docs/prtseek-replication/status/phase-5.md`。
 
 ## 亮点

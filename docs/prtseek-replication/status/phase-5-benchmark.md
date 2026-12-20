@@ -1,7 +1,7 @@
 # 阶段 5 CTF Agent 基准报告（P5）
 
-> 日期：2026-12-20（Asia/Shanghai）  
-> 位置：`benchmarks/agent/`（`cases.json`、`fixtures/`、`run_bench.py`）  
+> 日期：2026-12-20（Asia/Shanghai）
+> 位置：`benchmarks/agent/`（`cases.json`、`fixtures/`、`run_bench.py`）
 > 口径：**deterministic fake 模式是harness回归基准，不是真实模型能力结果**；真实模型模式在无凭据环境保持 pending。
 
 ## 1. 可复现方式
