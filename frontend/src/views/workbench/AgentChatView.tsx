@@ -16,6 +16,8 @@ import {
   MessageSquare,
   Paperclip,
   Pencil,
+  Pin,
+  PinOff,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -25,6 +27,7 @@ import {
   Square,
   Target,
   Terminal,
+  Trash2,
   X,
   XCircle,
 } from "lucide-react";
@@ -42,9 +45,11 @@ import {
   type AgentFile,
   type AgentFileContent,
   type AgentModelProfile,
+  type AgentArchive,
   type AgentOutcome,
   type AgentOutcomeEvidenceRef,
   type AgentOverview,
+  type AgentSideQuestion,
   type AgentResearchEntry,
   type AgentResearchRun,
   type AgentRole,
@@ -652,6 +657,20 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
   const [toolDetails, setToolDetails] = useState<Record<string, { loading: boolean; error?: unknown; data?: AgentToolRun }>>({});
   const [deciding, setDeciding] = useState<Record<string, boolean>>({});
   const [approvalNotes, setApprovalNotes] = useState<Record<string, string>>({});
+  const [pinBusy, setPinBusy] = useState("");
+  const [btwOpen, setBtwOpen] = useState(false);
+  const [btwApprovalId, setBtwApprovalId] = useState("");
+  const [btwQuestion, setBtwQuestion] = useState("");
+  const [btwItems, setBtwItems] = useState<AgentSideQuestion[]>([]);
+  const [btwLoading, setBtwLoading] = useState(false);
+  const [btwBusy, setBtwBusy] = useState(false);
+  const [btwError, setBtwError] = useState<unknown>(null);
+  const [btwWidth, setBtwWidth] = useState(380);
+  const [btwDragging, setBtwDragging] = useState(false);
+  const [archives, setArchives] = useState<AgentArchive[]>([]);
+  const [archivesError, setArchivesError] = useState<unknown>(null);
+  const [archiveBusy, setArchiveBusy] = useState("");
+  const [archiveNotice, setArchiveNotice] = useState("");
 
   const [filesOpen, setFilesOpen] = useState(false);
   const [filesList, setFilesList] = useState<AgentFile[]>([]);
@@ -1206,6 +1225,36 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
     }
   };
 
+  const togglePin = async (item: AgentSession) => {
+    if (pinBusy === item.id) return;
+    setPinBusy(item.id);
+    setActionError(null);
+    try {
+      await agentApi.pinSession(item.id, !(item.pinned_at && item.pinned_at > 0));
+      await refreshSessions();
+    } catch (cause) {
+      setActionError(cause);
+    } finally {
+      setPinBusy("");
+    }
+  };
+
+  const removeSession = async (item: AgentSession) => {
+    if (!window.confirm(t("agent.session.deleteConfirm", { title: item.title || item.id }))) return;
+    setActionError(null);
+    try {
+      await agentApi.deleteSession(item.id);
+      const remaining = sessions.filter(entry => entry.id !== item.id);
+      setSessions(remaining);
+      if (sessionId === item.id) {
+        selectSession(remaining[0]?.id ?? "");
+      }
+      setBtwItems(prev => prev.filter(entry => entry.session_id !== item.id));
+    } catch (cause) {
+      setActionError(cause);
+    }
+  };
+
   const toggleTool = async (toolRunId: string) => {
     const wasExpanded = expandedTools.has(toolRunId);
     setExpandedTools(prev => {
@@ -1283,6 +1332,19 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
     }
   }, [sessionId]);
 
+  const loadArchives = useCallback(async () => {
+    if (!sessionId) {
+      setArchives([]);
+      return;
+    }
+    setArchivesError(null);
+    try {
+      setArchives(await agentApi.listArchives(sessionId));
+    } catch (cause) {
+      setArchivesError(cause);
+    }
+  }, [sessionId]);
+
   const openFiles = () => {
     setFilesOpen(true);
     setPreviewPath("");
@@ -1290,6 +1352,110 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
     setPreview(null);
     setPreviewError(null);
     void loadFiles();
+    void loadArchives();
+  };
+
+  const createArchiveNow = async () => {
+    if (!sessionId || archiveBusy) return;
+    setArchiveBusy("create");
+    setArchiveNotice("");
+    setArchivesError(null);
+    try {
+      const archive = await agentApi.createArchive(sessionId, "explicit");
+      setArchiveNotice(t("agent.archive.created", { id: archive.id, count: String(archive.item_count) }));
+      await loadArchives();
+    } catch (cause) {
+      setActionError(cause);
+    } finally {
+      setArchiveBusy("");
+    }
+  };
+
+  const deleteArchiveNow = async (archiveId: string) => {
+    if (!window.confirm(t("agent.archive.deleteConfirm"))) return;
+    setArchiveBusy(archiveId);
+    setArchivesError(null);
+    try {
+      await agentApi.deleteArchive(archiveId);
+      await loadArchives();
+    } catch (cause) {
+      setArchivesError(cause);
+    } finally {
+      setArchiveBusy("");
+    }
+  };
+
+  const refreshSideQuestions = useCallback(async (signal?: AbortSignal) => {
+    if (!sessionId) {
+      setBtwItems([]);
+      return;
+    }
+    setBtwLoading(true);
+    try {
+      setBtwItems(await agentApi.listSideQuestions(sessionId, signal));
+      setBtwError(null);
+    } catch (cause) {
+      if (!signal?.aborted) setBtwError(cause);
+    } finally {
+      if (!signal?.aborted) setBtwLoading(false);
+    }
+  }, [sessionId]);
+
+  useEffect(() => {
+    if (!btwOpen || !sessionId) return undefined;
+    const controller = new AbortController();
+    void refreshSideQuestions(controller.signal);
+    const timer = window.setInterval(() => { void refreshSideQuestions(controller.signal); }, 2000);
+    return () => {
+      controller.abort();
+      window.clearInterval(timer);
+    };
+  }, [btwOpen, sessionId, refreshSideQuestions]);
+
+  const openBtw = (approvalId = "") => {
+    setBtwApprovalId(approvalId);
+    setBtwOpen(true);
+    setBtwError(null);
+    if (sessionId) {
+      const controller = new AbortController();
+      void refreshSideQuestions(controller.signal);
+    }
+  };
+
+  const askBtw = async () => {
+    if (!sessionId || !btwQuestion.trim() || btwBusy) return;
+    setBtwBusy(true);
+    setBtwError(null);
+    try {
+      await agentApi.askSideQuestion(sessionId, { question: btwQuestion.trim(), approval_id: btwApprovalId || undefined });
+      setBtwQuestion("");
+      await refreshSideQuestions();
+    } catch (cause) {
+      setBtwError(cause);
+    } finally {
+      setBtwBusy(false);
+    }
+  };
+
+  const cancelBtw = async (questionId: string) => {
+    setBtwError(null);
+    try {
+      await agentApi.cancelSideQuestion(questionId);
+      await refreshSideQuestions();
+    } catch (cause) {
+      setBtwError(cause);
+    }
+  };
+
+  const clearBtw = async () => {
+    if (!sessionId || !window.confirm(t("agent.btw.clearConfirm"))) return;
+    setBtwError(null);
+    try {
+      await agentApi.clearSideQuestions(sessionId);
+      setBtwItems([]);
+    } catch (cause) {
+      setBtwError(cause);
+    }
   };
 
   const previewFile = async (path: string, sourceSessionId?: string) => {
@@ -1423,10 +1589,33 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                       >
                         <Pencil size={13} />
                       </button>
+                      <button
+                        type="button"
+                        className="agent-icon-button"
+                        aria-label={t("agent.session.pin")}
+                        aria-pressed={Boolean(item.pinned_at && item.pinned_at > 0)}
+                        title={item.pinned_at && item.pinned_at > 0 ? t("agent.session.unpin") : t("agent.session.pin")}
+                        data-testid={`agent-session-pin-button-${item.id}`}
+                        disabled={pinBusy === item.id}
+                        onClick={event => { event.stopPropagation(); void togglePin(item); }}
+                      >
+                        {item.pinned_at && item.pinned_at > 0 ? <PinOff size={13} /> : <Pin size={13} />}
+                      </button>
+                      <button
+                        type="button"
+                        className="agent-icon-button"
+                        aria-label={t("agent.session.delete")}
+                        title={t("agent.session.delete")}
+                        data-testid={`agent-session-delete-button-${item.id}`}
+                        onClick={event => { event.stopPropagation(); void removeSession(item); }}
+                      >
+                        <Trash2 size={13} />
+                      </button>
                     </div>
                     <div className="agent-session-meta">
                       <span className="agent-role-mini" data-testid={`agent-session-role-${item.id}`}>{roleLabel(item.agent_key || "triage")}</span>
                       <span>{item.model_profile_id || t("agent.session.modelFallback")}</span>
+                      {item.pinned_at && item.pinned_at > 0 && <span className="agent-pill ok" data-testid={`agent-session-pinned-${item.id}`}>{t("agent.session.pinned")}</span>}
                       {item.parent_session_id && <span className="agent-pill">{t("agent.session.child")}</span>}
                       {item.id === sessionId && running && <span className="agent-pill warn">{t("agent.session.busy")}</span>}
                       {typeof item.tokens === "number" && item.tokens > 0 && <span>{formatTokens(item.tokens)}</span>}
@@ -1526,12 +1715,21 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                 <FolderOpen size={14} />
                 {t("agent.overview.files")}
               </Button>
+              <Button variant="outline" size="sm" onClick={() => void createArchiveNow()} disabled={archiveBusy === "create"} data-testid="agent-create-archive">
+                <Download size={14} />
+                {archiveBusy === "create" ? t("agent.archive.creating") : t("agent.archive.create")}
+              </Button>
+              <Button variant="outline" size="sm" onClick={() => openBtw("")} data-testid="agent-open-btw">
+                <MessageSquare size={14} />
+                {t("agent.btw.open")}
+              </Button>
               <Button variant="ghost" size="icon-sm" aria-label={t("agent.overview.refresh")} title={t("agent.overview.refresh")} onClick={() => void refreshIncremental(sessionId)}>
                 <RefreshCw size={14} />
               </Button>
             </div>
           </div>
         )}
+        {archiveNotice && <div className="agent-inline-warn" data-testid="agent-archive-notice">{archiveNotice}</div>}
         {overviewError !== null && (
           <div className="agent-inline-error">
             <ErrorNotice error={overviewError} retry={() => (sessionId ? void refreshOverview(sessionId) : undefined)} testId="agent-overview-error" />
@@ -1800,6 +1998,12 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                           )}
                         </details>
                       )}
+                      <div className="agent-approval-actions">
+                        <Button variant="outline" size="sm" data-testid={`agent-approval-btw-${item.approvalId}`} onClick={() => openBtw(item.approvalId)}>
+                          <MessageSquare size={13} />
+                          {t("agent.btw.open")}
+                        </Button>
+                      </div>
                       {pending ? (
                         <div className="agent-approval-actions">
                           <input
@@ -2216,6 +2420,79 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
         </div>
       )}
 
+      {btwOpen && (
+        <aside className="agent-btw-panel" style={{ width: btwWidth }} data-testid="agent-btw-panel" role="complementary" aria-label={t("agent.btw.title")}>
+          <div
+            className="agent-btw-resize"
+            role="separator"
+            aria-orientation="vertical"
+            title={t("agent.btw.resize")}
+            onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); setBtwDragging(true); }}
+            onPointerMove={event => { if (btwDragging) setBtwWidth(Math.min(620, Math.max(300, window.innerWidth - event.clientX))); }}
+            onPointerUp={() => setBtwDragging(false)}
+            onPointerCancel={() => setBtwDragging(false)}
+          />
+          <header className="agent-btw-head">
+            <div>
+              <span className="agent-mono-label">{t("agent.btw.title")}</span>
+              {btwApprovalId && <code>#{shortId(btwApprovalId)}</code>}
+            </div>
+            <div className="agent-modal-actions">
+              <Button variant="ghost" size="sm" data-testid="agent-btw-clear" onClick={() => void clearBtw()}>{t("agent.btw.clear")}</Button>
+              <Button variant="ghost" size="icon-sm" aria-label={t("agent.btw.close")} title={t("agent.btw.close")} onClick={() => setBtwOpen(false)} data-testid="agent-btw-close">
+                <X size={16} />
+              </Button>
+            </div>
+          </header>
+          <p className="muted-copy agent-btw-note">{t("agent.btw.note")}</p>
+          {btwError !== null && <ErrorNotice error={btwError} retry={() => void refreshSideQuestions()} testId="agent-btw-error" />}
+          <div className="agent-btw-list" data-testid="agent-btw-list">
+            {btwLoading && btwItems.length === 0 && <div className="agent-state-line"><Loader2 size={14} className="animate-spin" />{t("common.loading")}</div>}
+            {!btwLoading && btwItems.length === 0 && <p className="agent-empty-hint">{t("agent.btw.empty")}</p>}
+            {btwItems.map(item => (
+              <div key={item.id} className="agent-btw-item" data-testid={`agent-btw-item-${item.id}`}>
+                <div className="agent-btw-item-head">
+                  <span className={`agent-pill ${item.status === "completed" ? "ok" : item.status === "failed" || item.status === "timeout" ? "bad" : "warn"}`} data-testid={`agent-btw-status-${item.id}`}>{item.status}</span>
+                  <small>{new Date(item.created_at * 1000).toLocaleTimeString()}</small>
+                  {(item.status === "queued" || item.status === "running") && (
+                    <Button variant="ghost" size="sm" data-testid={`agent-btw-cancel-${item.id}`} onClick={() => void cancelBtw(item.id)}>{t("agent.btw.cancel")}</Button>
+                  )}
+                </div>
+                <p className="agent-btw-question">{item.question}</p>
+                {item.status === "queued" || item.status === "running" ? (
+                  <div className="agent-state-line"><Loader2 size={13} className="animate-spin" />{t("agent.btw.thinking")}</div>
+                ) : item.answer ? (
+                  <div className="agent-btw-answer">{item.answer}</div>
+                ) : item.error ? (
+                  <div className="agent-inline-warn">{item.error}</div>
+                ) : null}
+                {item.model && <small className="agent-btw-meta">{item.model}</small>}
+              </div>
+            ))}
+          </div>
+          <div className="agent-btw-compose">
+            <textarea
+              data-testid="agent-btw-input"
+              rows={3}
+              value={btwQuestion}
+              aria-label={t("agent.btw.placeholder")}
+              placeholder={t("agent.btw.placeholder")}
+              onChange={event => setBtwQuestion(event.target.value)}
+              onKeyDown={event => {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                  event.preventDefault();
+                  void askBtw();
+                }
+              }}
+            />
+            <Button data-testid="agent-btw-ask" size="sm" disabled={btwBusy || !btwQuestion.trim() || !sessionId} onClick={() => void askBtw()}>
+              {btwBusy ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+              {t("agent.btw.ask")}
+            </Button>
+          </div>
+        </aside>
+      )}
+
       {filesOpen && (
         <div className="agent-modal-layer" role="dialog" aria-modal="true" aria-label={t("agent.files.title")} data-testid="agent-files-dialog">
           <button type="button" className="agent-modal-scrim" aria-label={t("agent.files.close")} onClick={() => setFilesOpen(false)} />
@@ -2236,6 +2513,28 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
             </header>
             <div className="agent-modal-body">
               <div className="agent-files-list">
+                <div className="agent-archives-block" data-testid="agent-archives-block">
+                  <div className="agent-preview-head">
+                    <span className="agent-mono-label">{t("agent.archive.title")}</span>
+                    <Button variant="ghost" size="icon-sm" aria-label={t("common.refresh")} title={t("common.refresh")} onClick={() => void loadArchives()}>
+                      <RefreshCw size={13} />
+                    </Button>
+                  </div>
+                  {archivesError !== null && <ErrorNotice error={archivesError} retry={() => void loadArchives()} testId="agent-archives-error" />}
+                  {archives.length === 0 && <p className="agent-empty-hint">{t("agent.archive.empty")}</p>}
+                  {archives.map(archive => (
+                    <div key={archive.id} className="agent-file-row" data-testid={`agent-archive-${archive.id}`}>
+                      <span className="agent-file-path">{archive.filename}</span>
+                      <span className="agent-file-size">{formatBytes(archive.size_bytes)}</span>
+                      <a className="agent-icon-button" href={agentApi.archiveDownloadUrl(archive.id)} download={archive.filename} aria-label={t("agent.files.download")} title={t("agent.files.download")}>
+                        <Download size={14} />
+                      </a>
+                      <button type="button" className="agent-icon-button" title={t("modelsCore.delete")} aria-label={t("modelsCore.delete")} disabled={archiveBusy === archive.id} onClick={() => void deleteArchiveNow(archive.id)}>
+                        <Trash2 size={13} />
+                      </button>
+                    </div>
+                  ))}
+                </div>
                 {filesLoading && <div className="agent-state-line"><Loader2 size={14} className="animate-spin" />{t("agent.files.previewLoading")}</div>}
                 {filesError !== null && <ErrorNotice error={filesError} retry={() => void loadFiles()} testId="agent-files-error" />}
                 {!filesLoading && filesError === null && filesList.length === 0 && (

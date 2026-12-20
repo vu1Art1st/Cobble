@@ -8,6 +8,7 @@ from cobble.app import create_app
 from cobble.components.reporter import DshReporterRunner, ReporterTurnInput, ReporterTurnOutput
 from cobble.errors import ModelTurnError
 from cobble.settings import SettingsStore
+from legacy_seed import seed_agent_profile, seed_model_profile
 
 
 class FakeReporterRunner:
@@ -31,35 +32,21 @@ def _headers() -> dict[str, str]:
 def _create_report_inputs(
     client: TestClient, *, environment: str = "production"
 ) -> tuple[str, str, str]:
-    model = client.post(
-        "/api/v1/workbench/model-profiles",
-        headers=_headers(),
-        json={
-            "name": "Reporter model",
-            "provider": "openai-compatible",
-            "base_url": "https://model.invalid/v1",
-            "model": "mock-model",
-            "max_tokens": 4096,
-            "environment": environment,
-        },
-    ).json()
-    agent = client.post(
-        "/api/v1/workbench/agent-profiles",
-        headers=_headers(),
-        json={
-            "name": "Reporter",
-            "role": "reporter",
-            "system_prompt": "Write a grounded report from evidence IDs.",
-            "model_profile_id": model["id"],
-            "tool_allowlist": [],
-            "budget_tokens": 20000,
-            "timeout_seconds": 300,
-            "max_concurrency": 1,
-            "max_children": 0,
-            "permission_mode": "read_only",
-            "environment": environment,
-        },
-    ).json()
+    model = seed_model_profile(
+        client,
+        name="Reporter model",
+        base_url="https://model.invalid/v1",
+        model="mock-model",
+        max_tokens=4096,
+        environment=environment,
+    )
+    agent = seed_agent_profile(
+        client,
+        name="Reporter",
+        role="reporter",
+        model_profile_id=str(model["id"]),
+        environment=environment,
+    )
     case = client.post(
         "/api/v1/cases",
         json={"name": "Report case", "scope": "Local only", "environment": environment},

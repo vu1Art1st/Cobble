@@ -56,6 +56,10 @@ export function ContestImportView({
   const [tags, setTags] = useState("");
   const [files, setFiles] = useState<File[]>([]);
   const [jsonText, setJsonText] = useState("");
+  const [ctfdBaseUrl, setCtfdBaseUrl] = useState("");
+  const [ctfdChallengeId, setCtfdChallengeId] = useState("");
+  const [ctfdToken, setCtfdToken] = useState("");
+  const [ctfdCookie, setCtfdCookie] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
   const load = useCallback(async (signal?: AbortSignal) => {
@@ -167,6 +171,35 @@ export function ContestImportView({
       setMessage(t("library.deleted", { title: deleteTarget.title }));
       if (selectedId === deleteTarget.id) setSelectedId(null);
       setDeleteTarget(null);
+      await load();
+    } catch (cause) {
+      setError(cause);
+    } finally {
+      setBusy("");
+    }
+  };
+
+  const importCtfd = async () => {
+    setError(null);
+    setMessage("");
+    if (!ctfdBaseUrl.trim() || !ctfdChallengeId.trim()) {
+      setError(new Error(t("library.ctfdRequired")));
+      return;
+    }
+    setBusy("ctfd");
+    try {
+      const challenge = await phase4AdminApi.importLibraryCTFd({
+        base_url: ctfdBaseUrl.trim(),
+        challenge_id: ctfdChallengeId.trim(),
+        token: ctfdToken.trim() || undefined,
+        cookie: ctfdCookie.trim() || undefined,
+      });
+      setMessage(t("library.imported", { title: challenge.title, files: String(challenge.files.length) }));
+      setCtfdBaseUrl("");
+      setCtfdChallengeId("");
+      setCtfdToken("");
+      setCtfdCookie("");
+      setSelectedId(challenge.id);
       await load();
     } catch (cause) {
       setError(cause);
@@ -294,6 +327,7 @@ export function ContestImportView({
               ))}
               <div className="library-detail-actions">
                 <Button size="sm" data-testid="library-add-selected" disabled={busy === `draft:${selected.id}`} onClick={() => void addToDraft(selected)}><Plus size={14} />{t("library.addToDraft")}</Button>
+                <a className="text-button" data-testid="library-export-json" href={phase4AdminApi.libraryExportUrl(selected.id)} download={`${selected.id}.json`}><Download size={14} />{t("library.exportJson")}</a>
                 <Button size="sm" variant="outline" onClick={() => selectSession(targetSession)}>{t("nav.conversations")}</Button>
               </div>
             </div>
@@ -324,6 +358,17 @@ export function ContestImportView({
             <small>{t("library.importJsonHint")}</small>
           </label>
           <Button variant="outline" data-testid="library-json-import" disabled={busy === "json" || jsonText.trim().length === 0} onClick={() => void importJson()}>{t("library.importJson")}</Button>
+        </div>
+        <div className="library-ctfd" data-testid="library-ctfd-section">
+          <h4>{t("library.ctfdTitle")}</h4>
+          <p className="muted-copy">{t("library.ctfdHint")}</p>
+          <div className="form-grid">
+            <label className="field"><span>{t("library.ctfdBaseUrl")}</span><input data-testid="library-ctfd-base-url" value={ctfdBaseUrl} onChange={event => setCtfdBaseUrl(event.target.value)} placeholder="https://ctfd.example" /></label>
+            <label className="field"><span>{t("library.ctfdChallengeId")}</span><input data-testid="library-ctfd-challenge-id" value={ctfdChallengeId} onChange={event => setCtfdChallengeId(event.target.value)} /></label>
+            <label className="field"><span>{t("library.ctfdToken")}</span><input data-testid="library-ctfd-token" type="password" autoComplete="off" value={ctfdToken} onChange={event => setCtfdToken(event.target.value)} /></label>
+            <label className="field"><span>{t("library.ctfdCookie")}</span><input data-testid="library-ctfd-cookie" type="password" autoComplete="off" value={ctfdCookie} onChange={event => setCtfdCookie(event.target.value)} /></label>
+          </div>
+          <Button data-testid="library-ctfd-import" disabled={busy === "ctfd"} onClick={() => void importCtfd()}>{busy === "ctfd" ? t("library.importing") : t("library.ctfdImport")}</Button>
         </div>
       </section>
 

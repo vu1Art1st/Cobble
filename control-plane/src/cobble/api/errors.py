@@ -316,7 +316,15 @@ def _snapshot_headers(headers: object) -> dict[str, str]:
     source = getattr(headers, "items", None)
     if not callable(source):
         return {}
-    allowed = {"content-type", "location", "etag", "last-modified"}
+    allowed = {
+        "content-type", "location", "etag", "last-modified",
+        # Security and compatibility headers must survive idempotency buffering
+        # and replay; otherwise replays would lose CSP/CSRF-related protections.
+        "x-content-type-options", "x-frame-options", "referrer-policy",
+        "permissions-policy", "cross-origin-opener-policy",
+        "content-security-policy", "cache-control", "www-authenticate",
+        "deprecation", "sunset", "warning",
+    }
     return {str(key): str(value) for key, value in source() if str(key).lower() in allowed}
 
 

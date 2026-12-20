@@ -49,6 +49,8 @@ function draftDiffers(a: RoleDraft, b: RoleDraft): boolean {
 
 type SheetTab = "config" | "visibility" | "versions";
 
+const PROMPT_VARIABLES = ["Now", "NowTurn", "AgentKey", "Workspace"] as const;
+
 export function RolesView({ navigate }: { navigate: (route: Route) => void }): JSX.Element {
   const [roles, setRoles] = useState<AgentRoleDetail[]>([]);
   const [models, setModels] = useState<AgentModelProfile[]>([]);
@@ -324,6 +326,11 @@ export function RolesView({ navigate }: { navigate: (route: Route) => void }): J
     return options;
   }, [models, draft]);
 
+  const insertVariable = (name: string) => {
+    if (!draft) return;
+    updateDraft({ system_prompt: `${draft.system_prompt}${draft.system_prompt.endsWith("\n") || draft.system_prompt === "" ? "" : " "}{{.${name}}}` });
+  };
+
   const updateDraft = (patch: Partial<RoleDraft>) => {
     setDraft(current => current ? { ...current, ...patch } : current);
   };
@@ -435,6 +442,24 @@ export function RolesView({ navigate }: { navigate: (route: Route) => void }): J
                     <textarea data-testid="role-prompt" className="mono-textarea" rows={14} value={draft.system_prompt} placeholder={t("roles.noPrompt")} onChange={event => updateDraft({ system_prompt: event.target.value })} />
                     <small>{t("roles.promptHint")}</small>
                   </label>
+                  <div className="role-variables" data-testid="role-variables">
+                    <p className="muted-copy">{t("roles.variablesHint")}</p>
+                    <div className="role-variable-buttons">
+                      {PROMPT_VARIABLES.map(name => (
+                        <button
+                          key={name}
+                          type="button"
+                          className="role-variable-button"
+                          data-testid={`role-variable-${name}`}
+                          onClick={() => insertVariable(name)}
+                          title={t(`roles.vars.${name}` as "roles.vars.Now")}
+                        >
+                          <code>{`{{.${name}}}`}</code>
+                          <small>{t(`roles.vars.${name}` as "roles.vars.Now")}</small>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
                   <label className="field"><span>{t("roles.saveNote")}</span><input data-testid="role-note" maxLength={500} value={note} onChange={event => setNote(event.target.value)} /></label>
                   <div className="roles-actions">
                     <Button data-testid="role-save" disabled={busy || !dirty} onClick={() => void save()}><Save size={14} />{busy ? t("roles.saving") : t("roles.save")}</Button>
@@ -446,6 +471,11 @@ export function RolesView({ navigate }: { navigate: (route: Route) => void }): J
                       <h3>{t("roles.previewTitle")}</h3>
                       <p className="muted-copy">{preview.note}</p>
                       <p className="muted-copy">{t("roles.previewNote")}</p>
+                      {preview.sample_values && (
+                        <p className="muted-copy" data-testid="role-preview-sample-values">
+                          {Object.entries(preview.sample_values).map(([key, value]) => `${key}=${value}`).join(" · ")}
+                        </p>
+                      )}
                       <pre className="legal-text role-preview-output" data-testid="role-preview-output" tabIndex={0}>{preview.effective_prompt}</pre>
                     </section>
                   )}

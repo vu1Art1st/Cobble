@@ -361,3 +361,52 @@ def test_auth_tables_migration_is_reversible(work_tmp_path: Path) -> None:
             "SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name LIKE 'auth_%'"
         ).fetchone()
         assert remaining is not None and int(remaining[0]) == 0
+
+
+def test_revoke_other_and_all_sessions(secure_app: FastAPI) -> None:
+    app = secure_app
+    with TestClient(app) as client_a, TestClient(app) as client_b, TestClient(app) as client_c:
+        result = _setup(client_a)
+        csrf_a = str(result["csrf_token"])
+        login_b = client_b.post("/api/v1/auth/login", json={"username": "admin", "password": PASSWORD})
+        login_c = client_c.post("/api/v1/auth/login", json={"username": "admin", "password": PASSWORD})
+        assert login_b.status_code == 200 and login_c.status_code == 200
+
+        # CSRF is required for the new write endpoints.
+        missing = client_a.post("/api/v1/auth/sessions/revoke-others")
+        assert missing.status_code == 403
+        assert missing.json()["error"]["code"] == "auth.csrf_invalid"
+
+        revoked = client_a.post(
+            "/api/v1/auth/sessions/revoke-others", headers={"X-CSRF-Token": csrf_a}
+        )
+        assert revoked.status_code == 200
+        assert client_a.get("/api/v1/auth/sessions").status_code == 200
+        assert client_b.get("/api/v1/cases").status_code == 401
+        assert client_c.get("/api/v1/cases").status_code == 401
+        sessions = client_a.get("/api/v1/auth/sessions").json()["sessions"]
+        assert sum(1 for item in sessions if item["current"] and not item["revoked"]) == 1
+
+        all_gone = client_a.post(
+            "/api/v1/auth/sessions/revoke-all", headers={"X-CSRF-Token": csrf_a}
+        )
+        assert all_gone.status_code == 200
+        assert client_a.get("/api/v1/auth/status").json()["authenticated"] is False
+        assert client_a.get("/api/v1/cases").status_code == 401
+
+
+def test_oversized_api_request_is_rejected_before_routing(secure_app: FastAPI) -> None:
+    with TestClient(secure_app) as client:
+        result = _setup(client)
+        csrf = str(result["csrf_token"])
+        response = client.post(
+            "/api/v1/auth/change-password",
+            headers={
+                "X-CSRF-Token": csrf,
+                "Content-Length": str(200 * 1024 * 1024),
+                "Content-Type": "application/json",
+            },
+            content=b"{}",
+        )
+        assert response.status_code == 413
+        assert response.json()["error"]["code"] == "http.payload_too_large"

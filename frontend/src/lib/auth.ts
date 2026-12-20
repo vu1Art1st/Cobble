@@ -232,6 +232,12 @@ export const authApi = {
       method: "DELETE",
     });
   },
+  revokeOtherSessions: async (): Promise<void> => {
+    await authRequest<{ ok: boolean }>("/api/v1/auth/sessions/revoke-others", { method: "POST" });
+  },
+  revokeAllSessions: async (): Promise<void> => {
+    await authRequest<{ ok: boolean }>("/api/v1/auth/sessions/revoke-all", { method: "POST" });
+  },
   basic: async (signal?: AbortSignal): Promise<BasicAuthState> =>
     authRequest<BasicAuthState>("/api/v1/auth/basic", { signal }),
   putBasic: async (input: { enabled: boolean; username?: string; password?: string }): Promise<BasicAuthState> =>

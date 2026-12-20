@@ -251,6 +251,14 @@ class AuthRepository:
                 (now, user_id),
             )
 
+    def revoke_other_sessions(self, user_id: str, keep_session_id: str, *, now: int) -> None:
+        with self._database.transaction() as connection:
+            connection.execute(
+                "UPDATE auth_sessions SET revoked_at = ? "
+                "WHERE user_id = ? AND id != ? AND revoked_at = 0",
+                (now, user_id, keep_session_id),
+            )
+
     def list_sessions(self, user_id: str) -> list[AuthSession]:
         with self._database.connect() as connection:
             rows = connection.execute(

@@ -318,3 +318,124 @@
 .admin-file.selected { border-color: var(--accent, var(--primary)); }
 .admin-role-row label, .admin-checks label { font-size: 12px; }
 .agent-approval-meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }
+
+/* Phase 5: approval side-question panel (/btw), draggable on desktop, bottom
+   sheet on mobile, and archive rows inside the files dialog. */
+.agent-btw-panel {
+  position: fixed;
+  top: 64px;
+  right: 0;
+  bottom: 0;
+  z-index: 40;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  background: var(--agent-card, var(--surface));
+  border-left: 1px solid var(--border);
+  overflow: hidden;
+}
+.agent-btw-resize {
+  position: absolute;
+  top: 0;
+  left: -4px;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+}
+.agent-btw-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.agent-btw-head > div:first-child {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.agent-btw-note {
+  margin: 0;
+  font-size: 12px;
+}
+.agent-btw-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-right: 2px;
+}
+.agent-btw-item {
+  border: 1px solid var(--border);
+  padding: 10px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.agent-btw-item-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.agent-btw-item-head small {
+  color: var(--muted);
+  margin-left: auto;
+}
+.agent-btw-question {
+  margin: 0;
+  font-weight: 600;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.agent-btw-answer {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+  line-height: 1.55;
+}
+.agent-btw-meta {
+  color: var(--muted);
+}
+.agent-btw-compose {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.agent-btw-compose textarea {
+  width: 100%;
+  resize: vertical;
+  min-height: 68px;
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--border);
+  padding: 8px;
+  font: inherit;
+}
+.agent-archives-block {
+  border-bottom: 1px solid var(--border);
+  padding-bottom: 8px;
+  margin-bottom: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+@media (max-width: 760px) {
+  .agent-btw-panel {
+    top: auto;
+    left: 0;
+    right: 0;
+    width: auto !important;
+    max-height: 72vh;
+    border-left: 0;
+    border-top: 1px solid var(--border);
+    border-radius: 8px 8px 0 0;
+    padding-bottom: calc(14px + env(safe-area-inset-bottom, 0px));
+  }
+  .agent-btw-resize {
+    display: none;
+  }
+}

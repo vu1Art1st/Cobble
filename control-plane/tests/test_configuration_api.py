@@ -1,3 +1,11 @@
+"""Phase 5 legacy configuration surface: writes removed (410), reads retained.
+
+Core now owns Agent model profiles, MCP servers and native roles. The old BFF
+rows are kept read-only for legacy tasks/reports, and the one-shot migration
+commands move them into core. The old provider probing aliases remain available
+as legacy diagnostics for already-stored BFF ModelProfiles.
+"""
+
 from uuid import uuid4
 
 import pytest
@@ -5,116 +13,88 @@ from fastapi.testclient import TestClient
 
 from cobble.app import create_app
 from cobble.settings import SettingsStore
-from cobble.storage.database import SqliteDatabase
-from fake_services import mcp_http_server, model_server
+from fake_services import model_server
+from legacy_seed import seed_agent_profile, seed_mcp_server, seed_model_profile
 
 
 def _headers() -> dict[str, str]:
     return {"Idempotency-Key": uuid4().hex}
 
 
-def test_model_profile_real_probe_credentials_versions_and_audit(
+def test_legacy_configuration_writes_return_gone_and_reads_still_work(
     settings_store: SettingsStore,
 ) -> None:
     app = create_app(settings_store)
-    with model_server() as base_url, TestClient(app) as client:
-        created = client.post(
+    with TestClient(app) as client:
+        model = seed_model_profile(client, name="Legacy model", api_key="super-secret-key")
+        agent = seed_agent_profile(client, name="Legacy reporter", model_profile_id=str(model["id"]))
+        server = seed_mcp_server(client, name="Legacy MCP")
+
+        # Read compatibility remains available (no secret values in responses).
+        assert client.get("/api/v1/workbench/model-profiles").status_code == 200
+        fetched = client.get(f"/api/v1/workbench/model-profiles/{model['id']}")
+        assert fetched.status_code == 200
+        assert "super-secret-key" not in fetched.text
+        assert client.get(f"/api/v1/workbench/model-profiles/{model['id']}/versions").status_code == 200
+        assert client.get(f"/api/v1/workbench/model-profiles/{model['id']}/health").status_code == 200
+        assert client.get("/api/v1/workbench/mcp-servers").status_code == 200
+        assert client.get(f"/api/v1/workbench/mcp-servers/{server['id']}").status_code == 200
+        assert client.get("/api/v1/workbench/agent-profiles").status_code == 200
+        assert client.get(f"/api/v1/workbench/agent-profiles/{agent['id']}").status_code == 200
+
+        writes = [
+            ("POST", "/api/v1/workbench/mcp-servers", {"name": "x", "transport": "http", "url": "https://x.invalid"}),
+            ("PATCH", f"/api/v1/workbench/mcp-servers/{server['id']}", {"name": "x"}),
+            ("DELETE", f"/api/v1/workbench/mcp-servers/{server['id']}", None),
+            ("POST", f"/api/v1/workbench/mcp-servers/{server['id']}/test", None),
+            ("POST", f"/api/v1/workbench/mcp-servers/{server['id']}/discover", None),
+            ("POST", f"/api/v1/workbench/mcp-servers/{server['id']}/rollback", {"revision": 1}),
+            ("POST", "/api/v1/workbench/agent-profiles", {"name": "x", "role": "reporter", "system_prompt": "x", "model_profile_id": model["id"]}),
+            ("PATCH", f"/api/v1/workbench/agent-profiles/{agent['id']}", {"name": "x"}),
+            ("DELETE", f"/api/v1/workbench/agent-profiles/{agent['id']}", None),
+            ("POST", f"/api/v1/workbench/agent-profiles/{agent['id']}/validate", None),
+            ("POST", f"/api/v1/workbench/agent-profiles/{agent['id']}/rollback", {"revision": 1}),
+            ("POST", "/api/v1/workbench/mcp-tools/mcp.tool/decision", {"decision": "approved"}),
+            ("POST", "/api/v1/workbench/mcp-tool-calls", {}),
+        ]
+        for method, path, body in writes:
+            response = client.request(method, path, headers=_headers(), json=body)
+            assert response.status_code == 410, (method, path, response.status_code, response.text)
+            assert response.json()["error"]["code"] == "legacy.api_removed"
+
+        # Legacy BFF ModelProfiles remain deprecated (compatibility window) for
+        # old tasks/reporters; the new Models page uses core profiles instead.
+        legacy_write = client.post(
             "/api/v1/workbench/model-profiles",
             headers=_headers(),
             json={
-                "name": "Primary model",
+                "name": "Compat model",
                 "provider": "openai-compatible",
-                "base_url": base_url,
-                "model": "mock-model",
-                "context_window": 32768,
-                "max_tokens": 4096,
-                "api_key": "super-secret-key",
+                "base_url": "https://compat.invalid/v1",
+                "model": "compat-model",
             },
         )
-        profile_id = created.json()["id"]
-        fetched = client.get(f"/api/v1/workbench/model-profiles/{profile_id}")
-        updated = client.patch(
-            f"/api/v1/workbench/model-profiles/{profile_id}",
+        assert legacy_write.status_code == 201, legacy_write.text
+        assert legacy_write.headers.get("Deprecation") == "true"
+        assert "sunset" in {key.lower() for key in legacy_write.headers}
+        assert client.get("/api/v1/workbench/model-profiles").status_code == 200
+        # The migration command reads rows; writes remain deprecated and are
+        # excluded from the new Agent/Models UI path.
+        assert client.patch(
+            f"/api/v1/workbench/model-profiles/{legacy_write.json()['id']}",
             headers={**_headers(), "If-Match": '"1"'},
             json={"max_tokens": 2048},
-        )
-        conflict = client.patch(
-            f"/api/v1/workbench/model-profiles/{profile_id}",
-            headers={**_headers(), "If-Match": '"1"'},
-            json={"max_tokens": 1024},
-        )
-        versions = client.get(f"/api/v1/workbench/model-profiles/{profile_id}/versions")
-        tested = client.post(
-            f"/api/v1/workbench/model-profiles/{profile_id}/test", headers=_headers()
-        )
-        checked = client.get(f"/api/v1/workbench/model-profiles/{profile_id}")
-        health = client.get(f"/api/v1/workbench/model-profiles/{profile_id}/health")
-        models = client.get(f"/api/v1/workbench/model-profiles/{profile_id}/models")
-        event_types = {
-            event.event_type
-            for event in app.state.workbench_event_log.list_after(scope_kind="global", after_seq=0)
-        }
-        database: SqliteDatabase = app.state.database
-        with database.connect() as connection:
-            audit_rows = connection.execute(
-                "SELECT payload_json FROM configuration_audit_events ORDER BY seq"
-            ).fetchall()
-            health_rows = connection.execute(
-                "SELECT status, error_codes_json FROM configuration_health_checks"
-            ).fetchall()
-
-    assert created.status_code == 201
-    assert "api_key" not in created.json()
-    assert "super-secret-key" not in created.text
-    assert created.json()["credential_configured"] is True
-    assert created.json()["credential_hint"] == "-key"
-    assert fetched.status_code == 200
-    assert "super-secret-key" not in fetched.text
-    assert updated.status_code == 200
-    assert updated.json()["revision"] == 2
-    assert updated.json()["max_tokens"] == 2048
-    assert conflict.status_code == 409
-    assert conflict.json()["error"]["code"] == "resource.revision_conflict"
-    assert versions.status_code == 200
-    assert [item["revision"] for item in versions.json()["items"]] == [2, 1]
-    assert tested.status_code == 200
-    assert tested.json()["valid"] is True
-    assert tested.json()["healthy"] is True
-    # Phase 5 P0: the probe reports latency, the provider reply and effective params.
-    assert tested.json()["details"]["reply"] == "OK"
-    assert tested.json()["details"]["effective"]["model"] == "mock-model"
-    assert isinstance(tested.json()["details"]["latency_ms"], int)
-    assert checked.json()["status"] == "healthy"
-    assert checked.json()["last_error"] is None
-    assert health.json()["status"] == "healthy"
-    assert health.json()["latency_ms"] is not None
-    assert models.status_code == 200
-    assert models.json()["items"] == ["mock-model"]
-    assert audit_rows
-    assert health_rows
-    assert {
-        "config.activated",
-        "config.validation_started",
-        "config.validation_succeeded",
-    } <= event_types
-    assert all("super-secret-key" not in str(row["payload_json"]) for row in audit_rows)
+        ).status_code == 200
 
 
-def test_model_alias_routes_expose_discovery_health_and_probe(
+def test_model_alias_routes_remain_as_legacy_diagnostics(
     settings_store: SettingsStore,
 ) -> None:
     app = create_app(settings_store)
     with model_server() as base_url, TestClient(app) as client:
-        profile = client.post(
-            "/api/v1/workbench/model-profiles",
-            headers=_headers(),
-            json={
-                "name": "Alias model",
-                "provider": "openai-compatible",
-                "base_url": base_url,
-                "model": "mock-model",
-            },
-        ).json()
+        profile = seed_model_profile(
+            client, name="Alias model", base_url=base_url, model="mock-model"
+        )
         profile_id = profile["id"]
         discovered = client.get("/api/v1/models/discover", params={"profile_id": profile_id})
         ad_hoc = client.get(
@@ -135,155 +115,17 @@ def test_model_alias_routes_expose_discovery_health_and_probe(
     assert health.json()["status"] == "healthy"
 
 
-def test_model_profile_default_is_unique_and_deletion_requires_a_new_default(
-    settings_store: SettingsStore,
-) -> None:
-    app = create_app(settings_store)
-    payload = {
-        "name": "Model",
-        "provider": "openai-compatible",
-        "format": "openai",
-        "base_url": "http://127.0.0.1:9/v1",
-        "model": "mock-model",
-        "thinking_type": "disabled",
-        "request_timeout_seconds": 30,
-        "rate_limit_per_minute": 60,
-        "rate_per_second": 2,
-        "proxy": "http://127.0.0.1:8080",
-        "is_default": True,
-    }
-    with TestClient(app) as client:
-        first = client.post(
-            "/api/v1/workbench/model-profiles",
-            headers=_headers(),
-            json={**payload, "name": "First"},
-        )
-        second = client.post(
-            "/api/v1/workbench/model-profiles",
-            headers=_headers(),
-            json={**payload, "name": "Second"},
-        )
-        first_after = client.get(f"/api/v1/workbench/model-profiles/{first.json()['id']}")
-        refused_delete = client.delete(
-            f"/api/v1/workbench/model-profiles/{second.json()['id']}",
-            headers={**_headers(), "If-Match": '"1"'},
-        )
-        refused_clear = client.patch(
-            f"/api/v1/workbench/model-profiles/{second.json()['id']}",
-            headers={**_headers(), "If-Match": '"1"'},
-            json={"is_default": False},
-        )
-
-    assert first.status_code == 201
-    assert first.json()["is_default"] is True
-    assert first.json()["format"] == "openai"
-    assert first.json()["thinking_type"] == "disabled"
-    assert first.json()["request_timeout_seconds"] == 30
-    assert first.json()["rate_per_second"] == 2
-    assert first.json()["proxy"] == "http://127.0.0.1:8080"
-    assert second.status_code == 201
-    assert second.json()["is_default"] is True
-    assert first_after.json()["is_default"] is False
-    assert refused_delete.status_code == 409
-    assert refused_delete.json()["error"]["code"] == "configuration.in_use"
-    assert refused_clear.status_code == 409
-    assert refused_clear.json()["error"]["code"] == "model.default_required"
-
-
-def test_mcp_discovery_uses_http_rpc_and_keeps_tools_non_executable(
-    settings_store: SettingsStore,
-) -> None:
-    app = create_app(settings_store)
-    with TestClient(app) as client:
-        model = client.post(
-            "/api/v1/workbench/model-profiles",
-            headers=_headers(),
-            json={
-                "name": "Agent model",
-                "provider": "openai-compatible",
-                "base_url": "https://model.invalid/v1",
-                "model": "mock-model",
-                "max_tokens": 4096,
-            },
-        ).json()
-        agent = client.post(
-            "/api/v1/workbench/agent-profiles",
-            headers=_headers(),
-            json={
-                "name": "Reporter",
-                "role": "reporter",
-                "system_prompt": "Write a grounded report from evidence IDs.",
-                "model_profile_id": model["id"],
-                "tool_allowlist": [],
-                "budget_tokens": 20000,
-                "timeout_seconds": 300,
-                "max_concurrency": 1,
-                "max_children": 0,
-                "permission_mode": "read_only",
-            },
-        )
-        with mcp_http_server() as url:
-            mcp = client.post(
-                "/api/v1/workbench/mcp-servers",
-                headers=_headers(),
-                json={
-                    "name": "Local tools",
-                    "transport": "http",
-                    "url": url,
-                    "headers": {"Authorization": "Bearer mcp-secret"},
-                    "env": {"MCP_TOKEN": "environment-secret"},
-                    "timeout_seconds": 2,
-                },
-            )
-            mcp_id = mcp.json()["id"]
-            tested = client.post(f"/api/v1/workbench/mcp-servers/{mcp_id}/test", headers=_headers())
-            discovery = client.post(
-                f"/api/v1/workbench/mcp-servers/{mcp_id}/discover", headers=_headers()
-            )
-        validation = client.post(
-            f"/api/v1/workbench/agent-profiles/{agent.json()['id']}/validate",
-            headers=_headers(),
-        )
-        database: SqliteDatabase = app.state.database
-        with database.connect() as connection:
-            tools = connection.execute(
-                "SELECT tool_name, allowlist_status, execution_allowed FROM mcp_tool_definitions"
-            ).fetchall()
-
-    assert mcp.status_code == 201
-    assert "headers" not in mcp.json()
-    assert "env" not in mcp.json()
-    assert "mcp-secret" not in mcp.text
-    assert "environment-secret" not in mcp.text
-    assert tested.status_code == 200
-    assert tested.json()["healthy"] is True
-    assert discovery.status_code == 200
-    assert discovery.json()["tools"][0]["name"] == "echo"
-    assert discovery.json()["tools"][0]["allowlist_status"] == "pending"
-    assert [tuple(row) for row in tools] == [("echo", "pending", 0)]
-    assert agent.status_code == 201
-    assert validation.status_code == 200
-    assert validation.json()["valid"] is True
-
-
 def test_real_probe_failures_never_report_valid(settings_store: SettingsStore) -> None:
     app = create_app(settings_store)
     with TestClient(app) as client:
-        failed = client.post(
-            "/api/v1/workbench/model-profiles",
-            headers=_headers(),
-            json={
-                "name": "Unauthorized model",
-                "provider": "openai-compatible",
-                "base_url": "http://127.0.0.1:9/v1",
-                "model": "mock-model",
-                "request_timeout_seconds": 0.2,
-                "max_tokens": 16,
-            },
-        ).json()
-        result = client.post(
-            f"/api/v1/workbench/model-profiles/{failed['id']}/test", headers=_headers()
+        failed = seed_model_profile(
+            client,
+            name="Unauthorized model",
+            base_url="http://127.0.0.1:9/v1",
+            request_timeout_seconds=0.2,
+            max_tokens=16,
         )
+        result = client.post(f"/api/v1/models/{failed['id']}/test", headers=_headers())
 
     assert result.status_code == 200
     assert result.json()["valid"] is False
@@ -306,21 +148,14 @@ def test_model_probe_maps_http_failures_to_stable_codes(
 ) -> None:
     app = create_app(settings_store)
     with model_server(status=status) as base_url, TestClient(app) as client:
-        profile = client.post(
-            "/api/v1/workbench/model-profiles",
-            headers=_headers(),
-            json={
-                "name": f"Failure {status}",
-                "provider": "openai-compatible",
-                "base_url": base_url,
-                "model": "mock-model",
-                "request_timeout_seconds": 1,
-                "max_tokens": 16,
-            },
-        ).json()
-        result = client.post(
-            f"/api/v1/workbench/model-profiles/{profile['id']}/test", headers=_headers()
+        profile = seed_model_profile(
+            client,
+            name=f"Failure {status}",
+            base_url=base_url,
+            request_timeout_seconds=1,
+            max_tokens=16,
         )
+        result = client.post(f"/api/v1/models/{profile['id']}/test", headers=_headers())
 
     assert result.status_code == 200
     assert result.json()["valid"] is False

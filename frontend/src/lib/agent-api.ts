@@ -16,6 +16,7 @@ export interface AgentSession {
   updated_at: number;
   turn_count?: number;
   tokens?: number;
+  pinned_at?: number;
 }
 
 export interface AgentRole {
@@ -120,6 +121,20 @@ export interface AgentChild {
   depth: number;
 }
 
+export interface AgentModelHealthInfo {
+  profile_id: string;
+  state: string;
+  consecutive_failures: number;
+  hard_failure: boolean;
+  cooldown_until: number;
+  last_error_class: string;
+  last_error: string;
+  last_attempt_at: number;
+  last_success_at: number;
+  latency_ms: number;
+  updated_at: number;
+}
+
 export interface AgentModelProfile {
   id: string;
   name: string;
@@ -130,6 +145,114 @@ export interface AgentModelProfile {
   configured: boolean;
   has_api_key: boolean;
   fake: boolean;
+  context_window?: number;
+  max_tokens?: number;
+  reasoning_effort?: string;
+  thinking_type?: string;
+  request_timeout_ms?: number;
+  max_retries?: number;
+  retry_interval_ms?: number;
+  proxy?: string;
+  priority?: number;
+  pool_enabled?: boolean;
+  enabled?: boolean;
+  rate_limit_per_sec?: number;
+  rate_limit_per_min?: number;
+  session_header_key?: string;
+  cache_enabled?: boolean;
+  credential_ref?: string;
+  health?: AgentModelHealthInfo;
+  verified_efforts?: string[];
+}
+
+export interface AgentModelProfilePayload {
+  id?: string;
+  name?: string;
+  format?: string;
+  base_url?: string;
+  model?: string;
+  secret_name?: string;
+  api_key?: string;
+  clear_api_key?: boolean;
+  is_default?: boolean;
+  context_window?: number;
+  max_tokens?: number;
+  reasoning_effort?: string;
+  thinking_type?: string;
+  request_timeout_ms?: number;
+  max_retries?: number;
+  retry_interval_ms?: number;
+  proxy?: string;
+  priority?: number;
+  pool_enabled?: boolean;
+  enabled?: boolean;
+  rate_limit_per_sec?: number;
+  rate_limit_per_min?: number;
+  session_header_key?: string;
+  cache_enabled?: boolean;
+}
+
+export interface AgentModelUsage {
+  id: number;
+  session_id: string;
+  run_id: string;
+  profile_id: string;
+  model: string;
+  attempt: number;
+  status: string;
+  error_class: string;
+  transferred_from: string;
+  started_at: number;
+  ended_at: number;
+  latency_ms: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  reasoning_tokens: number;
+  request_chars: number;
+  response_chars: number;
+  created_at: number;
+}
+
+export interface AgentModelUsageTotals {
+  profile_id: string;
+  calls: number;
+  failures: number;
+  transfers: number;
+  input_tokens: number;
+  output_tokens: number;
+  cache_read_tokens: number;
+  cache_write_tokens: number;
+  reasoning_tokens: number;
+}
+
+export interface AgentSideQuestion {
+  id: string;
+  session_id: string;
+  approval_id: string;
+  run_id: string;
+  question: string;
+  answer: string;
+  status: string;
+  error: string;
+  model: string;
+  usage: Record<string, number>;
+  created_at: number;
+  updated_at: number;
+  completed_at: number;
+}
+
+export interface AgentArchive {
+  id: string;
+  session_id: string;
+  root_session_id: string;
+  reason: string;
+  filename: string;
+  size_bytes: number;
+  sha256: string;
+  item_count: number;
+  created_at: number;
 }
 
 export interface AgentAttachment {
@@ -370,4 +493,45 @@ export const agentApi = {
   fileDownloadUrl: (id: string, path: string) =>
     `${baseUrl}/api/v1/agent/sessions/${encodeURIComponent(id)}/files/download?path=${encodeURIComponent(path)}`,
   health: (signal?: AbortSignal) => agentJson<{ status: string }>("/health", {}, signal),
+  pinSession: (id: string, pinned: boolean) =>
+    agentJson<{ session: AgentSession }>(`/sessions/${encodeURIComponent(id)}/pin`, { method: "POST", ...jsonBody({ pinned }) }).then(r => r.session),
+  listSideQuestions: (id: string, signal?: AbortSignal) =>
+    agentJson<{ side_questions: AgentSideQuestion[] }>(`/sessions/${encodeURIComponent(id)}/side-questions`, {}, signal).then(r => r.side_questions),
+  askSideQuestion: (id: string, body: { question: string; approval_id?: string }) =>
+    agentJson<{ side_question: AgentSideQuestion }>(`/sessions/${encodeURIComponent(id)}/side-questions`, { method: "POST", ...jsonBody(body) }).then(r => r.side_question),
+  cancelSideQuestion: (questionId: string) =>
+    agentJson<{ cancel_requested: boolean; side_question: AgentSideQuestion }>(`/side-questions/${encodeURIComponent(questionId)}/cancel`, { method: "POST" }),
+  clearSideQuestions: (id: string) =>
+    agentJson<{ cleared: boolean }>(`/sessions/${encodeURIComponent(id)}/side-questions`, { method: "DELETE" }),
+  listArchives: (sessionId = "", signal?: AbortSignal) =>
+    agentJson<{ archives: AgentArchive[] }>(`/archives${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ""}`, {}, signal).then(r => r.archives),
+  createArchive: (id: string, reason = "explicit") =>
+    agentJson<{ archive: AgentArchive }>(`/sessions/${encodeURIComponent(id)}/archive`, { method: "POST", ...jsonBody({ reason }) }).then(r => r.archive),
+  deleteArchive: (archiveId: string) =>
+    agentJson<{ deleted: boolean }>(`/archives/${encodeURIComponent(archiveId)}`, { method: "DELETE" }),
+  cleanupArchives: (retainSeconds = 0) =>
+    agentJson<{ deleted: number }>("/archives/cleanup", { method: "POST", ...jsonBody({ retain_seconds: retainSeconds }) }),
+  archiveDownloadUrl: (archiveId: string) => `${baseUrl}/api/v1/agent/archives/${encodeURIComponent(archiveId)}/download`,
+  createModelProfile: (body: AgentModelProfilePayload) =>
+    agentJson<{ profile: AgentModelProfile }>("/model-profiles", { method: "POST", ...jsonBody(body) }).then(r => r.profile),
+  updateModelProfile: (id: string, body: AgentModelProfilePayload) =>
+    agentJson<{ profile: AgentModelProfile }>(`/model-profiles/${encodeURIComponent(id)}`, { method: "PATCH", ...jsonBody(body) }).then(r => r.profile),
+  deleteModelProfile: (id: string) =>
+    agentJson<{ deleted: boolean }>(`/model-profiles/${encodeURIComponent(id)}`, { method: "DELETE" }),
+  setDefaultModelProfile: (id: string) =>
+    agentJson<{ default_profile_id: string }>(`/model-profiles/${encodeURIComponent(id)}/default`, { method: "POST", ...jsonBody({}) }),
+  testModelProfile: (id: string) =>
+    agentJson<{ ok: boolean; reply?: string; latency_ms?: number; error_class?: string; message?: string; usage?: Record<string, number>; model?: string }>(`/model-profiles/${encodeURIComponent(id)}/test`, { method: "POST", ...jsonBody({}) }),
+  discoverModelProfile: (id: string) =>
+    agentJson<{ models: string[] }>(`/model-profiles/${encodeURIComponent(id)}/discover`, { method: "POST", ...jsonBody({}) }).then(r => r.models),
+  probeModelEffort: (id: string, body: { efforts?: string[]; thinking_type?: string }) =>
+    agentJson<{ probes: Array<{ effort: string; supported: boolean; detail: string }>; verified_efforts: string[] }>(`/model-profiles/${encodeURIComponent(id)}/effort/probe`, { method: "POST", ...jsonBody(body) }),
+  resetModelHealth: (id: string) =>
+    agentJson<{ health: AgentModelHealthInfo }>(`/model-profiles/${encodeURIComponent(id)}/health/reset`, { method: "POST", ...jsonBody({}) }),
+  listModelHealth: (signal?: AbortSignal) =>
+    agentJson<{ health: Array<Record<string, unknown>>; server_time: number }>("/model-health", {}, signal),
+  listModelUsage: (sessionId = "", signal?: AbortSignal) =>
+    agentJson<{ usage: AgentModelUsage[]; totals: AgentModelUsageTotals[] }>(`/model-usage${sessionId ? `?session_id=${encodeURIComponent(sessionId)}` : ""}`, {}, signal),
+  effectiveModel: (params: { session_id?: string; agent_key?: string }, signal?: AbortSignal) =>
+    agentJson<Record<string, unknown>>(`/models/effective?${new URLSearchParams(Object.entries(params).filter(([, v]) => Boolean(v)) as Array<[string, string]>).toString()}`, {}, signal),
 };

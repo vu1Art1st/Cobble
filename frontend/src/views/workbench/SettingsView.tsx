@@ -188,6 +188,29 @@ export function SettingsView({
     }
   };
 
+  const revokeOtherSessions = async () => {
+    if (!window.confirm(t("auth.revokeOthersConfirm"))) return;
+    setSessionsError(null);
+    try {
+      await authApi.revokeOtherSessions();
+      await loadSessions();
+      setPasswordMessage(t("auth.revokeOthersDone"));
+    } catch (cause) {
+      setSessionsError(cause);
+    }
+  };
+
+  const revokeAllSessions = async () => {
+    if (!window.confirm(t("auth.revokeAllConfirm"))) return;
+    setSessionsError(null);
+    try {
+      await authApi.revokeAllSessions();
+      onLogout();
+    } catch (cause) {
+      setSessionsError(cause);
+    }
+  };
+
   const settings: Settings | null = data.settings;
   const retention = settings?.fields.find(field => field.field === "retentionDays");
   const writable = settings?.fields.filter(field => field.writable) ?? [];
@@ -323,7 +346,13 @@ export function SettingsView({
             </div>
           </div>
           {passwordMessage && <Notice tone="success" testId="change-password-message">{passwordMessage}</Notice>}
-          <h4>{t("auth.sessions")}</h4>
+          <div className="section-heading">
+            <h4>{t("auth.sessions")}</h4>
+            <div className="panel-actions">
+              <Button variant="outline" size="sm" data-testid="settings-revoke-others" onClick={() => void revokeOtherSessions()}>{t("auth.revokeOthers")}</Button>
+              <Button variant="destructive" size="sm" data-testid="settings-revoke-all" onClick={() => void revokeAllSessions()}>{t("auth.revokeAll")}</Button>
+            </div>
+          </div>
           {sessionsError !== null && <ErrorNotice error={sessionsError} retry={() => void loadSessions()} />}
           {sessions === null && <p className="muted-copy">{t("common.loading")}</p>}
           {sessions && sessions.length === 0 && <p className="muted-copy">{t("common.none")}</p>}

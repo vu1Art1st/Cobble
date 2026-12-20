@@ -19,6 +19,7 @@ from cobble.components.probes import ModelProfileProbe, _endpoint, _model_format
 from cobble.components.reporter import DshReporterRunner, ReporterTurnInput
 from cobble.errors import InvalidRequestError
 from cobble.settings import SettingsStore
+from legacy_seed import seed_agent_profile, seed_model_profile
 
 
 def _headers() -> dict[str, str]:
@@ -45,37 +46,27 @@ class _CapturingRuntime:
 
 
 def _create_profiles(client: TestClient) -> tuple[str, str, str, str]:
-    profile = client.post(
-        "/api/v1/workbench/model-profiles",
-        headers=_headers(),
-        json={
-            "name": "OpenAI model",
-            "provider": "openai-compatible",
-            "format": "openai",
-            "base_url": "https://model.example/v1",
-            "model": "model-a",
-            "max_tokens": 4096,
-            "request_timeout_seconds": 600,
-            "api_key": "sk-test-secret-value",
-            "environment": "production",
-        },
+    profile = seed_model_profile(
+        client,
+        name="OpenAI model",
+        format="openai",
+        base_url="https://model.example/v1",
+        model="model-a",
+        max_tokens=4096,
+        request_timeout_seconds=600,
+        api_key="sk-test-secret-value",
+        environment="production",
     )
-    assert profile.status_code == 201, profile.text
-    agent = client.post(
-        "/api/v1/workbench/agent-profiles",
-        headers=_headers(),
-        json={
-            "name": "Reporter",
-            "role": "reporter",
-            "system_prompt": "Write a report.",
-            "model_profile_id": profile.json()["id"],
-            "tool_allowlist": [],
-            "permission_mode": "read_only",
-            "environment": "production",
-        },
+    agent = seed_agent_profile(
+        client,
+        name="Reporter",
+        role="reporter",
+        system_prompt="Write a report.",
+        model_profile_id=str(profile["id"]),
+        permission_mode="read_only",
+        environment="production",
     )
-    assert agent.status_code == 201, agent.text
-    return str(profile.json()["id"]), str(agent.json()["id"]), "1", "production"
+    return str(profile["id"]), str(agent["id"]), "1", "production"
 
 
 def test_reporter_receives_explicit_resolved_fields_after_profile_update(
@@ -133,21 +124,25 @@ def test_reporter_receives_explicit_resolved_fields_after_profile_update(
     assert first.max_tokens == 1000  # budget binds
     assert first.request_timeout_seconds == 600
 
-    with TestClient(app) as client:
-        updated = client.patch(
-            f"/api/v1/workbench/model-profiles/{profile_id}",
-            headers={**_headers(), "If-Match": '"1"'},
-            json={
-                "format": "anthropic",
-                "base_url": "https://anthropic.example",
-                "model": "claude-x",
-                "max_tokens": 512,
-                "reasoning_effort": "high",
-                "thinking_type": "disabled",
-                "request_timeout_seconds": 77,
-            },
-        )
-        assert updated.status_code == 200, updated.text
+    configurations = app.state.configuration_service
+    updated = configurations.update(
+        resource_id=profile_id,
+        expected_revision=1,
+        config_patch={
+            "format": "anthropic",
+            "base_url": "https://anthropic.example",
+            "model": "claude-x",
+            "max_tokens": 512,
+            "reasoning_effort": "high",
+            "thinking_type": "disabled",
+            "request_timeout_seconds": 77,
+        },
+        secrets_patch={},
+        name=None,
+        enabled=None,
+        is_default=None,
+    )
+    assert updated.revision == 2
     second = run_reporter()
     assert second.provider == "cobble-anthropic"
     assert second.api_format == "anthropic"
@@ -157,13 +152,16 @@ def test_reporter_receives_explicit_resolved_fields_after_profile_update(
     assert second.max_tokens == 512
     assert second.request_timeout_seconds == 77
 
-    with TestClient(app) as client:
-        response_update = client.patch(
-            f"/api/v1/workbench/model-profiles/{profile_id}",
-            headers={**_headers(), "If-Match": '"2"'},
-            json={"format": "openai-responses", "base_url": "https://responses.example/v1"},
-        )
-        assert response_update.status_code == 200, response_update.text
+    response_update = configurations.update(
+        resource_id=profile_id,
+        expected_revision=2,
+        config_patch={"format": "openai-responses", "base_url": "https://responses.example/v1"},
+        secrets_patch={},
+        name=None,
+        enabled=None,
+        is_default=None,
+    )
+    assert response_update.revision == 3
     third = run_reporter()
     assert third.provider == "cobble-openai-responses"
     assert third.api_format == "openai-responses"

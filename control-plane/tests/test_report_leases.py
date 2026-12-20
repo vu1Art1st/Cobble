@@ -19,6 +19,7 @@ from cobble.app import create_app
 from cobble.components.reporter import ReporterTurnInput, ReporterTurnOutput
 from cobble.errors import ConflictError
 from cobble.settings import SettingsStore
+from legacy_seed import seed_agent_profile, seed_model_profile
 from cobble.storage import report_leases
 
 PID = None
@@ -60,35 +61,21 @@ def _headers() -> dict[str, str]:
 
 
 def _report_inputs(client: TestClient) -> tuple[str, str, str]:
-    model = client.post(
-        "/api/v1/workbench/model-profiles",
-        headers=_headers(),
-        json={
-            "name": "Lease model",
-            "provider": "openai-compatible",
-            "base_url": "https://model.invalid/v1",
-            "model": "mock-model",
-            "max_tokens": 4096,
-            "environment": "production",
-        },
-    ).json()
-    agent = client.post(
-        "/api/v1/workbench/agent-profiles",
-        headers=_headers(),
-        json={
-            "name": "Lease reporter",
-            "role": "reporter",
-            "system_prompt": "Write a grounded report.",
-            "model_profile_id": model["id"],
-            "tool_allowlist": [],
-            "budget_tokens": 20000,
-            "timeout_seconds": 300,
-            "max_concurrency": 1,
-            "max_children": 0,
-            "permission_mode": "read_only",
-            "environment": "production",
-        },
-    ).json()
+    model = seed_model_profile(
+        client,
+        name="Lease model",
+        base_url="https://model.invalid/v1",
+        model="mock-model",
+        max_tokens=4096,
+        environment="production",
+    )
+    agent = seed_agent_profile(
+        client,
+        name="Lease reporter",
+        role="reporter",
+        model_profile_id=str(model["id"]),
+        environment="production",
+    )
     case = client.post(
         "/api/v1/cases", json={"name": "Lease case", "scope": "Local", "environment": "production"}
     ).json()

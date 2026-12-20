@@ -13,16 +13,14 @@ import { DashboardView } from "@/views/workbench/DashboardView";
 import { EvidenceBrowser } from "@/views/workbench/EvidenceBrowser";
 import { ReportsView } from "@/views/workbench/ReportsView";
 import { TasksView } from "@/views/workbench/TasksView";
-import { AgentsView, ModelsView } from "@/views/workbench/ConfigurationViews";
 import { AgentAuditView, AgentMcpView, AgentSkillsView } from "@/views/workbench/AgentAdminViews";
 import { RolesView } from "@/views/workbench/RolesView";
 import { WorkspaceView } from "@/views/workbench/WorkspaceView";
 import { ContestImportView } from "@/views/workbench/ContestImportView";
 import { ToolsHubView } from "@/views/workbench/ToolsHubView";
 import { LegacyAgentsView } from "@/views/workbench/LegacyAgentsView";
+import { CoreModelsView } from "@/views/workbench/CoreModelsView";
 import { AuthView } from "@/views/auth/AuthView";
-import { deleteProfile as deleteAgentProfile, listVersions as listAgentVersions, rollbackProfile as rollbackAgentProfile } from "@/lib/workbench/agents";
-import { deleteProfile as deleteModelProfile, listVersions as listModelVersions, rollbackProfile as rollbackModelProfile } from "@/lib/workbench/models";
 import { SettingsView } from "@/views/workbench/SettingsView";
 import type { TaskControlAction } from "@/views/workbench/TasksView";
 import { t } from "@/i18n";
@@ -67,7 +65,6 @@ export function App(): JSX.Element {
   const [newConversationOpen, setNewConversationOpen] = useState(false);
   const [draftRequest, setDraftRequest] = useState(0);
   const [newTaskId, setNewTaskId] = useState("");
-  const [focusToolRun, setFocusToolRun] = useState("");
   /** Lease transitions observed on the durable stream, per report. */
   const [leaseEvents, setLeaseEvents] = useState<Record<string, LeaseObservation>>({});
 
@@ -197,10 +194,7 @@ export function App(): JSX.Element {
   const selectEvidence = (id: string) => { setEvidenceId(id); navigate("evidence"); };
   const selectReport = (id: string) => { setReportId(id); navigate("reports"); };
   /** Jumping from a turn to its tool run focuses that run instead of the whole page. */
-  const selectToolRun = (id: string) => { setFocusToolRun(id); navigate("tools"); };
   const update = async (operation: () => Promise<unknown>) => { setActionError(null); try { await operation(); await refetch(); } catch (cause) { setActionError(cause); throw cause; } };
-  const modelLifecycle = { listVersions: listModelVersions, deleteProfile: deleteModelProfile, rollbackProfile: rollbackModelProfile, reload: async () => { await refetch(); } };
-  const agentLifecycle = { listVersions: listAgentVersions, deleteProfile: deleteAgentProfile, rollbackProfile: rollbackAgentProfile, reload: async () => { await refetch(); } };
   const renameSession = async (id: string, title: string, key: string) => { await workbenchApi.renameSession(id, title, key); await refetch(); };
   const decideApproval = async (approval: Approval, decision: "approved" | "rejected") => { try { await workbenchApi.decideApproval(approval, decision); await refetch(); } catch (cause) { setActionError(cause); } };
   const sendMessage = async (taskId: string, text: string, key: string, sessionIdOverride?: string) => { const turn = await workbenchApi.sendMessage(taskId, text, key, sessionIdOverride); await refetch(); if (turn.sessionId) { setSessionId(turn.sessionId); window.location.hash = `conversations/${encodeURIComponent(turn.sessionId)}`; } setNewTaskId(""); return turn; };
@@ -289,14 +283,14 @@ export function App(): JSX.Element {
     case "reports": page = <ReportsView data={scoped} selectedId={reportId} selectReport={setReportId} selectEvidence={selectEvidence} selectSession={selectSession} retryReport={async (id, idempotencyKey) => update(() => workbenchApi.retryReport(id, idempotencyKey))} createReport={async (taskId, agentId, title, evidenceIds, idempotencyKey) => { const task = viewData.tasks.find(item => item.id === taskId); if (!task) throw new Error(t("app.taskNotFound")); const report = await workbenchApi.createReport(task.caseId, taskId, agentId, title, evidenceIds, idempotencyKey); await refetch(); return report.id; }} leaseEvents={leaseEvents} />; break;
     case "evidence": page = <EvidenceBrowser data={scoped} selectedId={evidenceId} selectEvidence={setEvidenceId} selectSession={selectSession} />; break;
     case "workspace": page = <WorkspaceView preferredSessionId={sessionId} navigate={navigate} />; break;
-    case "tools": page = <ToolsHubView alias="tools" data={scoped} listToolDefinitions={workbenchApi.listToolDefinitions} getMcpTool={workbenchApi.getMcpTool} decideMcpTool={workbenchApi.decideMcpTool} callMcpTool={workbenchApi.callMcpTool} getGlobalAudit={workbenchApi.getGlobalAudit} focusRunId={focusToolRun} onClearFocus={() => setFocusToolRun("")} onChanged={async () => { await refetch(); }} />; break;
-    case "agent-tools": page = <ToolsHubView alias="agent-tools" data={scoped} listToolDefinitions={workbenchApi.listToolDefinitions} getMcpTool={workbenchApi.getMcpTool} decideMcpTool={workbenchApi.decideMcpTool} callMcpTool={workbenchApi.callMcpTool} getGlobalAudit={workbenchApi.getGlobalAudit} focusRunId={focusToolRun} onClearFocus={() => setFocusToolRun("")} onChanged={async () => { await refetch(); }} />; break;
-    case "models": page = <ModelsView data={scoped} saveModel={async (model, key, requestKey) => { const saved = await workbenchApi.saveModel(model, key, requestKey); await refetch(); return saved; }} testModel={workbenchApi.testModel} discoverModels={workbenchApi.listProfileModels} lifecycle={modelLifecycle} resolveModel={workbenchApi.getModelResolution} saveProjectDefault={workbenchApi.saveProjectDefaultModel} saveTaskOverride={workbenchApi.putTaskModelOverride} clearTaskOverride={workbenchApi.deleteTaskModelOverride} saveSessionOverride={workbenchApi.putSessionModelOverride} clearSessionOverride={workbenchApi.deleteSessionModelOverride} />; break;
+    case "tools": page = <ToolsHubView alias="tools" />; break;
+    case "agent-tools": page = <ToolsHubView alias="agent-tools" />; break;
+    case "models": page = <CoreModelsView navigate={navigate} legacyModels={scoped.models} />; break;
     case "mcp": page = <AgentMcpView />; break;
     case "skills": page = <AgentSkillsView />; break;
     case "audit": page = <AgentAuditView />; break;
     case "agents": page = <RolesView navigate={navigate} />; break;
-    case "legacy-agents": page = <LegacyAgentsView data={scoped} saveAgent={async (agent, requestKey) => { const saved = await workbenchApi.saveAgent(agent, requestKey); await refetch(); return saved; }} lifecycle={agentLifecycle} navigate={navigate} />; break;
+    case "legacy-agents": page = <LegacyAgentsView data={scoped} navigate={navigate} />; break;
     case "settings":
     case "agent-settings":
       page = (

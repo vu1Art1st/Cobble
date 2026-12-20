@@ -35,10 +35,14 @@ PUBLIC_API_PATHS = frozenset(
 # Login/setup happen before a session (and CSRF token) exists.
 CSRF_EXEMPT_PATHS = frozenset({"/api/v1/auth/init", "/api/v1/auth/login"})
 UNSAFE_METHODS = frozenset({"POST", "PUT", "PATCH", "DELETE"})
+# The core has its own per-endpoint limits; the BFF rejects obviously oversized
+# requests before buffering them (library uploads allow 64 MiB of files).
+MAX_REQUEST_BYTES = 132 * 1024 * 1024
 # Legacy BFF configuration surfaces kept for old tasks/reports only. The core
 # owns the live MCP/Agent configuration; these routes are deprecated and removed
 # in the phase-5 cleanup.
 LEGACY_DEPRECATED_PREFIXES = (
+    "/api/v1/workbench/model-profiles",
     "/api/v1/workbench/mcp-servers",
     "/api/v1/workbench/mcp-tools",
     "/api/v1/workbench/agent-profiles",
@@ -49,6 +53,41 @@ CONTENT_SECURITY_POLICY = (
     "script-src 'self' 'unsafe-inline'; connect-src 'self'; font-src 'self' data:; "
     "object-src 'none'; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
 )
+
+
+def _is_removed_legacy_write(method: str, path: str) -> bool:
+    if method.upper() == "GET":
+        return False
+    if path.startswith("/api/v1/workbench/mcp-servers"):
+        return True
+    if path.startswith("/api/v1/workbench/mcp-tools"):
+        return True
+    if path == "/api/v1/workbench/mcp-tool-calls":
+        return True
+    if path.startswith("/api/v1/workbench/agent-profiles"):
+        return True
+    return False
+
+
+def _legacy_gone_response(request: Request) -> JSONResponse:
+    request_id = _request_id(request)
+    request.state.request_id = request_id
+    return JSONResponse(
+        status_code=410,
+        content={
+            "ok": False,
+            "error": {
+                "code": "legacy.api_removed",
+                "category": "invalid_request",
+                "message": "旧 BFF MCP/AgentProfile 写接口已移除；请使用 core /api/v1/agent API 或一次性迁移命令",
+                "hint": "Use /api/v1/agent/mcp/servers, /api/v1/agent/roles or the legacy migration commands.",
+                "retryable": False,
+                "failoverable": False,
+                "request_id": request_id,
+            },
+        },
+        headers={"x-request-id": request_id},
+    )
 
 
 def _request_id(request: Request) -> str:
@@ -139,6 +178,25 @@ def install_security_gateway(app: FastAPI, auth: AuthService) -> None:
             _security_headers(plain)
             return plain
 
+        # 1b. Bound request bodies for API calls (multipart overhead included).
+        if is_api:
+            length_header = request.headers.get("content-length", "").strip()
+            if length_header:
+                try:
+                    declared = int(length_header)
+                except ValueError:
+                    declared = 0
+                if declared > MAX_REQUEST_BYTES:
+                    too_large: Response = auth_error_response(
+                        request,
+                        status_code=413,
+                        code="http.payload_too_large",
+                        message="请求体过大",
+                        hint="Reduce the upload/request size.",
+                    )
+                    _security_headers(too_large)
+                    return too_large
+
         # 2. Same-origin check for every state-changing API call.
         if is_api and request.method.upper() in UNSAFE_METHODS and not _same_origin(request):
             rejected: Response = auth_error_response(
@@ -187,6 +245,14 @@ def install_security_gateway(app: FastAPI, auth: AuthService) -> None:
                     return csrf_rejected
             request.state.auth_user = user
             request.state.auth_session = session
+
+        # Removed legacy BFF write surfaces answer 410 before FastAPI body
+        # validation can turn a stale client request into a 422. Read endpoints
+        # and the deprecated ModelProfile compatibility API remain reachable.
+        if is_api and _is_removed_legacy_write(request.method, path):
+            removed: Response = _legacy_gone_response(request)
+            _security_headers(removed)
+            return removed
 
         try:
             response = await call_next(request)

@@ -261,6 +261,23 @@ async def auth_revoke_session(session_id: str, request: Request) -> dict[str, ob
     return {"ok": True}
 
 
+@router.post("/sessions/revoke-others")
+async def auth_revoke_other_sessions(request: Request) -> dict[str, object]:
+    user, session = _require_session(request)
+    _auth(request).revoke_other_sessions(user, session)
+    _LOGGER.info("auth: revoked other sessions for %s", user.username)
+    return {"ok": True}
+
+
+@router.post("/sessions/revoke-all")
+async def auth_revoke_all_sessions(request: Request, response: Response) -> dict[str, object]:
+    user, _ = _require_session(request)
+    _auth(request).revoke_all_sessions(user)
+    _clear_session_cookie(request, response)
+    _LOGGER.info("auth: revoked all sessions for %s", user.username)
+    return {"ok": True}
+
+
 @router.get("/basic")
 async def auth_basic_get(request: Request) -> dict[str, object]:
     _require_session(request)

@@ -6,7 +6,7 @@ approval gate and the call it protects cannot drift apart.
 """
 
 import re
-from typing import Annotated
+from typing import Annotated, NoReturn
 
 from fastapi import APIRouter, Depends, Header, Request, Response, status
 
@@ -18,11 +18,22 @@ from cobble.api.schemas.mcp_tools import (
 )
 from cobble.api.schemas.tool_definitions import ToolDefinitionResponse
 from cobble.components.configuration import ConfigurationService
-from cobble.errors import InvalidRequestError
+from cobble.errors import CobbleError, ErrorCategory, InvalidRequestError
 from cobble.tools.broker import ToolBroker
 from cobble.tools.contracts import ToolCallRequest, ToolCallResult, ToolName, ToolRole
 
 router = APIRouter(prefix="/api/v1/workbench", tags=["mcp"])
+
+
+def _legacy_removed() -> NoReturn:
+    raise CobbleError(
+        code="legacy.api_removed",
+        category=ErrorCategory.invalid_request,
+        message="旧 BFF MCP 工具评审/调用接口已移除；请使用 core 的 MCP 与 Agent 工具 API",
+        http_status=410,
+        hint="Use core /api/v1/agent/mcp/* endpoints.",
+    )
+
 
 _SLUG = re.compile(r"[^a-z0-9_]+")
 
@@ -47,34 +58,7 @@ def decide_mcp_tool(
     configuration: Annotated[ConfigurationService, Depends(get_configuration_service)],
     if_match: Annotated[str | None, Header(alias="If-Match")] = None,
 ) -> McpToolDecisionResponse:
-    """Approve or reject one discovered MCP tool schema.
-
-    `If-Match` carries the token from the definition listing. It pins the decision
-    to the schema the reviewer read: a rediscovery that changes it rotates the
-    token and refuses a stale approval.
-    """
-
-    if if_match is None or not if_match.strip():
-        raise InvalidRequestError(
-            code="mcp_tool.if_match_required",
-            message="If-Match is required to decide an MCP tool",
-            hint="Read the definition and send its etag as If-Match",
-        )
-    definition, changed = configuration.decide_tool_definition(
-        definition_id=definition_id,
-        decision=request.decision,
-        reason=request.reason,
-        expected_etag=if_match.strip(),
-    )
-    etag = configuration.tool_definition_etag(definition)
-    response.headers["ETag"] = etag
-    if not changed:
-        response.status_code = status.HTTP_200_OK
-    return McpToolDecisionResponse(
-        definition=ToolDefinitionResponse.from_mcp_record(definition),
-        etag=etag,
-        changed=changed,
-    )
+    _legacy_removed()
 
 
 @router.get("/mcp-tools/{definition_id}", response_model=McpToolDecisionResponse)
@@ -99,22 +83,4 @@ async def call_mcp_tool(
     broker: Annotated[ToolBroker, Depends(get_tool_broker)],
     idempotency_key: Annotated[str, Header(alias="Idempotency-Key", min_length=1, max_length=256)],
 ) -> ToolCallResult:
-    """Execute one approved MCP tool through the broker and core's client."""
-
-    del http_request
-    contract = ToolCallRequest(
-        case_id=request.case_id,
-        task_id=request.task_id,
-        tool=ToolName.mcp,
-        action=tool_action_slug(request.tool_name),
-        arguments={
-            "definition_id": request.definition_id,
-            "tool_name": request.tool_name,
-            "arguments": request.arguments,
-        },
-        requester="local_ui",
-        role=ToolRole.operator,
-        idempotency_key=idempotency_key,
-        timeout_ms=request.timeout_ms,
-    )
-    return broker.execute(contract)
+    _legacy_removed()

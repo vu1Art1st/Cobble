@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 
 from cobble.app import create_app
 from cobble.settings import SettingsStore
+from legacy_seed import seed_agent_profile, seed_model_profile
 from cobble.storage.values import utc_now_text
 
 
@@ -17,38 +18,29 @@ def _headers() -> dict[str, str]:
 
 
 def _model(client: TestClient, name: str, model: str, *, is_default: bool = False) -> str:
-    response = client.post(
-        "/api/v1/workbench/model-profiles",
-        headers=_headers(),
-        json={
-            "name": name,
-            "provider": "openai-compatible",
-            "format": "openai",
-            "base_url": f"https://{name}.example/v1",
-            "model": model,
-            "max_tokens": 2048,
-            "is_default": is_default,
-            "environment": "production",
-        },
+    record = seed_model_profile(
+        client,
+        name=name,
+        format="openai",
+        base_url=f"https://{name}.example/v1",
+        model=model,
+        max_tokens=2048,
+        is_default=is_default,
+        environment="production",
     )
-    assert response.status_code == 201, response.text
-    return str(response.json()["id"])
+    return str(record["id"])
 
 
 def _agent(client: TestClient, name: str, model_id: str) -> str:
-    response = client.post(
-        "/api/v1/workbench/agent-profiles",
-        headers=_headers(),
-        json={
-            "name": name,
-            "role": "planner",
-            "system_prompt": "Plan.",
-            "model_profile_id": model_id,
-            "environment": "production",
-        },
+    record = seed_agent_profile(
+        client,
+        name=name,
+        role="planner",
+        system_prompt="Plan.",
+        model_profile_id=model_id,
+        environment="production",
     )
-    assert response.status_code == 201, response.text
-    return str(response.json()["id"])
+    return str(record["id"])
 
 
 def _task_scope(client: TestClient) -> tuple[str, str, str]:

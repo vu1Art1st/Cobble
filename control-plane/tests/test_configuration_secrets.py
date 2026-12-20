@@ -14,6 +14,7 @@ from cobble.app import create_app
 from cobble.core.secrets import CoreSecretClient
 from cobble.settings import SettingsStore
 from cobble.storage.database import SqliteDatabase
+from legacy_seed import seed_mcp_server
 
 API_KEY = "super-secret-key-value"
 MCP_TOKEN = "mcp-bearer-token-value"
@@ -163,22 +164,27 @@ def test_mcp_response_lists_header_names_without_values(
 ) -> None:
     app = create_app(settings_store)
     with TestClient(app) as client:
-        created = client.post(
+        seeded = seed_mcp_server(
+            client,
+            name="Secret MCP",
+            url="http://127.0.0.1:9/mcp",
+            headers={"Authorization": MCP_TOKEN},
+            env={"TOKEN": MCP_TOKEN},
+        )
+        # Legacy write API is gone; the retained read path still reports only
+        # secret names, never values.
+        gone = client.post(
             "/api/v1/workbench/mcp-servers",
             headers=_headers(),
-            json={
-                "name": "Secret MCP",
-                "transport": "http",
-                "url": "http://127.0.0.1:9/mcp",
-                "headers": {"Authorization": MCP_TOKEN},
-                "env": {"TOKEN": MCP_TOKEN},
-            },
+            json={"name": "x", "transport": "http", "url": "http://127.0.0.1:9/mcp"},
         )
-        assert created.status_code == 201, created.text
-        body = created.json()
+        assert gone.status_code == 410
+        response = client.get(f"/api/v1/workbench/mcp-servers/{seeded['id']}")
+        assert response.status_code == 200, response.text
+        body = response.json()
         assert body["header_names"] == ["Authorization"]
         assert body["environment_key_names"] == ["TOKEN"]
-        assert MCP_TOKEN not in created.text
+        assert MCP_TOKEN not in response.text
         assert MCP_TOKEN not in _database_dump(app.state.database)
 
 

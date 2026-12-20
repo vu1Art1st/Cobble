@@ -157,7 +157,7 @@ export interface AgentRoleVersion {
 export interface RolePreview {
   role_key: string; effective_prompt: string; editable_prompt: string;
   fixed_sections: { method_card: string; evidence_priority: string; collaboration: string; research_protocol: boolean; research_gate_text: string; runtime_prompt: string };
-  variables_supported: boolean; variables: Record<string, string>; note: string;
+  variables_supported: boolean; variables: Record<string, string>; sample_values?: Record<string, string>; note: string;
 }
 export interface RoleVisibilityResource { name: string; allowed: boolean; roles: string[]; enabled?: boolean; hidden?: boolean; key?: string; kind?: string; transport?: string }
 export interface RoleVisibility {
@@ -244,6 +244,9 @@ export const phase4AdminApi = {
   importLibraryForm: (form: FormData) => agentJson<{ challenge: LibraryChallenge }>("/library/import", { method: "POST", body: form }),
   importLibraryJson: (body: { title: string; description?: string; source?: string; category?: string; flag_format?: string; tags?: string[]; files?: Array<{ filename: string; content_base64: string }> }) =>
     agentJson<{ challenge: LibraryChallenge }>("/library/import", { method: "POST", body: JSON.stringify(body) }),
+  importLibraryCTFd: (body: { base_url?: string; challenge_id?: string; url?: string; token?: string; cookie?: string }) =>
+    agentJson<{ challenge: LibraryChallenge }>("/library/import/ctfd", { method: "POST", body: JSON.stringify(body) }).then(r => r.challenge),
+  libraryExportUrl: (id: string) => `/api/v1/agent/library/${encodeURIComponent(id)}/export`,
   deleteLibrary: (id: string) => agentJson<{ deleted: boolean }>(`/library/${encodeURIComponent(id)}`, { method: "DELETE" }),
   libraryFileUrl: (id: string, name: string, inline = false) =>
     `/api/v1/agent/library/${encodeURIComponent(id)}/files/${encodeURIComponent(name)}${inline ? "?inline=1" : ""}`,

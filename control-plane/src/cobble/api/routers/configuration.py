@@ -1,6 +1,6 @@
 """Versioned ModelProfile, McpServer, and AgentProfile routes."""
 
-from typing import Annotated, Literal, cast
+from typing import Annotated, Literal, NoReturn, cast
 
 from fastapi import APIRouter, Depends, Header, Query, Response, status
 
@@ -27,10 +27,28 @@ from cobble.components.configuration import (
     ConfigurationService,
     ConfigurationValidation,
 )
-from cobble.errors import InvalidRequestError
+from cobble.errors import CobbleError, ErrorCategory, InvalidRequestError
 from cobble.storage.json_values import JsonObject
 
 router = APIRouter(prefix="/api/v1/workbench", tags=["configuration"])
+
+
+def _legacy_removed() -> NoReturn:
+    """Legacy BFF MCP/AgentProfile writes were removed in phase 5.
+
+    Core owns MCP servers and the four native Agent roles. Legacy rows remain
+    readable for old tasks/reports and are migrated with
+    ``cobble.legacy_mcp_migrate``; model-profile diagnostics remain deprecated
+    until the compatibility window closes.
+    """
+
+    raise CobbleError(
+        code="legacy.api_removed",
+        category=ErrorCategory.invalid_request,
+        message="旧 BFF MCP/AgentProfile 写接口已移除；请使用 core /api/v1/agent API 或一次性迁移命令",
+        http_status=410,
+        hint="Use /api/v1/agent/mcp/servers and /api/v1/agent/roles.",
+    )
 
 
 @router.get("/model-profiles", response_model=list[ModelProfileResponse])
@@ -221,33 +239,7 @@ def create_mcp_server(
     request: McpServerCreate,
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
 ) -> McpServerResponse:
-    payload = request.model_dump(
-        mode="json",
-        exclude={
-            "headers",
-            "env",
-            "name",
-            "enabled",
-            "scope",
-            "project_id",
-            "environment",
-        },
-    )
-    secrets: JsonObject = {
-        "headers": cast("JsonObject", request.headers),
-        "environment": cast("JsonObject", request.env),
-    }
-    record = service.create(
-        kind="mcp_server",
-        name=request.name,
-        config=cast("JsonObject", payload),
-        secrets=secrets,
-        scope=request.scope,
-        project_id=request.project_id,
-        environment=request.environment,
-        enabled=request.enabled,
-    )
-    return _mcp_response(record, service)
+    _legacy_removed()
 
 
 @router.get("/mcp-servers/{server_id}", response_model=McpServerResponse)
@@ -265,23 +257,7 @@ def update_mcp_server(
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
     if_match: str | None = Header(default=None, alias="If-Match"),
 ) -> McpServerResponse:
-    payload = request.model_dump(mode="json", exclude_none=True)
-    secrets: JsonObject = {}
-    if "headers" in payload:
-        secrets["headers"] = cast("JsonObject", payload.pop("headers"))
-    if "env" in payload:
-        secrets["environment"] = cast("JsonObject", payload.pop("env"))
-    name = cast("str | None", payload.pop("name", None))
-    enabled = cast("bool | None", payload.pop("enabled", None))
-    record = service.update(
-        resource_id=server_id,
-        expected_revision=_revision(if_match),
-        config_patch=cast("JsonObject", payload),
-        secrets_patch=secrets,
-        name=name,
-        enabled=enabled,
-    )
-    return _mcp_response(record, service)
+    _legacy_removed()
 
 
 @router.post("/mcp-servers/{server_id}/test", response_model=ConfigurationValidationResponse)
@@ -289,7 +265,7 @@ def test_mcp_server(
     server_id: str,
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
 ) -> ConfigurationValidationResponse:
-    return _validation_response(service.validate(server_id, check_kind="test"))
+    _legacy_removed()
 
 
 @router.post("/mcp-servers/{server_id}/discover", response_model=ConfigurationValidationResponse)
@@ -297,7 +273,7 @@ def discover_mcp_server(
     server_id: str,
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
 ) -> ConfigurationValidationResponse:
-    return _validation_response(service.validate(server_id, check_kind="discover", discover=True))
+    _legacy_removed()
 
 
 @router.get(
@@ -326,13 +302,7 @@ def delete_mcp_server(
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
     if_match: str | None = Header(default=None, alias="If-Match"),
 ) -> Response:
-    """Delete a MCP server, releasing its secret references.
-
-    Refused while a project uses it as its default.
-    """
-
-    service.delete(server_id, expected_revision=_revision(if_match))
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    _legacy_removed()
 
 
 @router.post("/mcp-servers/{server_id}/rollback", response_model=McpServerResponse)
@@ -342,14 +312,7 @@ def rollback_mcp_server(
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
     if_match: str | None = Header(default=None, alias="If-Match"),
 ) -> McpServerResponse:
-    return _mcp_response(
-        service.rollback(
-            resource_id=server_id,
-            expected_revision=_revision(if_match),
-            target_revision=request.revision,
-        ),
-        service,
-    )
+    _legacy_removed()
 
 
 @router.get(
@@ -383,21 +346,7 @@ def create_agent_profile(
     request: AgentProfileCreate,
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
 ) -> AgentProfileResponse:
-    payload = request.model_dump(
-        mode="json",
-        exclude={"name", "enabled", "scope", "project_id", "environment"},
-    )
-    record = service.create(
-        kind="agent_profile",
-        name=request.name,
-        config=cast("JsonObject", payload),
-        secrets={},
-        scope=request.scope,
-        project_id=request.project_id,
-        environment=request.environment,
-        enabled=request.enabled,
-    )
-    return _agent_response(record)
+    _legacy_removed()
 
 
 @router.get("/agent-profiles/{profile_id}", response_model=AgentProfileResponse)
@@ -415,18 +364,7 @@ def update_agent_profile(
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
     if_match: str | None = Header(default=None, alias="If-Match"),
 ) -> AgentProfileResponse:
-    payload = request.model_dump(mode="json", exclude_none=True)
-    name = cast("str | None", payload.pop("name", None))
-    enabled = cast("bool | None", payload.pop("enabled", None))
-    record = service.update(
-        resource_id=profile_id,
-        expected_revision=_revision(if_match),
-        config_patch=cast("JsonObject", payload),
-        secrets_patch={},
-        name=name,
-        enabled=enabled,
-    )
-    return _agent_response(record)
+    _legacy_removed()
 
 
 @router.post(
@@ -437,7 +375,7 @@ def validate_agent_profile(
     profile_id: str,
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
 ) -> ConfigurationValidationResponse:
-    return _validation_response(service.validate(profile_id))
+    _legacy_removed()
 
 
 @router.delete("/agent-profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
@@ -446,13 +384,7 @@ def delete_agent_profile(
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
     if_match: str | None = Header(default=None, alias="If-Match"),
 ) -> Response:
-    """Delete a agent profile, releasing its secret references.
-
-    Refused while a project uses it as its default.
-    """
-
-    service.delete(profile_id, expected_revision=_revision(if_match))
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
+    _legacy_removed()
 
 
 @router.post("/agent-profiles/{profile_id}/rollback", response_model=AgentProfileResponse)
@@ -462,13 +394,7 @@ def rollback_agent_profile(
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
     if_match: str | None = Header(default=None, alias="If-Match"),
 ) -> AgentProfileResponse:
-    return _agent_response(
-        service.rollback(
-            resource_id=profile_id,
-            expected_revision=_revision(if_match),
-            target_revision=request.revision,
-        )
-    )
+    _legacy_removed()
 
 
 @router.get(

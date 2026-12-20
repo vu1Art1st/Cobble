@@ -317,6 +317,18 @@ class AuthService:
             raise AuthError("auth.session_not_found", "会话不存在", http_status=404)
         self._repository.revoke_session(session.id, now=self._timestamp())
 
+    def revoke_other_sessions(self, user: AuthUser, current_session: AuthSession) -> None:
+        """Revoke every live session of this user except the caller's."""
+
+        self._repository.revoke_other_sessions(
+            user.id, current_session.id, now=self._timestamp()
+        )
+
+    def revoke_all_sessions(self, user: AuthUser) -> None:
+        """Revoke every live session including the caller's."""
+
+        self._repository.revoke_all_sessions(user.id, now=self._timestamp())
+
     # ---- optional Basic Auth gateway ----
 
     def gateway(self) -> BasicGatewayConfig:
