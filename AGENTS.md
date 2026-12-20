@@ -16,7 +16,8 @@
 | Python worker | `worker/` | 单次工具执行的 one-shot 进程 | 不持有跨轮状态、不直连比赛平台、不写库 |
 | control-plane | `control-plane/` | 工作台 BFF / HTTP API（FastAPI） | 不得成为独立的任务、工具、证据或用量权威（ADR-0029） |
 | frontend | `frontend/` | 工作台 UI（React/Vite） | 不得自行合成业务事实，只能读 API |
-| harness + DSH | `harness/`、`control-plane/src/cobble/harness/` | 可选的模型 / Agent 运行时适配层 | 不得成为独立执行内核、任务事实源或工具旁路 |
+| Agent Runtime（阶段 1，ADR-0034） | `internal/agent/`、`internal/blackboard/agent.go` | core 内原生 Agent（in-process norma v0.4.3）+ ToolBroker 统一执行 + 会话/事件/证据/审批/审计 | 不得绕过 ToolBroker；不得两套写者；不得把 DSH 作为新对话内核 |
+| harness + DSH | `harness/`、`control-plane/src/cobble/harness/` | 可选的模型 / Agent 运行时适配层（仅旧路径兼容/诊断） | 不得成为独立执行内核、任务事实源或工具旁路；新对话不依赖 DSH |
 | DSH Session 镜像 | `control-plane/src/cobble/harness/` | 只读镜像 DSH 会话事件 | 不得回写 core 事实 |
 
 判据：**同一事实只允许有一个写入者。** 若 Web、control-plane 或 DSH 与 core 冲突，以 core 为准。
@@ -42,6 +43,7 @@
 | `profiles/` | 配置 | 是 | 打包 profile 定义 |
 | `benchmarks/` | 数据 | 是 | harness 基准用例（缺夹具时显式 skip） |
 | `docs/` | 文档 | 是 | `docs/README.md` 为索引，`docs/decisions/` 为 ADR，`docs/migration/` 为一次性迁移记录 |
+| `LICENSE`、`NOTICE`、`docs/licensing/`、`docs/legal/` | 合规/法律 | 是 | AGPL-3.0、来源与复用记录、品牌规则、条款草案；修改后跑 `scripts/check_licenses.sh` |
 | `start.sh`、`tools-install.sh` | 脚本 | 是 | 启动入口 / 工具链重建 |
 | `go.mod`、`go.sum`、`vendor/` | 依赖 | 是 | 离线构建（`GOFLAGS=-mod=vendor`、`GOPROXY=off`） |
 | 根 `pyproject.toml` | 配置 | 是 | **`cobble-worker`** 构建期依赖，与 `control-plane/pyproject.toml` 是两个独立的 Python 项目 |
@@ -73,7 +75,7 @@
 
 | 位置 | 内容 | 归属 |
 |---|---|---|
-| `var/data/` | `cobble.db`、`state.json`、`sessions/`、`logs/`、`selfheal/`、`model-calls/`、`*<challenge_id>/`（题目附件） | core |
+| `var/data/` | `cobble.db`、`state.json`、`sessions/<id>/`（Agent 工作区/上传/产物/证据/transcript）、`logs/`、`selfheal/`、`model-calls/`、`*<challenge_id>/`（题目附件） | core |
 | `var/cache/` | `go-build/`（GOCACHE）、`gopath/`（GOPATH/GOMODCACHE） | 工具链 |
 | `var/dsh-home/` | DSH 运行时主目录 | harness |
 | `var/evidence/` | `screenshots/`、`frontend/`（Playwright 产物） | 运行证据 |
@@ -191,6 +193,8 @@ fi
 | 13 | `python3 -m json.tool benchmarks/harness_cases.json` | JSON 合法 |
 | 14 | `scripts/mock_e2e.py 18080` + `./start.sh --no-build check` | exit 0，`platform check ok` + `检查通过`（验完关闭 mock） |
 | 15 | `./start.sh workbench --no-build`（bash 与 zsh 各一次）后 `curl -s http://127.0.0.1:8765/`，再 `./start.sh stop` | 页面 `HTTP=200`（控制面托管 `frontend/dist`）；`stop` 后端口释放且无残留 PID 文件 |
+| 16 | `bash scripts/check_licenses.sh` / `zsh scripts/check_licenses.sh` | `license gate: OK`（AGPL/NOTICE/来源/依赖清单/品牌隔离） |
+| 17 | `bash scripts/check_i18n.sh` | `i18n gate: OK`（前端中文只在 i18n 目录） |
 
 注意：`cd frontend` 后 `pnpm` 依 `packageManager` 解析为 11.6.0；在 `frontend/` 之外调用裸 `pnpm` 会落到
 10.33.0 legacy，`pnpm install` 需 `CI=true pnpm install --frozen-lockfile`。

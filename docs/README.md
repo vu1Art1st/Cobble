@@ -22,10 +22,21 @@
 - `docs/decisions/0031-dual-graph-boundary-and-single-writer.md`：双图边界与单写者（图事实只由 core 写，BFF `task_intents` 不是图事实）。
 - `docs/decisions/0032-naming-unification-and-compat-window.md`：Cairn→Cobble 命名统一与兼容窗口（旧 env/旧库/旧 profile 保留并告警）。
 - `docs/decisions/0033-dsh-reuse-boundary.md`：DSH 复用边界（不迁基座、不 fork、只读会话镜像）。
+- `docs/decisions/0034-native-agent-runtime-and-toolbroker.md`：原生 Agent Runtime（in-process norma v0.4.3）+ core 单写者 + ToolBroker 统一 + 双模一体 + 旧 DSH 对话路径处置。
+- `docs/licensing/provenance.md`：AGPL 来源与复用记录（prtseek/ARTEX/norma、版本/commit、复用/排除项、源码提供方式）。
+- `docs/licensing/norma.md`：norma v0.4.3 授权依据、license、vendor 范围与补丁记录。
+- `docs/legal/BRAND_AND_ASSETS.md`：Cobble 品牌/素材规则与内部参考隔离。
+- `docs/legal/TERMS_OF_USE_DRAFT.md`：Cobble 自有使用条款草案（法务审阅用）。
+- `docs/THIRD_PARTY_NOTICES.md`：第三方依赖许可清单（Go/npm/Python）。
+- `docs/prtseek-replication/status/phase-1.md`：阶段 1（P0+P1 / M0+M1）实现状态、测试证据、已知限制与阶段 2 交接。
 - `README.md`：项目安装、运行和使用说明。
 - `docs/NEXT_ITERATION_PLAN.md`：当前功能基线、后续任务和验收标准。
 - `docs/PLATFORM_CONTRACT.md`：Cobble 与比赛平台之间的稳定契约。
 - `docs/decisions/README.md`：架构决策记录索引。
+
+## 专题分析
+
+- `docs/prtseek-replication/README.md`：prtseek v2.1.0 对标拆解与像素级复刻路线（`01` prtseek 拆解、`02` Cobble 基线、`03` 差距矩阵、`03a` UI/UX 像素级清单、`03b` AC 验收清单、`04` 复刻路线、`05` 证据索引、`06` Tier 1 初版/AGPL 清单、**`07` 最终版 P0–P5 与 M0–M5 开发计划**）。
 
 ## 迁移记录
 

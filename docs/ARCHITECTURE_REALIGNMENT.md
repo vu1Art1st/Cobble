@@ -335,3 +335,19 @@ Reporter 必须是独立 AgentProfile：
 | Q-03 | 测试只覆盖 API/UI 冒烟 | 增加真实 provider/MCP/报告端到端验收 |
 | Q-04 | 测试数据与生产数据混用 | 独立测试库、环境标签和可恢复清理 |
 | Q-05 | 文档把过渡实现写成终态 | 新文档、ADR 索引和路线图统一维护实现/目标状态 |
+
+---
+
+## 阶段 1 更新（2026-12-20，ADR-0034 生效）
+
+本节只修订上文与新决策冲突的执行路径条款；单写者、安全底线与既有页面保留原则不变。
+
+- **新对话主路径 = core 内原生 Agent Runtime**：`internal/agent/` 集成 in-process `norma v0.4.3`（vendor 固定、离线构建），通过 `agentcore.Session` / `harness.Query` 完成流式工具调用、结果回注、多步循环、取消/停止、max turns/墙钟、compaction、transcript/resume、hooks。**DSH 不再是对话/Agent 内核**；DSH 仅保留为可选诊断与旧路径兼容（ADR-0033 边界继续有效）。
+- **core 单写者扩展**：`agent_sessions/turns/runs/messages/events/tool_runs/evidence/approvals/leases/outcomes/audit/model_profiles` 只由 Go core 写入（schema v17，增量迁移）；BFF 通过同源代理 `/api/v1/agent/**` 透传，不写第二套事实。原“control-plane 拥有 Session/Turn/Usage”等过渡性描述在本阶段只作为历史/兼容投影，不再作为新功能方向。
+- **ToolBroker 唯一治理点**：所有 Agent 工具（文件 7 件套、受治理 Shell、观测 WebFetch）都经 `ToolBroker.Execute`（策略、审批、会话租约、幂等、路径/符号链接约束、SSH/SSRF 防护、资源限制、ToolRun/Artifact/Evidence 落库、哈希链审计）。禁止绕过 ToolBroker 直接执行 Bash/HTTP；`cobble run`/worker 既有工具路径不变。
+- **双模一体**：Contest Auto（platform/round/bootstrap/intents/worker/grounding/submit/early-stop/selfheal）与 Research Workbench（对话工作台）共享 core 数据库、模型配置/凭据来源、工具治理、证据/审计；状态机独立。既有 Overview/Tasks/Challenges/Graph/Reports/Evidence/Tools/Models/MCP/Agents/Settings 页面保留并可访问；对话为默认入口。
+- **旧 BFF/DSH 对话路径**：前端 `conversations` 切换为 `AgentChatView`，不再调用旧 tasks/turns/DSH 文本链；旧 API 保留兼容/管理/诊断用途，不写新 Agent 表，也不与新路径双写。
+- **合规**：Cobble 整体 AGPL-3.0；`LICENSE`/`NOTICE`/`docs/licensing/`/`docs/legal/`/`docs/THIRD_PARTY_NOTICES.md` 随仓库提供；检查脚本 `scripts/check_licenses.sh`。
+- **范围**：CTF-only；不引入 ARTEX/渗透测试域、品牌/PRTS 资产、登录须知原文或第三方截图。
+
+实现状态、复用审计、测试与偏差见 `docs/prtseek-replication/status/phase-1.md`。

@@ -1,0 +1,41 @@
+Cobble
+Copyright (C) 2026 Cobble contributors
+
+Cobble is free software: you can redistribute it and/or modify it under the
+terms of the GNU Affero General Public License as published by the Free Software
+Foundation, either version 3 of the License, or (at your option) any later
+version. The full license text is in the LICENSE file at the repository root.
+
+This program is distributed in the hope that it will be useful, but WITHOUT ANY
+WARRANTY; without even the implied warranty of MERCHANTABILITY or FITNESS FOR A
+PARTICULAR PURPOSE. See the GNU Affero General Public License for more details.
+
+Source code availability
+------------------------
+Cobble is provided as a network service. The complete corresponding source for
+the running version is the Git repository this file belongs to (including the
+vendored norma source under vendor/github.com/Autumn-27/norma and the patches
+documented in docs/licensing/norma.md). Distributors must make the same source
+available to network users as required by AGPL-3.0 section 13.
+
+Third-party components
+----------------------
+- norma v0.4.3 (github.com/Autumn-27/norma), an in-process Go agent SDK.
+  Source: https://github.com/Autumn-27/norma, revision
+  320ae32989da97dd91469bb89164cbfe87d83d5d (v0.4.3). Used under AGPL-3.0 per
+  explicit project-owner confirmation recorded in docs/licensing/norma.md.
+  Vendored unmodified files are listed in docs/licensing/provenance.md.
+- prtseek v2.1.0 (commit 5871f19acb6a7a29b98c03dc81fbfaefc58f517c) and its
+  norma-derived CTF logic were used as a read-only design/reference source and,
+  where noted in docs/licensing/provenance.md, for selective AGPL-permitted
+  reuse. Cobble does not include the prtseek pentest/ARTEX domain, brand
+  graphics, login terms text, or third-party screenshots.
+- Go, npm and Python dependencies are enumerated with their licenses in
+  docs/THIRD_PARTY_NOTICES.md. The license gate is scripts/check_licenses.sh.
+
+Brand and terms
+---------------
+Cobble is the only product brand. See docs/legal/BRAND_AND_ASSETS.md and the
+Cobble-authored draft terms in docs/legal/TERMS_OF_USE_DRAFT.md. PRTS,
+Rhodes Island, Arknights, prtseek logos/icons/screenshots and the prtseek login
+terms are not part of this distribution.
