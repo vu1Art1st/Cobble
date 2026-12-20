@@ -9,11 +9,14 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/rand"
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -34,18 +37,23 @@ type browserManager struct {
 	engine   *Engine
 	mu       sync.Mutex
 	sessions map[string]*browserSession
+	bridge   *browserBridge
 }
 
 type browserSession struct {
-	sessionID string
-	cmd       *exec.Cmd
-	stdin     io.WriteCloser
-	mu        sync.Mutex
-	pending   map[int64]chan browserReply
-	nextID    int64
-	closed    bool
-	fatalErr  string
-	stderr    *limitedBuffer
+	sessionID   string
+	rootID      string
+	engine      *Engine
+	cmd         *exec.Cmd
+	stdin       io.WriteCloser
+	writeMu     sync.Mutex
+	mu          sync.Mutex
+	pending     map[int64]chan browserReply
+	nextID      int64
+	closed      bool
+	fatalErr    string
+	stderr      *limitedBuffer
+	bridgeToken string
 }
 
 type browserReply struct {
@@ -53,6 +61,164 @@ type browserReply struct {
 	OK     bool            `json:"ok"`
 	Result json.RawMessage `json:"result"`
 	Error  string          `json:"error"`
+	Event  string          `json:"event,omitempty"`
+	// Capture carries one CDP traffic event (event="traffic") emitted by the
+	// helper; it is written to the traffic store by the core, not by the helper.
+	Capture json.RawMessage `json:"capture,omitempty"`
+}
+
+const browserBridgeTokenBytes = 32
+
+// browserBridge is a private, loopback-only helper->core policy check endpoint.
+// It is owned by the browser manager (not the public API mux or the BFF proxy),
+// requires a random per-session bearer token passed to the helper via env, and
+// is read-only: it answers allow/block by running the unified EgressPolicy
+// (including DNS resolution) and reports current capture settings. The helper
+// still fails closed if the bridge is unreachable or rejects its token.
+type browserBridge struct {
+	engine *Engine
+	ln     net.Listener
+	srv    *http.Server
+	url    string
+
+	mu     sync.Mutex
+	tokens map[string]string // bearer token -> agent session id
+}
+
+func newBrowserBridge(e *Engine) (*browserBridge, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, err
+	}
+	br := &browserBridge{engine: e, ln: ln, url: "http://" + ln.Addr().String(), tokens: map[string]string{}}
+	br.srv = &http.Server{Handler: http.HandlerFunc(br.serveHTTP), ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = br.srv.Serve(ln) }()
+	return br, nil
+}
+
+func (br *browserBridge) close() {
+	if br == nil {
+		return
+	}
+	if br.srv != nil {
+		_ = br.srv.Close()
+	}
+	if br.ln != nil {
+		_ = br.ln.Close()
+	}
+	br.mu.Lock()
+	br.tokens = map[string]string{}
+	br.mu.Unlock()
+}
+
+func (br *browserBridge) register(token, sessionID string) error {
+	if token == "" || sessionID == "" {
+		return fmt.Errorf("invalid browser bridge token registration")
+	}
+	br.mu.Lock()
+	defer br.mu.Unlock()
+	br.tokens[token] = sessionID
+	return nil
+}
+
+func (br *browserBridge) unregisterSession(sessionID string) {
+	if br == nil {
+		return
+	}
+	br.mu.Lock()
+	defer br.mu.Unlock()
+	for token, sid := range br.tokens {
+		if sid == sessionID {
+			delete(br.tokens, token)
+		}
+	}
+}
+
+func (br *browserBridge) lookupToken(token string) (string, bool) {
+	if len(token) != browserBridgeTokenBytes*2 {
+		return "", false
+	}
+	br.mu.Lock()
+	defer br.mu.Unlock()
+	var found string
+	matched := false
+	for candidate, sid := range br.tokens {
+		if subtle.ConstantTimeCompare([]byte(candidate), []byte(token)) == 1 {
+			found, matched = sid, true
+		}
+	}
+	return found, matched
+}
+
+func newBridgeToken() (string, error) {
+	buf := make([]byte, browserBridgeTokenBytes)
+	if _, err := rand.Read(buf); err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(buf), nil
+}
+
+func bridgeRemoteIsLoopback(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		host = remoteAddr
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	return ip != nil && ip.IsLoopback()
+}
+
+func bearerToken(r *http.Request) string {
+	auth := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(auth) > len("bearer ") && strings.EqualFold(auth[:7], "bearer ") {
+		return strings.TrimSpace(auth[7:])
+	}
+	return ""
+}
+
+// serveHTTP implements POST /egress-check. Non-loopback peers, missing/unknown
+// tokens, wrong methods/paths and malformed bodies are rejected without running
+// a policy check; the response never contains credentials or captured data.
+func (br *browserBridge) serveHTTP(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if !bridgeRemoteIsLoopback(r.RemoteAddr) {
+		writeJSON(w, http.StatusForbidden, map[string]any{"error": "loopback only"})
+		return
+	}
+	if r.URL.Path != "/egress-check" || r.Method != http.MethodPost {
+		writeJSON(w, http.StatusNotFound, map[string]any{"error": "not found"})
+		return
+	}
+	if _, ok := br.lookupToken(bearerToken(r)); !ok {
+		writeJSON(w, http.StatusUnauthorized, map[string]any{"error": "unauthorized"})
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
+	var in struct {
+		URL string `json:"url"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+		writeJSON(w, http.StatusBadRequest, map[string]any{"error": "invalid request"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	policy := br.engine.broker.egressPolicy()
+	resp := map[string]any{"allowed": false}
+	if err := policy.checkBrowserURL(ctx, in.URL); err != nil {
+		resp["reason"] = err.Error()
+	} else {
+		resp["allowed"] = true
+	}
+	ts := br.engine.broker.trafficSettings()
+	maxBody := ts.MaxBodyBytes
+	if maxBody <= 0 {
+		maxBody = 262144
+	}
+	if maxBody > browserCaptureMaxBody {
+		maxBody = browserCaptureMaxBody
+	}
+	resp["capture"] = map[string]any{"enabled": ts.Enabled, "max_body_bytes": maxBody}
+	writeJSON(w, http.StatusOK, resp)
 }
 
 func newBrowserManager(e *Engine) *browserManager {
@@ -63,7 +229,11 @@ func (bm *browserManager) closeSession(sessionID string) {
 	bm.mu.Lock()
 	s := bm.sessions[sessionID]
 	delete(bm.sessions, sessionID)
+	br := bm.bridge
 	bm.mu.Unlock()
+	if br != nil {
+		br.unregisterSession(sessionID)
+	}
 	if s != nil {
 		s.kill()
 	}
@@ -73,10 +243,35 @@ func (bm *browserManager) closeAll() {
 	bm.mu.Lock()
 	sessions := bm.sessions
 	bm.sessions = map[string]*browserSession{}
+	br := bm.bridge
+	bm.bridge = nil
 	bm.mu.Unlock()
 	for _, s := range sessions {
 		s.kill()
 	}
+	if br != nil {
+		br.close()
+	}
+}
+
+func (bm *browserManager) ensureBridgeLocked() (*browserBridge, error) {
+	if bm.bridge != nil {
+		return bm.bridge, nil
+	}
+	br, err := newBrowserBridge(bm.engine)
+	if err != nil {
+		return nil, err
+	}
+	bm.bridge = br
+	return br, nil
+}
+
+// ensureBridge starts (lazily) the private loopback bridge. It is also used by
+// tests to exercise bridge authentication without launching a browser.
+func (bm *browserManager) ensureBridge() (*browserBridge, error) {
+	bm.mu.Lock()
+	defer bm.mu.Unlock()
+	return bm.ensureBridgeLocked()
 }
 
 func (s *browserSession) kill() {
@@ -104,8 +299,15 @@ func (s *browserSession) kill() {
 func (bm *browserManager) ensure(sessionID string) (*browserSession, error) {
 	bm.mu.Lock()
 	defer bm.mu.Unlock()
-	if s, ok := bm.sessions[sessionID]; ok && !s.isClosed() {
-		return s, nil
+	if s, ok := bm.sessions[sessionID]; ok {
+		if !s.isClosed() {
+			return s, nil
+		}
+		// Drop the stale helper and its bridge token before starting a new one.
+		delete(bm.sessions, sessionID)
+		if bm.bridge != nil {
+			bm.bridge.unregisterSession(sessionID)
+		}
 	}
 	settings := bm.engine.broker.browserSettings()
 	if !settings.Enabled {
@@ -171,6 +373,41 @@ func (bm *browserManager) ensure(sessionID string) (*browserSession, error) {
 			env = append(env, "NODE_EXTRA_CA_CERTS="+ca)
 		}
 	}
+	br, err := bm.ensureBridgeLocked()
+	if err != nil {
+		return nil, fmt.Errorf("browser egress bridge unavailable: %w", err)
+	}
+	token, err := newBridgeToken()
+	if err != nil {
+		return nil, fmt.Errorf("browser bridge token generation failed: %w", err)
+	}
+	if err := br.register(token, sessionID); err != nil {
+		return nil, err
+	}
+	// Pass the effective egress policy, capture limits and the per-session bridge
+	// token to the helper. The bridge itself resolves current policy/settings on
+	// every check, so mid-session changes take effect without restarting Chromium.
+	policy := bm.engine.broker.egressPolicy()
+	traffic := bm.engine.broker.trafficSettings()
+	allowedHosts := policy.AllowedHosts
+	if allowedHosts == nil {
+		allowedHosts = []string{}
+	}
+	captureMaxBody := traffic.MaxBodyBytes
+	if captureMaxBody <= 0 {
+		captureMaxBody = 262144
+	}
+	if captureMaxBody > browserCaptureMaxBody {
+		captureMaxBody = browserCaptureMaxBody
+	}
+	env = append(env,
+		"COBBLE_BROWSER_BRIDGE_URL="+br.url,
+		"COBBLE_BROWSER_BRIDGE_TOKEN="+token,
+		"COBBLE_BROWSER_ALLOW_PRIVATE="+boolDigit(policy.AllowPrivate || policy.AllowLocalFetch),
+		"COBBLE_BROWSER_ALLOWED_HOSTS="+mustJSON(allowedHosts),
+		"COBBLE_BROWSER_CAPTURE_ENABLED="+boolDigit(traffic.Enabled),
+		"COBBLE_BROWSER_CAPTURE_MAX_BODY="+fmt.Sprint(captureMaxBody),
+	)
 	cmd := exec.Command(node, script)
 	cmd.Dir = workspace
 	cmd.Env = env
@@ -186,9 +423,16 @@ func (bm *browserManager) ensure(sessionID string) (*browserSession, error) {
 	stderr := &limitedBuffer{limit: 16 * 1024}
 	cmd.Stderr = stderr
 	if err := cmd.Start(); err != nil {
+		br.unregisterSession(sessionID)
 		return nil, fmt.Errorf("cannot start browser helper: %w", err)
 	}
-	s := &browserSession{sessionID: sessionID, cmd: cmd, stdin: stdin, pending: map[int64]chan browserReply{}, stderr: stderr}
+	rootID := sessionID
+	if bm.engine.board != nil {
+		if sess, ok, err := bm.engine.board.GetAgentSession(sessionID); err == nil && ok && sess.RootSessionID != "" {
+			rootID = sess.RootSessionID
+		}
+	}
+	s := &browserSession{sessionID: sessionID, rootID: rootID, engine: bm.engine, cmd: cmd, stdin: stdin, pending: map[int64]chan browserReply{}, stderr: stderr, bridgeToken: token}
 	go s.readLoop(stdout)
 	bm.sessions[sessionID] = s
 	return s, nil
@@ -209,7 +453,9 @@ func (s *browserSession) isClosed() bool {
 
 func (s *browserSession) readLoop(stdout io.Reader) {
 	sc := bufio.NewScanner(stdout)
-	sc.Buffer(make([]byte, 0, 64*1024), 4<<20)
+	// A capture event carries at most two bounded base64 bodies (hard cap 2 MiB
+	// each) plus bounded headers; 16 MiB keeps one line comfortably in range.
+	sc.Buffer(make([]byte, 0, 64*1024), 16<<20)
 	for sc.Scan() {
 		line := strings.TrimSpace(sc.Text())
 		if line == "" {
@@ -217,6 +463,15 @@ func (s *browserSession) readLoop(stdout io.Reader) {
 		}
 		var reply browserReply
 		if err := json.Unmarshal([]byte(line), &reply); err != nil {
+			continue
+		}
+		if reply.Event == "traffic" {
+			// CDP capture events are streamed on stdout while actions are in
+			// flight. The core is the only writer and attributes them to this
+			// browser session's session/root id (never helper-supplied ids).
+			if s.engine != nil {
+				s.engine.broker.recordBrowserCapture(s.sessionID, s.rootID, reply.Capture)
+			}
 			continue
 		}
 		s.mu.Lock()
@@ -283,8 +538,11 @@ func (s *browserSession) action(ctx context.Context, payload map[string]any, tim
 	}()
 	payload["id"] = id
 	data, _ := json.Marshal(payload)
-	if _, err := s.stdin.Write(append(data, '\n')); err != nil {
-		return nil, fmt.Errorf("browser helper write failed: %w", err)
+	s.writeMu.Lock()
+	_, werr := s.stdin.Write(append(data, '\n'))
+	s.writeMu.Unlock()
+	if werr != nil {
+		return nil, fmt.Errorf("browser helper write failed: %w", werr)
 	}
 	timer := time.NewTimer(timeout)
 	defer timer.Stop()
@@ -349,6 +607,30 @@ func (b *ToolBroker) executeBrowser(ctx context.Context, call ToolCall, run blac
 		"js": in.JS, "wait_ms": in.WaitMS, "full_page": in.FullPage,
 		"timeout_ms": settings.TimeoutSeconds * 1000,
 	}
+	// Refresh the helper's egress/capture configuration per action (env carries
+	// the initial values; the bridge response carries the authoritative current
+	// policy and capture settings for every intercepted request).
+	policy := b.egressPolicy()
+	allowedHosts := policy.AllowedHosts
+	if allowedHosts == nil {
+		allowedHosts = []string{}
+	}
+	traffic := b.trafficSettings()
+	captureMaxBody := traffic.MaxBodyBytes
+	if captureMaxBody <= 0 {
+		captureMaxBody = 262144
+	}
+	if captureMaxBody > browserCaptureMaxBody {
+		captureMaxBody = browserCaptureMaxBody
+	}
+	payload["egress"] = map[string]any{
+		"allow_private": policy.AllowPrivate || policy.AllowLocalFetch,
+		"allowed_hosts": allowedHosts,
+	}
+	payload["capture"] = map[string]any{
+		"enabled":        traffic.Enabled,
+		"max_body_bytes": captureMaxBody,
+	}
 	screenshotRel := ""
 	if in.Action == "screenshot" {
 		dir := filepath.Join(workspace, "browser")
@@ -365,6 +647,9 @@ func (b *ToolBroker) executeBrowser(ctx context.Context, call ToolCall, run blac
 		}
 		if in.Action == "close" && strings.Contains(err.Error(), "closed") {
 			return ToolOutcome{Output: "browser session closed", Status: "completed"}, nil
+		}
+		if strings.Contains(err.Error(), "blocked by Cobble network policy:") {
+			return ToolOutcome{Output: err.Error(), IsError: true, ExitCode: -1, Status: "denied"}, nil
 		}
 		return fail("browser action failed: " + err.Error())
 	}

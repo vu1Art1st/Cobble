@@ -42,6 +42,10 @@ const (
 	trafficMaxForwardBytes = 32 << 20
 	trafficBodyTextLimit   = 16384
 	trafficPreviewLimit    = 512
+	// browserCaptureMaxBody hard-caps one CDP-captured request/response body so
+	// a single helper stdout event stays bounded; the effective traffic limit can
+	// be lower via traffic.max_body_bytes.
+	browserCaptureMaxBody = 2 << 20
 )
 
 // ---- CA ----
@@ -515,17 +519,11 @@ func (p *trafficProxy) handleForward(w http.ResponseWriter, req *http.Request, s
 }
 
 func (p *trafficProxy) recordBlocked(method, scheme, host, port, reason, sessionID, rootID string) {
-	settings := p.engine.broker.trafficSettings()
-	if !settings.Enabled {
-		return
-	}
-	entry := blackboard.AgentTrafficEntry{
+	_, _ = p.engine.broker.recordTrafficCapture(trafficCapture{
 		SessionID: sessionID, RootSessionID: rootID, Method: method, Scheme: scheme, Host: host, Port: port,
-		URL: scheme + "://" + host + "/", Status: http.StatusForbidden, Error: reason,
-		ReqHeadersJSON: "{}", RespHeadersJSON: "{}", ContentType: "text/plain", Redacted: true,
-	}
-	_, _ = p.engine.board.InsertAgentTraffic(entry, nil, nil, settings.MaxBodyBytes)
-	p.cleanup(settings)
+		Path: "/", URL: scheme + "://" + host + "/", Status: http.StatusForbidden, Error: reason,
+		ContentType: "text/plain", Redacted: true,
+	})
 }
 
 func (p *trafficProxy) recordExchange(req *http.Request, scheme, hostname, port string, reqBody []byte, resp *http.Response, respBody []byte, status int, errMsg string, start time.Time, sessionID, rootID string) {
@@ -533,24 +531,77 @@ func (p *trafficProxy) recordExchange(req *http.Request, scheme, hostname, port 
 }
 
 func (p *trafficProxy) recordExchangeSized(req *http.Request, scheme, hostname, port string, reqBody []byte, actualReqBytes int64, resp *http.Response, respBody []byte, actualRespBytes int64, status int, errMsg string, start time.Time, sessionID, rootID string) {
-	settings := p.engine.broker.trafficSettings()
-	if !settings.Enabled {
-		return
-	}
-	entry := blackboard.AgentTrafficEntry{
-		SessionID: sessionID, RootSessionID: rootID, Method: req.Method, Scheme: scheme, Host: hostname, Port: port,
-		Path: req.URL.RequestURI(), URL: scheme + "://" + hostname + req.URL.RequestURI(), Status: status,
-		DurationMS: time.Since(start).Milliseconds(), Error: errMsg,
-	}
 	reqHeaders := req.Header.Clone()
 	if reqHeaders == nil {
 		reqHeaders = http.Header{}
 	}
 	respHeaders := http.Header{}
-	contentType := ""
 	if resp != nil {
 		respHeaders = resp.Header.Clone()
-		contentType = resp.Header.Get("Content-Type")
+	}
+	_, _ = p.engine.broker.recordTrafficCapture(trafficCapture{
+		SessionID: sessionID, RootSessionID: rootID, Method: req.Method, Scheme: scheme, Host: hostname, Port: port,
+		Path: req.URL.RequestURI(), URL: scheme + "://" + hostname + req.URL.RequestURI(), Status: status,
+		ReqHeaders: reqHeaders, RespHeaders: respHeaders, ReqBody: reqBody, RespBody: respBody,
+		ReqBytes: actualReqBytes, RespBytes: actualRespBytes, DurationMS: time.Since(start).Milliseconds(), Error: errMsg,
+	})
+}
+
+// trafficCapture is one exchange to persist in the core traffic store. Both the
+// core egress proxy and the browser CDP capture path build this and share the
+// same redaction, body-preview, blob and retention logic.
+type trafficCapture struct {
+	SessionID     string
+	RootSessionID string
+	Method        string
+	Scheme        string
+	Host          string
+	Port          string
+	Path          string
+	URL           string
+	Status        int
+	ReqHeaders    http.Header
+	RespHeaders   http.Header
+	ReqBody       []byte
+	RespBody      []byte
+	ReqBytes      int64
+	RespBytes     int64
+	DurationMS    int64
+	Error         string
+	ContentType   string
+	Redacted      bool
+	// BodyLimit optionally lowers the configured traffic.max_body_bytes for this
+	// capture (the browser helper hard-caps its per-body capture).
+	BodyLimit int
+}
+
+// recordTrafficCapture is the single write path into the traffic store. It
+// applies the current traffic settings (enabled flag, max body, redaction,
+// query secrets, retention) identically for proxy and CDP captures.
+func (b *ToolBroker) recordTrafficCapture(c trafficCapture) (int64, error) {
+	settings := b.trafficSettings()
+	if !settings.Enabled {
+		return 0, nil
+	}
+	entry := blackboard.AgentTrafficEntry{
+		SessionID: c.SessionID, RootSessionID: c.RootSessionID, Method: c.Method, Scheme: c.Scheme, Host: c.Host, Port: c.Port,
+		Path: c.Path, URL: c.URL, Status: c.Status, DurationMS: c.DurationMS, Error: c.Error,
+	}
+	reqHeaders := http.Header{}
+	for k, vals := range c.ReqHeaders {
+		for _, v := range vals {
+			reqHeaders.Add(http.CanonicalHeaderKey(k), v)
+		}
+	}
+	respHeaders := http.Header{}
+	for k, vals := range c.RespHeaders {
+		for _, v := range vals {
+			respHeaders.Add(http.CanonicalHeaderKey(k), v)
+		}
+	}
+	contentType := c.ContentType
+	if contentType == "" {
+		contentType = respHeaders.Get("Content-Type")
 	}
 	// The capture is already bounded by the caller; keep the configured body
 	// limit for blob storage (InsertAgentTraffic truncates and flags).
@@ -558,35 +609,194 @@ func (p *trafficProxy) recordExchangeSized(req *http.Request, scheme, hostname, 
 	if maxBody <= 0 {
 		maxBody = 262144
 	}
+	if c.BodyLimit > 0 && c.BodyLimit < maxBody {
+		maxBody = c.BodyLimit
+	}
 	redact := settings.Redact
-	redactedReq := reqBody
-	redactedResp := respBody
+	redactedReq := c.ReqBody
+	redactedResp := c.RespBody
+	if c.Redacted {
+		entry.Redacted = true
+	}
 	if redact {
 		redactHeaderSet(reqHeaders, settings.RedactHeaders)
 		redactHeaderSet(respHeaders, settings.RedactHeaders)
 		entry.Redacted = true
-		redactedReq = redactBodyBytes(reqBody, reqHeaders.Get("Content-Type"), redact)
-		redactedResp = redactBodyBytes(respBody, contentType, redact)
+		redactedReq = redactBodyBytes(c.ReqBody, reqHeaders.Get("Content-Type"), redact)
+		redactedResp = redactBodyBytes(c.RespBody, contentType, redact)
 	}
-	if req.URL.RawQuery != "" {
+	if strings.Contains(c.Path, "?") || strings.Contains(c.URL, "?") {
 		entry.Path = redactQuery(entry.Path, redact)
 		entry.URL = redactQuery(entry.URL, redact)
 	}
 	reqJSON, _ := json.Marshal(headersToMap(reqHeaders))
 	respJSON, _ := json.Marshal(headersToMap(respHeaders))
 	entry.ReqHeadersJSON, entry.RespHeadersJSON = string(reqJSON), string(respJSON)
-	entry.ReqBytes, entry.RespBytes = actualReqBytes, actualRespBytes
+	entry.ReqBytes, entry.RespBytes = c.ReqBytes, c.RespBytes
 	entry.ContentType = contentType
-	entry.ReqPreview = truncateText(string(redactedReq), trafficPreviewLimit)
-	entry.RespPreview = truncateText(string(redactedResp), trafficPreviewLimit)
 	if isTextualBody(redactedReq, reqHeaders.Get("Content-Type")) {
+		entry.ReqPreview = truncateText(string(redactedReq), trafficPreviewLimit)
 		entry.ReqBodyText = truncateText(string(redactedReq), trafficBodyTextLimit)
+	} else if len(redactedReq) > 0 {
+		// Binary bodies stay in the blob (base64 via traffic_blob); never put raw
+		// bytes in text preview columns/search output.
+		entry.ReqPreview = fmt.Sprintf("[binary request body: %d bytes]", len(c.ReqBody))
 	}
 	if isTextualBody(redactedResp, contentType) {
+		entry.RespPreview = truncateText(string(redactedResp), trafficPreviewLimit)
 		entry.RespBodyText = truncateText(string(redactedResp), trafficBodyTextLimit)
+	} else if len(redactedResp) > 0 {
+		entry.RespPreview = fmt.Sprintf("[binary response body: %d bytes]", len(c.RespBody))
 	}
-	_, _ = p.engine.board.InsertAgentTraffic(entry, redactedReq, redactedResp, maxBody)
-	p.cleanup(settings)
+	id, err := b.board.InsertAgentTraffic(entry, redactedReq, redactedResp, maxBody)
+	_, _, _ = b.board.CleanupAgentTraffic(settings.RetainSeconds, settings.MaxEntries, settings.QuotaBytes)
+	return id, err
+}
+
+// browserCaptureJSON is the capture record emitted by the browser helper over
+// stdout. Bodies are base64 so binary payloads are never corrupted or logged as
+// text; the core bounds decoding and applies redaction before storing.
+type browserCaptureJSON struct {
+	Method      string            `json:"method"`
+	URL         string            `json:"url"`
+	Status      int               `json:"status"`
+	ReqHeaders  map[string]string `json:"req_headers"`
+	RespHeaders map[string]string `json:"resp_headers"`
+	ReqBodyB64  string            `json:"req_body_b64"`
+	RespBodyB64 string            `json:"resp_body_b64"`
+	ReqBytes    int64             `json:"req_bytes"`
+	RespBytes   int64             `json:"resp_bytes"`
+	DurationMS  int64             `json:"duration_ms"`
+	Error       string            `json:"error"`
+	Blocked     bool              `json:"blocked"`
+}
+
+// recordBrowserCapture parses one helper capture event and stores it under the
+// core-owned session/root attribution (never trusting helper-supplied session
+// ids). Disallowed requests are recorded as 403 blocked rows with no headers or
+// bodies, mirroring the proxy's recordBlocked semantics.
+func (b *ToolBroker) recordBrowserCapture(sessionID, rootID string, raw json.RawMessage) {
+	if len(raw) == 0 {
+		return
+	}
+	var rec browserCaptureJSON
+	if err := json.Unmarshal(raw, &rec); err != nil {
+		return
+	}
+	u, err := url.Parse(strings.TrimSpace(rec.URL))
+	if err != nil || u == nil || u.User != nil {
+		return
+	}
+	scheme := strings.ToLower(u.Scheme)
+	if scheme != "http" && scheme != "https" {
+		return
+	}
+	host := u.Hostname()
+	if host == "" || u.Host == "" {
+		return
+	}
+	port := u.Port()
+	if port == "" {
+		if scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	method := strings.ToUpper(strings.TrimSpace(rec.Method))
+	if method == "" {
+		method = http.MethodGet
+	}
+	path := u.EscapedPath()
+	if path == "" {
+		path = "/"
+	}
+	if u.RawQuery != "" {
+		path += "?" + u.RawQuery
+	}
+	fullURL := scheme + "://" + u.Host + path
+	settings := b.trafficSettings()
+	if !settings.Enabled {
+		return
+	}
+	maxBody := settings.MaxBodyBytes
+	if maxBody <= 0 {
+		maxBody = 262144
+	}
+	if maxBody > browserCaptureMaxBody {
+		maxBody = browserCaptureMaxBody
+	}
+	duration := rec.DurationMS
+	if duration < 0 {
+		duration = 0
+	}
+	if rec.Blocked {
+		reason := strings.TrimSpace(rec.Error)
+		if reason == "" {
+			reason = "blocked by Cobble network policy"
+		}
+		if !strings.HasPrefix(reason, "blocked by Cobble network policy") {
+			reason = "blocked by Cobble network policy: " + reason
+		}
+		_, _ = b.recordTrafficCapture(trafficCapture{
+			SessionID: sessionID, RootSessionID: rootID, Method: method, Scheme: scheme, Host: host, Port: port,
+			Path: path, URL: fullURL, Status: http.StatusForbidden, Error: truncateText(reason, 1000),
+			DurationMS: duration, ContentType: "text/plain", Redacted: true, BodyLimit: maxBody,
+		})
+		return
+	}
+	reqBody := decodeCaptureBody(rec.ReqBodyB64, maxBody+1)
+	respBody := decodeCaptureBody(rec.RespBodyB64, maxBody+1)
+	reqBytes := rec.ReqBytes
+	if reqBytes < int64(len(reqBody)) {
+		reqBytes = int64(len(reqBody))
+	}
+	respBytes := rec.RespBytes
+	if respBytes < int64(len(respBody)) {
+		respBytes = int64(len(respBody))
+	}
+	status := rec.Status
+	if status < 0 || status > 999 {
+		status = 0
+	}
+	_, _ = b.recordTrafficCapture(trafficCapture{
+		SessionID: sessionID, RootSessionID: rootID, Method: method, Scheme: scheme, Host: host, Port: port,
+		Path: path, URL: fullURL, Status: status,
+		ReqHeaders: headerMapToHTTP(rec.ReqHeaders), RespHeaders: headerMapToHTTP(rec.RespHeaders),
+		ReqBody: reqBody, RespBody: respBody, ReqBytes: reqBytes, RespBytes: respBytes,
+		DurationMS: duration, Error: truncateText(rec.Error, 1000), BodyLimit: maxBody,
+	})
+}
+
+func decodeCaptureBody(b64 string, limit int) []byte {
+	b64 = strings.TrimSpace(b64)
+	if b64 == "" {
+		return nil
+	}
+	if limit <= 0 {
+		limit = trafficBodyTextLimit
+	}
+	dec := base64.NewDecoder(base64.StdEncoding, strings.NewReader(b64))
+	data, err := io.ReadAll(io.LimitReader(dec, int64(limit)))
+	if err != nil {
+		return nil
+	}
+	return data
+}
+
+func headerMapToHTTP(in map[string]string) http.Header {
+	h := http.Header{}
+	for k, v := range in {
+		key := strings.TrimSpace(k)
+		if key == "" {
+			continue
+		}
+		if len(v) > 16384 {
+			v = v[:16384]
+		}
+		h.Add(http.CanonicalHeaderKey(key), v)
+	}
+	return h
 }
 
 func (p *trafficProxy) cleanup(settings TrafficSettings) {

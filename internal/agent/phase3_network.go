@@ -189,6 +189,41 @@ func (b *ToolBroker) egressPolicy() EgressPolicy {
 	return EgressPolicy{AllowPrivate: s.AllowPrivate, AllowedHosts: s.AllowedHosts, AllowLocalFetch: b.cfg.AllowLocalFetch}
 }
 
+// checkBrowserURL enforces the unified egress policy for a URL requested by the
+// browser helper's CDP Fetch interception. Chromium resolves DNS independently,
+// so the hostname is resolved here and every returned address must pass checkIP;
+// a mixed public/private DNS answer is rejected fail-closed. Policy names and
+// metadata rules stay identical to DialContext/CheckURL.
+func (p EgressPolicy) checkBrowserURL(ctx context.Context, rawURL string) error {
+	u, err := url.Parse(strings.TrimSpace(rawURL))
+	if err != nil {
+		return fmt.Errorf("invalid URL: %w", err)
+	}
+	if err := p.CheckURL(u); err != nil {
+		return err
+	}
+	host := u.Hostname()
+	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil {
+		return p.checkIP(host, ip)
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return fmt.Errorf("cannot resolve host %q: %v", host, err)
+	}
+	if len(ips) == 0 {
+		return fmt.Errorf("host %s resolved to no addresses", host)
+	}
+	for _, ipa := range ips {
+		if err := p.checkIP(host, ipa.IP); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // effectiveProxyCA returns the proxy URL and CA certificate path that tools must
 // use. When the core egress proxy is running it takes precedence; otherwise the
 // configured COBBLE_AGENT_PROXY / COBBLE_AGENT_CA_CERT values are used.
