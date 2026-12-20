@@ -493,4 +493,3 @@ def test_agent_orchestrator_rejects_invalid_planner_output_before_tools(
     assert response.status_code == 400
     assert response.json()["error"]["code"] == "agent.planner_output_invalid"
     assert count is not None and count["count"] == 0
-

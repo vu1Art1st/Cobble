@@ -106,8 +106,8 @@
 | 安全测试/红队用例（越权/CSRF/会话固定/路径/SSRF/审批/角色/密钥/日志/旧 API） | 已实现（既有+新增） | Go 工作区/题库/归档路径、网络策略/SSRF、ToolBroker 审批/角色测试；pytest 认证/限速/CSRF/Basic/旧 API 410；审计脱敏测试；未做外部渗透测试 |
 | 旧 BFF MCP/AgentProfile 写 API 移除/410 + 兼容测试清理 | 已实现 | 认证后路由前 410（`legacy.api_removed`）；旧测试删除/改清理断言；旧读取/解析保留供旧任务/报告 |
 | 旧 BFF MCP 工具评审/调用写面与旧工具页分区清理 | 已实现 | `/mcp-tools/*`、`/mcp-tool-calls` 410；`ToolsHubView` 仅 core Agent 工具；旧 `ToolsView` 不再接入导航；阶段 3 Playwright 仍通过 |
-| `legacy-agents` 只读/明确 | 已实现 | `LegacyAgentsView` 只读表+说明；阶段 4 `legacyAgentsReachable` 通过 |
-| 旧 DSH 对话/死代码/别名处置 | 部分/已收敛 | 新对话/Agents/工具入口不依赖 DSH；旧 BFF sessions/turns/DSH 仅兼容诊断保留（未删除，旧测试/页面仍需）；`agent-tools`/`agent-settings` 深链别名保留并更新到合并页；`legacy-agents` 保留只读。未彻底删除旧 BFF 任务/DSH API，属于兼容面风险，记录为后续 |
+| `legacy-agents` 只读/明确 | 已移除（Tier 1 收口补强） | 阶段 5 时只读；P5 后按用户要求移除 `legacy-agents` 路由/页面/入口（旧 AgentProfile GET 仅内部/旧报告兼容） |
+| 旧 DSH 对话/死代码/别名处置 | 已移除公开 HTTP（Tier 1 收口补强） | 旧 BFF `sessions`/`turns`/`harness`/`harness_diagnostics`/`agent_turns`/`model_aliases` HTTP 移除；`agent-tools`/`agent-settings` 别名移除；旧任务/报告内部 runner/协调器与只读兼容保留；详见 ADR-0039/phase-5-final-review §8 |
 | `legacy_mcp_migrate` 使用指引集成部署/升级文档 | 已实现 | `deploy/README.md`；命令测试通过 |
 | 旧 BFF ModelProfile 写 API 最终移除 | 未完成（兼容窗口） | 见 A 表；已 deprecated 且新路径不依赖 |
 
@@ -253,8 +253,7 @@
 4. **Frida 会话统一**：legacy 会话动作（start/spawn/spawn_template/attach/stop/session/java_smoke）未接入 core 受治理工具面，
    明确不可用（契约测试）；core 子集 frida_preflight/frida_ps 保留。属环境/迁移条件项。
 5. **LLM 裁判真实模型评估 / `accepted` 平台回执关联**：无真实模型/平台回执条件，保留既有边界；不伪造。
-6. **旧 BFF ModelProfile 写 API 只读/最终移除**：当前 deprecated 但写仍可用（兼容旧任务/报告者），新 UI/Agent 不用；
-   计划兼容窗口后移除。旧 BFF sessions/turns/DSH 诊断 API 未彻底删除（兼容旧测试/诊断），已不在新 UI 主路径。
+6. **旧 BFF 兼容面（P5 后已按用户要求清理）**：ModelProfile 写 API 已改 410 `legacy.api_removed`；旧 `sessions`/`turns`/`harness`/`harness_diagnostics`/`agent_turns`/`model_aliases` HTTP 已移除；旧任务/报告/证据/Contest Auto 所需内部读/runner 与旧 ModelProfile/AgentProfile/MCP GET 只读保留。旧 BFF Frida 控制台/旧 ToolBroker 旧任务工具仅 legacy；新 Agent 一律走 core。
 7. **完整归档恢复/跨端恢复**：未实现（Tier 2 后续）；归档只提供安全导出/证据和保留。
 8. **题库批量整库导出/跨端同步、浏览器书签/CTFd 页面脚本**：只实现 CTFd API + 单题 JSON 导出/导入；无整库批处理/书签。
 9. **浏览器流量 CDP 拦截/宿主 Chromium 管理策略**：未统一，沿用阶段 3 环境限制。
@@ -282,7 +281,7 @@
 - **部署**：BFF 仅在 TLS 反代后暴露；core 只绑本机/受信网络；认证默认启用，首次 setup 需接受条款；Basic Auth 与
   会话叠加且写仍需 CSRF；`COBBLE_AUTH_DISABLED=1` 仅显式测试/开发。详见 `deploy/README.md`。
 - **发布包**：`scripts/package_release.sh` 通过，修复 profiles/toolcheck/Ghidra/README；**P1 后改为全量工作台包**
-  （含 `control-plane/`、`frontend/` 源码与预构建 `frontend/dist`；排除 `.venv`/`data`/`node_modules`/`var`/凭据/未跟踪提示词），
+  （含 `control-plane/`、`frontend/` 源码与预构建 `frontend/dist`；排除 `.venv`/`data`/`node_modules`/`var`/凭据），
   解包后实际启动 workbench 验证；由最终提交构建，sha256 在同目录 `.sha256`（不写入 Git、不内嵌 docs）。
 
 ## 8. 遗留与 Tier 2 CTF-only 建议（不启动）
@@ -306,7 +305,7 @@ Tier 1 **功能/代码收口（条件 RC）**；正式公开发布仍需法务/�
 
 ## 10. Git/运行期
 
-- 分支 `feat/prtseek-phase5`；按层小步提交；不 push/不改远端；保留既有未跟踪 `route-audit.md` 与阶段提示词资料（不提交）。
+- 分支 `feat/prtseek-phase5`；按层小步提交；阶段 5 当时不 push/不改远端（P5 后收口补强已推送 GitHub `vu1Art1st/Cobble`，见 §12）；阶段提示词已纳入版本控制；`route-audit.md` 已清理/归档（var）。
 - 不提交 `var/`、`bin/`、`frontend/dist/`、`control-plane/data/`、`*.db`、`cobble.env`、cookies、凭据、第三方素材；发布包产物在 `dist/`（忽略/运行期，不提交）。
 - 运行期证据：`var/evidence/frontend/gate5-*.log`、`pw5*` 日志/截图、`var/evidence/agent-benchmark/bench-fake.json`、`var/evidence/frontend/package-release.log`（均忽略）。
 
@@ -317,9 +316,21 @@ Tier 1 **功能/代码收口（条件 RC）**；正式公开发布仍需法务/�
 > 独立复核报告（内部、忽略）：`var/analysis/final-tier1-audit.md`；正式补记：[`phase-5-final-review.md`](phase-5-final-review.md)。
 
 - **独立复核结论**：未发现 P0；3 个 P1 已全部修复并重新验证（发布包范围/工作台检查/hash；Models 页 `env:` 引用/`max_retries=0`/只读行；`run.finished` 终态事件顺序与持久门禁证据）。P2 未全部修复项已在 `phase-5-final-review.md` §4 登记为后续/Tier 2。
-- **P1-1**：`scripts/package_release.sh` 改为全量工作台包（`control-plane/` + `frontend/` 源码/预构建 dist；排除 `.venv`/`data`/`node_modules`/`var`/凭据/未跟踪提示词），解包后实际启动 workbench 验证（health、页面 200、未认证 401、auth status、stop）；`workbench_check` 缺前置返回非 0；由最终提交构建、sha 在 `dist/*.sha256`；`deploy/README.md`/README/发布说明同步。
+- **P1-1**：`scripts/package_release.sh` 改为全量工作台包（`control-plane/` + `frontend/` 源码/预构建 dist；排除 `.venv`/`data`/`node_modules`/`var`/凭据），解包后实际启动 workbench 验证（health、页面 200、未认证 401、auth status、stop）；`workbench_check` 缺前置返回非 0；由最终提交构建、sha 在 `dist/*.sha256`；`deploy/README.md`/README/发布说明同步。
 - **P1-2**：`CoreModelsView` 保留完整 `credential_ref`（`env:`/`secret:`），`default`/`fake` 只读，`buildModelProfilePayload` 保留引用/密钥优先级；`UpsertAgentModelProfile` 不再把 `MaxRetries=0` 改成 3；新增 `TestPhase5ModelProfileCredentialRefsAndMaxRetries` + `CoreModelsView.test.tsx`（4 tests）；Go/tsc/vitest/i18n 通过。
 - **P1-3**：`runtime.go` 终态顺序改为 `detachActive → 持久化 run.finished 审计+事件（不唤醒）→ turn/session 终态 → run 终态 → wakeSession → 自动归档`；`failRun`/`recoverStale` 同方向；有界重试 + 失败仍终态化；`requireRunFinishedPersisted` 在首次观察到 `EndedAt>0` 时验证事件已存在且恰好 1 条；目标测试 `-count=20`、`internal/agent` 多次全量通过。
 - **真实模型**：无凭据时真实模式 exit 2；配置真实模型（`deepseek-v4.1-flash`，OpenAI-compatible）后完成 6 题：正向 5/5、负对照不伪造、0 false completion、98 工具调用/16 探索性失败、1.07M tokens/cache_read 400k、198.3s；修复基准的隔离 fixture 自动放行审批、事件增量分页、结构性 `evidence_ok`（不要求 0 失败、不宣称语义 flag 关联）；4h/真实比赛/多 Agent/取消/成本仍 pending。
 - **最终门禁/包**：`scripts/ci_gate.sh` 在最终提交上重跑并记录 `CI_GATE_OK`（`var/evidence/frontend/ci-gate-final.log`）；`scripts/package_release.sh` 全量工作台包实际构建/解包/工作台验证通过；构建提交/hash 以最终答复与 `dist/*.sha256` 为准；Docker/systemd/远端 CI 未验证项如实保留。
 - **收口口径**：Tier 1 功能/代码收口 + 条件 RC；正式公开发布仍需法务/负责人签核或明确接受条件项，以及负责人接受 §5/`phase-5-final-review.md` 的已登记条件。
+
+---
+
+## 12. P5 后 Tier 1 收口补强（2026-12-20 后续；ADR-0039）
+
+> 完整验收与 Tier 2 建议见 [`phase-5-final-review.md`](phase-5-final-review.md) §8；决策见 [`ADR-0039`](../../decisions/0039-tier1-closeout-addendum.md)；发布说明见 [`PHASE5_TIER1_RELEASE_NOTES.md`](../../PHASE5_TIER1_RELEASE_NOTES.md)。
+
+- **所有者接受 conditional release**：Tier 1 条件收口（Conditional Release RC2）；法务签核 pending、Docker/systemd 不验证、真实 4h/真实比赛/多 Agent/取消/成本登记后续。
+- **补强完成**：Frida 会话统一到 core（真实设备 pending）；LLM 裁判真实评估（11/14 → 14/14）；`accepted` 宿主平台回执（fake/台账测试；真实在线平台 pending）；浏览器 CDP 拦截/录制（真实 Chromium 本地通过；WS/worker/大 body 受限）；v2 归档恢复（新会话 + 安全解包 + UI 恢复按钮）；03a 像素/动效/A11y 收尾（UI parity 20 项 + 29 截图，非目标/仍缺项见矩阵）；旧 BFF ModelProfile 写/旧 sessions/turns/DSH 诊断/agent_turns HTTP 移除（旧任务读/内部 runner/只读兼容保留）；docs/var 规范与旧文档清理；阶段提示词入库。
+- **GitHub/CI**：仓库 [`vu1Art1st/Cobble`](https://github.com/vu1Art1st/Cobble)（`main`）；完整 vendor 跟踪；Go/worker/control-plane/frontend/compliance jobs 全绿；Playwright self-hosted 可选（远端 skipped，本地 phase1–5 + UI parity 全通过）。
+- **最终验证**：远端 Actions 全绿；本地 `ci_gate.sh` `CI_GATE_OK`；真实模型 6 题复跑 5/5 正向、负对照不伪造、0 false completion、98 工具调用/16 失败、1.07M tokens、198.3s；全量工作台包由最终提交构建并解包验证；Playwright phase2/phase4 本轮全新 workbench 实跑通过；旧核心-only 包清理。
+- **Tier 2 建议**：可启动 P6a–P6d 规划/低风险基础工作；先做 1–2 周 Gate 补强（真实 4h/多 Agent/取消/成本、真实比赛或 ≥10 题基准、真实 Frida/平台闭环、Docker/systemd（如需）、目标环境 Playwright/视觉、法务签核记录），再规模化 P6c 自动化/多用户。

@@ -21,7 +21,7 @@
 - `docs/WORKBENCH_FRONTEND.md`：前端工作台的本地验证步骤与已验收结论。
 - `docs/WORKBENCH_API_CONTRACT.md`：工作台 HTTP/SSE 契约（含 Phase 2/3/4/5 增量与验收测试索引）。
 - `docs/PLATFORM_CONTRACT.md`：Cobble 与比赛平台之间的稳定契约。
-- `docs/decisions/README.md`：架构决策记录索引（ADR-0000..0038；已接受的 ADR 不改写，新决策走新 ADR）。
+- `docs/decisions/README.md`：架构决策记录索引（ADR-0000..0039；已接受的 ADR 不改写，新决策走新 ADR）。
 - `docs/decisions/0031-dual-graph-boundary-and-single-writer.md`：双图边界与单写者（图事实只由 core 写，BFF `task_intents` 不是图事实）。
 - `docs/decisions/0032-naming-unification-and-compat-window.md`：Cairn→Cobble 命名统一与兼容窗口（旧 env/旧库/旧 profile 保留并告警）。
 - `docs/decisions/0033-dsh-reuse-boundary.md`：DSH 复用边界（不迁基座、不 fork、只读会话镜像）。
@@ -30,6 +30,7 @@
 - `docs/decisions/0036-ctf-tool-platform-and-policy.md`：阶段 3 工具平台/流量/自定义/技能/MCP/浏览器/PTY/设备适配、统一策略与审批（schema v19）。
 - `docs/decisions/0037-phase4-auth-ia-role-versions-workspace-library.md`：阶段 4 BFF 安全域/认证、统一 IA、core 角色版本/Workspace/题库（schema v20）。
 - `docs/decisions/0038-phase5-model-resilience-tier1-closeout.md`：阶段 5 模型韧性、schema v21 与 Tier 1 收口。
+- `docs/decisions/0039-tier1-closeout-addendum.md`：Tier 1 收口补强——conditional release、旧 BFF 兼容面移除、Frida 会话统一、LLM 裁判真实评估、`accepted` 平台回执、浏览器 CDP 拦截/录制、v2 归档恢复、03a 细节、docs/var 规范与 GitHub CI。
 
 ### 阶段提示词、状态与最终复核
 

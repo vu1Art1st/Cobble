@@ -23,8 +23,8 @@
 
 ### P1-1 发布包范围/工作台检查/hash
 
-- 修复：`scripts/package_release.sh` 打包 `control-plane/` 与 `frontend/`（含预构建 `frontend/dist/`），排除 `.venv`/`data`/`var`/缓存/`node_modules`/`cobble.env`/未跟踪阶段提示词；manifest 增加工作台必需文件与敏感/依赖目录守卫；在解包目录实际执行 `start.sh workbench --no-build` 并验证 `/api/v1/health`、页面 HTTP 200、未认证 `/api/v1/agent/*` 401、`/api/v1/auth/status`，再 `stop` 清理；`workbench_check` 在前置缺失时返回非 0，不再把缺失当“检查通过”；`runtime_check` 如实说明经 `uv run` 启动。
-- 构建/hash：发布包由**最终提交**构建；归档名含 `git rev-parse --short=12 HEAD`；sha256 写同目录 `.sha256`（发布附件，不提交；`phase-5.md`/发布说明不内嵌固定 hash）。阶段提示词 `docs/prtseek-replication/prompts/phase-{3,4,5}.md`（未跟踪内部资料）不进入包，保证包内容与提交对应。
+- 修复：`scripts/package_release.sh` 打包 `control-plane/` 与 `frontend/`（含预构建 `frontend/dist/`），排除 `.venv`/`data`/`var`/缓存/`node_modules`/`cobble.env`；manifest 增加工作台必需文件与敏感/依赖目录守卫；在解包目录实际执行 `start.sh workbench --no-build` 并验证 `/api/v1/health`、页面 HTTP 200、未认证 `/api/v1/agent/*` 401、`/api/v1/auth/status`，再 `stop` 清理；`workbench_check` 在前置缺失时返回非 0，不再把缺失当“检查通过”；`runtime_check` 如实说明经 `uv run` 启动。
+- 构建/hash：发布包由**最终提交**构建；归档名含 `git rev-parse --short=12 HEAD`；sha256 写同目录 `.sha256`（发布附件，不提交；`phase-5.md`/发布说明不内嵌固定 hash）。阶段提示词已纳入版本控制并随 docs 进入包，包内容与提交对应。
 - 文档：`deploy/README.md` §6、`README.md`、`phase-5.md`、发布说明已按全量工作台包与 `uv` 前置更新；Docker 仍只构建 Contest Auto core 镜像（未构建验证，继续记录）。
 - 验证：见 §6 最终门禁 + 发布包日志（`var/evidence/frontend/` 忽略）。旧的核心-only 包从 `dist/` 清理，避免误发。
 
@@ -58,8 +58,8 @@
 | Docker 镜像/systemd 实机 | **未验证** | Dockerfile 仍只构建 Contest Auto core；native 全量工作台包已验证 |
 | prtseek 实机参考截图 | **未生成** | 无构建/C 环境、不下载第三方素材；保留 `var/evidence/prtseek-reference/NOTE.md` + 03a/计算样式断言 + Cobble 实机截图 |
 | 03a 全部像素/动效/键盘/A11y 细节 | **部分** | 关键主题/布局/响应式/触控/焦点/reduced-motion/认证/管理/工作区等回归通过；未逐条全量 |
-| Frida 会话统一 / LLM 裁判真实评估 / `accepted` 平台回执 / 浏览器 CDP / 完整归档恢复 | **未完成/条件项** | 已如实记录；core 仅 Frida 子集、`accepted` 保持不替代 flag grounding/平台提交 |
-| 旧 BFF ModelProfile 写 API 只读/移除 | **兼容窗口** | 已 deprecated，仍可写；新路径不使用；迁移命令提供 |
+| Frida 会话统一 / LLM 裁判真实评估 / `accepted` 平台回执 / 浏览器 CDP / 完整归档恢复 | **P5 后已补（见 §8）** | Frida 统一到 core（真实设备 pending）；LLM 裁判真实评估完成；`accepted` 宿主平台回执；CDP 拦截/录制；v2 归档恢复；真实在线平台/设备/WS 等条件项如实记录 |
+| 旧 BFF ModelProfile 写 API 只读/移除 | **P5 后已移除写（见 §8）** | 写 API→410；只读 GET 保留旧任务/报告兼容；迁移命令保留 |
 
 ## 6. 最终验证记录
 
@@ -67,10 +67,59 @@
 - P1 修复验证：Go `internal/agent`/`internal/blackboard` 通过；前端 `tsc`、`vitest` 15 files/74 tests、`i18n` 通过；目标事件测试 `-count=20` 通过。
 - 最终 `ci_gate.sh`：见 `var/evidence/frontend/ci-gate-final.log` 末行 `CI_GATE_OK`（本次收口重跑；Go vet/test、worker、control-plane 381、mypy、frontend tsc/vitest/build、i18n、licenses bash+zsh、start.sh build/status、toolcheck、m0）。
 - 全量工作台发布包：`scripts/package_release.sh` 从最终提交构建；解包后 `start.sh check`、mock/worker、全量工作台（health/页面 200/未认证 401/auth status/stop）验证通过；归档与 `.sha256` 见 `dist/`；构建提交/hash 以最终答复与 `dist/*.sha256` 为准（不写入 Git）。
-- 说明：本次收口未重新跑全部 Playwright（阶段 5 报告记录 phase1–4 + phase5 通过；本次改动涉及 Models 页只读/选择逻辑与运行终态，建议发布前在目标环境补跑 `playwright-agent-phase5.mjs` 与视觉回归；`ci_gate.sh` 的 Playwright 为可选 self-hosted job）。
+- 说明：P5 后补强阶段已实跑 Playwright：phase1–5 全部通过（phase2/phase4 于全新临时 workbench；UI 组 phase1/3/5 + `playwright-ui-parity.mjs` 20 项）；`ci_gate.sh` 的 Playwright 为可选 self-hosted job，远端 skipped、本地 Chromium 回归见 §8。
 
 ## 7. 收口结论（建议口径）
 
 > **Tier 1 功能/代码收口完成，P1 复核项已修复，真实模型 6 题基准通过，全量工作台 RC 包已验证；可作为“条件 RC”交付。正式公开发布仍需：法务/负责人签核（或明确接受 conditional release）、负责人接受 §4/§5 的已登记条件项，并在目标环境完成远端 CI/Playwright/镜像等发布验证。**
 
 后续：不再生成阶段 6 提示词；Tier 2 按 P6a–P6d 另立 ADR/提示词，并先过 Gate G6。
+
+---
+
+## 8. Tier 1 收口补强与最终验收（2026-12-20 后续）
+
+> 决策记录：[`ADR-0039`](../../decisions/0039-tier1-closeout-addendum.md)；发布说明：[`PHASE5_TIER1_RELEASE_NOTES.md`](../../PHASE5_TIER1_RELEASE_NOTES.md)。
+
+### 8.1 所有者验收与范围
+
+- 所有者于 2026-12-20 **明确接受 conditional release**；法务/负责人《使用条款》签核仍 pending（不宣称已批准）。
+- 所有者要求继续完成并已交付：Frida 会话统一、LLM 裁判真实评估、`accepted` 平台回执、浏览器 CDP 拦截、完整归档恢复、03a 像素/动效/A11y 细节；移除旧 BFF ModelProfile 写 API 与旧 BFF sessions/turns/DSH 诊断/agent_turns HTTP；规范 AGENTS 对 docs/var 等目录使用并清理无用文档；`gh` 创建 GitHub 仓库并实测远端 Actions。
+- 不阻塞本轮（已登记/接受）：Docker 镜像/systemd 不验证；真实 4h/真实比赛/多 Agent/取消恢复/真实成本基准**登记为后续实现**；真实 Android/Frida 设备、真实在线平台 accepted 闭环、prtseek 实机参考截图、03a 非目标/仍缺项如实记录。
+
+### 8.2 补强结果（实现/证据/限制）
+
+| 项 | 结果 | 证据/限制 |
+|---|---|---|
+| Frida 会话统一 | **已实现**（core `phase6_frida.go`：start/spawn/spawn_template/attach/stop/session/java_smoke；ToolBroker/审批/审计/证据/t 观察/清理；fake runner/CLI 测试） | 真实设备/adb/frida pending；`frida_start` 需 `COBBLE_FRIDA_SERVER`；旧 BFF Frida/旧 ToolBroker 仅 legacy 兼容 |
+| LLM 裁判真实评估 | **已完成**：共享产品 prompt/解析/快照/超时；14 题真实模型 baseline 11/14 → prompt-v2 14/14（ask 14.3%，0 errors，tokens 6394/356，wall 4.9s） | 原始结果 `var/evidence/llm-judge/`；默认关闭；评估不进 `go test`；长期质量/更多模型后续 |
+| `accepted` 平台回执 | **已实现**：受治理只读 `platform_acceptance`（仅平台配置可见、不 SubmitFlag）；台账 accepted + `ChallengeDetail.already_solved` 校验后发 `acc-<tool_run_id>` 回执；`report_outcome(accepted)` 仅接受该宿主回执并复核 | 未绑定“本会话目标题”；真实在线平台未验证（fake platform + mock + 台账测试）；平台未配置/不可达 fail-closed |
+| 浏览器 CDP | **已实现**：CDP Fetch 拦截子请求 + Network 捕获；loopback+per-session token bridge；统一 EgressPolicy（DNS+逐 IP）；traffic 脱敏/截断/blob；宿主 Chromium 管理策略下本地真实 Chromium 测试通过 | 仅 page HTTP(S)；WS/Service Worker/图片 body/超大 body 受限；SSE 在 loadingFinished 落库；blocked redirect open 返回 denied |
+| 完整归档恢复 | **已实现**：v2 归档（messages/events/tool-runs/turns/usage/outcome/research/文件）；安全校验/解包后恢复为**新会话**；不重放 turns/tool-runs/usage；v1 兼容；AgentChatView 归档面板新增恢复按钮 | 内部 transcript 私有状态/历史模型上下文不恢复；v1 无 transcript；Outcome 历史证据编号只读审计 |
+| 03a 像素/动效/A11y | **已补齐**：状态字典/missionBar/概览/转录分组（轮次、答案分段、含推理）/工具块/审批卡详情/rail/Composer/加载更早+锚点/文件/btw/Markdown、A11y（skip link、焦点圈定/Esc、Ctrl/Cmd+B、对比度 ink、44px/16px/85svh、reduced-motion）、主题令牌/卡片表面 | `playwright-ui-parity.mjs` 20 项 + 29 截图；完整矩阵 `var/evidence/frontend/ui-parity/03a-closing-matrix.md`（忽略）。仍缺/非目标：wrapup/trigger/自定义 Agent/触发行/Contest 书签、聊天内思考强度/配置引导、rail 最近 8 条与递归后代、审批 audit/model_input/correlation、反向分页游标、WorkbenchShell/RolesView/Settings 内部分弹窗焦点圈定；prtseek 缺陷不照抄 |
+| 旧 BFF 移除 | **已实现**：ModelProfile 写→410；`sessions`/`turns`/`harness`/`harness_diagnostics`/`agent_turns`/`model_aliases` HTTP 移除；旧组件/死页/`legacy-agents`/`models-legacy-bff`/`agent-tools`/`agent-settings` 移除；6 个历史 Playwright 集成脚本删除；phase1–5 更新 | 旧任务/报告/证据/Contest Auto 所需内部读/runner 保留；旧 ModelProfile/AgentProfile/MCP GET 只读；旧 BFF Frida/旧工具仅 legacy；旧任务页部分会话列显示“未上报”（无 500/死链） |
+| docs/var 规范与清理 | **已实现**：AGENTS §2/§3/§4/§7/§9；旧文档归档 `var/archive/docs/2026-12-docs-cleanup/` + `docs/migration/2026-12-docs-cleanup/README.md`；`docs/README.md` 重排；阶段提示词纳入 Git；`route-audit.md` 清理 | 历史 ADR 不改写；`docs/` 83 文件；旧文档引用修正；`var/` 不引用为产品文档 |
+| GitHub/远端 CI | **已创建并实测**：`vu1Art1st/Cobble`（`main`）；完整 `vendor/` 跟踪；CI 构建 core；Go/worker/control-plane/frontend/compliance 全绿；Playwright self-hosted 可选（远端 skipped，本地回归覆盖） | 仓库最终公开（条件发布）；Docker/systemd 未验证；不提交 var/密钥/构建产物 |
+
+### 8.3 最终验证（本轮实测）
+
+- **远端 Actions**：最终提交上 CI 全绿（Go vet/test、worker、control-plane pytest/mypy、frontend、compliance）；Playwright self-hosted job skipped（`vars.CI_ENABLE_PLAYWRIGHT` 未启用）；本地 Chromium 回归见下。
+- **本地门禁**：`scripts/ci_gate.sh` 在最终提交上 `CI_GATE_OK`（日志 `var/evidence/frontend/ci-gate-final.log`）；Go/worker/control-plane/frontend/i18n/licenses/start build/status/toolcheck/m0。
+- **真实模型基准**：最终代码复跑 `benchmarks/agent/run_bench.py --mode real`：正向 **5/5**、负对照不伪造、0 false completion、83 工具调用/11 探索性失败、916,539 tokens/cache_read 190,592、185.2s；首轮 98 工具调用/16 失败、1.07M tokens、198.3s（`deepseek-v4.1-flash`）；4h/真实比赛/多 Agent/取消/成本仍登记后续。
+- **Playwright**：phase1–5 全部通过（本轮全新临时 workbench 实跑 phase2/phase4；UI 组实跑 phase1/3/5 + `playwright-ui-parity.mjs` 20 项）；`pageErrors=[]`、`failingResponses=[]`、`legacyRequests=[]`。
+- **发布包**：全量工作台包由最终提交构建；解包后 `start.sh check`、工具链、mock/worker、工作台启动（health/页面 200/未认证 401/auth status/stop）通过；sha256 见 `dist/<archive>.sha256`；旧核心-only 包已清理。
+
+### 8.4 收口结论与 Tier 2 建议
+
+**Tier 1 收口核实结论**：
+
+- **功能/代码收口完成**；P1 复核项、用户要求的补强/清理/旧 API 移除/docs 规范/GitHub CI 均已落地并有真实测试/证据；条件发布已获所有者明确接受。
+- **可宣布**：**Tier 1 条件收口（Conditional Release RC2）**；不再使用“全绿/无条件发布”表述。
+- **正式公开发布前仍需/已登记**：法务/负责人签核记录；真实 4h/真实比赛/多 Agent/取消恢复/成本基准（Tier 2 Gate 补强）；真实 Frida 设备与真实在线平台 accepted 闭环；Docker/systemd（如发布范围包含）；目标环境/更多浏览器视觉回归；03a 非目标与 P2 项按后续/Tier2 处理。
+
+**是否进入 Tier 2 的建议**：
+
+- **建议：可以启动 Tier 2（CTF-only P6a–P6d）的规划、设计与低风险基础工作；不建议在无真实长跑数据前直接规模化 P6c 自动化/多用户。**
+- 理由：Tier 1 功能与工程条件已闭合、条件发布已接受、真实模型 6 题与远端 CI 通过、旧兼容面已清理、文档/目录规范完成；但 07 的 Gate G6 仍要求“真实比赛/训练≥2 次或≥10 题基准 + 无 P0 + 用户确认”，而真实 4h/真实比赛/多 Agent/取消/成本已按用户要求登记后续、尚未实测；法务签核仍 pending。
+- 建议 Tier 2 第一阶段（1–2 周）先做 Gate 补强：① 真实 4h/多 Agent/取消恢复/成本基准；② 真实比赛或 ≥10 题公开/本地题基准；③ 真实 Android/Frida + 真实在线平台 accepted 闭环；④ Docker/systemd（如需要）与目标环境 Playwright/视觉回归；⑤ 法务签核记录。Gate 记录通过后再展开 P6a–P6d（P6a 运维/可观测、P6b 知识与交付、P6c 自动化与规模、P6d 工具深度），并另立 ADR/提示词。
+- 当前应避免：在未补齐真实长跑/比赛数据前直接做调度/触发器/多用户/战队（P6c）；继续保留旧 BFF/DSH 兼容面作为长期架构；以 fake/合成基准替代真实能力声明。

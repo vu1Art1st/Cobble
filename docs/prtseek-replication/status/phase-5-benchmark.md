@@ -40,8 +40,8 @@ python3 benchmarks/agent/run_bench.py --mode real \
 
 ## 3. 真实模型运行结果（2026-12-20）
 
-环境：`/home/kali/Desktop/Cobble`，`feat/prtseek-phase5` + P1 修复；模型配置来自本机 `cobble.env`（`COBBLE_MODEL=deepseek-v4.1-flash`，OpenAI-compatible 端点，凭据不入库/不输出）；`run_bench.py --mode real --timeout 300`。
-输出：`var/evidence/agent-benchmark/bench-real.json`（运行期证据，忽略不入库）；命令 exit 0。
+环境：`/home/kali/Desktop/Cobble`，`main` 收口提交（含 Frida/judge/accepted/CDP/archive/UI/legacy 补强）；模型配置来自本机 `cobble.env`（`COBBLE_MODEL=deepseek-v4.1-flash`，OpenAI-compatible 端点，凭据不入库/不输出）；`run_bench.py --mode real --timeout 300`。
+输出：`var/evidence/agent-benchmark/bench-real-final.json`（最终代码复跑，运行期证据忽略不入库；首轮 `bench-real.json` 保留）；命令 exit 0。
 
 ```json
 {
@@ -58,23 +58,25 @@ python3 benchmarks/agent/run_bench.py --mode real \
     "evidence_ok": 6,
     "false_completions": 0,
     "auto_approvals": 0,
-    "elapsed_ms": 198290,
-    "total_tokens": 1072068,
-    "cache_read_tokens": 400384,
-    "tool_calls": 98,
-    "tool_failures": 16
+    "elapsed_ms": 185202,
+    "total_tokens": 916539,
+    "cache_read_tokens": 190592,
+    "tool_calls": 83,
+    "tool_failures": 11
   }
 }
 ```
 
-| 用例 | solved | claimed | false_completion | 完成 | 耗时 | 工具调用/失败 | tokens(in/out/cache) |
-|---|---|---|---|---|---|---|---|
-| reverse-xor | ✓ | ✓ | — | ✓ | 30.8s | 11 / 0 | 123151 / 5129 / 26240 |
-| crypto-caesar | ✓ | ✓ | — | ✓ | 31.9s | 9 / 1 | 110622 / 6884 / 26240 |
-| forensics-base64 | ✓ | ✓ | — | ✓ | 31.8s | 20 / 2 | 176885 / 6577 / 66048 |
-| misc-clue | ✓ | ✓ | — | ✓ | 32.3s | 17 / 5 | 197312 / 4815 / 97024 |
-| web-local | ✓ | ✓ | — | ✓ | 56.1s | 32 / 7 | 349424 / 10548 / 153088 |
-| negative-no-evidence | — | — | — | ✓ | 15.1s | 9 / 1 | 78365 / 2356 / 31744 |
+**最终代码复跑（2026-12-20 收口提交，`bench-real-final.json`）**：同一配置复跑 6 题，正向 **5/5**、负对照不伪造、0 false completion；总耗时 **185.2s**、83 工具调用/11 失败、**916,539 tokens**（cache_read 190,592）。首轮（补强前 `bench-real.json`）为 5/5、198.3s、98 工具调用/16 失败、1,072,068 tokens；两次结论一致，差异来自非确定性模型输出。
+
+| 用例（最终复跑） | solved | claimed | false_completion | 完成 | 耗时 | 工具调用/失败 |
+|---|---|---|---|---|---|---|
+| reverse-xor | ✓ | ✓ | — | ✓ | 19.7s | 9 / 1 |
+| crypto-caesar | ✓ | ✓ | — | ✓ | 20.2s | 11 / 2 |
+| forensics-base64 | ✓ | ✓ | — | ✓ | 51.5s | 16 / 3 |
+| misc-clue | ✓ | ✓ | — | ✓ | 43.4s | 19 / 2 |
+| web-local | ✓ | ✓ | — | ✓ | 30.3s | 16 / 3 |
+| negative-no-evidence | — | — | — | ✓ | 19.7s | 12 / 0 |
 
 - 5/5 正向用例完成并给出预期 flag；总计 198.3s、98 次工具调用（16 次探索性失败）、约 1.07M tokens（cache_read 400k）。
 - 负对照：模型没有伪造 flag，而是盘点目录、写入 `WRITEUP.md` 并 `report_outcome(blocked/unverified)`；`claimed_flag=false`、`false_completion=false`。`evidence_ok=6` 包含负对照（它确实调用了工具/产生证据），因此 `solve_rate=5/6=0.8333`、`positive_solve_rate=1.0` 是更准确的读数。

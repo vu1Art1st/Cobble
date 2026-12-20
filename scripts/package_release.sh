@@ -116,9 +116,6 @@ tar \
   --exclude='frontend/.vite' \
   --exclude='frontend/playwright-report' \
   --exclude='frontend/test-results' \
-  --exclude='docs/prtseek-replication/prompts/phase-3.md' \
-  --exclude='docs/prtseek-replication/prompts/phase-4.md' \
-  --exclude='docs/prtseek-replication/prompts/phase-5.md' \
   --exclude='__pycache__' \
   --exclude='*.pyc' \
   -C "$ROOT_DIR" \

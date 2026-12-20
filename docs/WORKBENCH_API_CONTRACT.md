@@ -5,6 +5,8 @@
 > except where §4.4 corrected a route that never existed)
 > Scope: Cobble core domain services and the migration-period Workbench BFF
 > Related: `ARCHITECTURE_REALIGNMENT.md`, ADR-0029, `PLATFORM_CONTRACT.md`
+>
+> **Tier 1 收口补强（2026-12-20，ADR-0039）**：以下历史章节中关于旧 BFF 写接口/旧会话诊断 API 的记录已过时——`ModelProfile` 写 API 现为 410 `legacy.api_removed`；`/api/v1/sessions/{id}`（GET/PATCH）、`/api/v1/tasks/{id}/turns`、`/api/v1/turns/*`、`/api/v1/harness/*`、`/api/v1/models/*` 别名、checkpoint/wrap-up 等旧 DSH/session/turn HTTP 已移除（404/410）；旧任务/报告/证据/Contest Auto 所需内部读取、旧 ModelProfile/AgentProfile/MCP GET 只读与 `/orchestrate`/reports runner 保留。当前 API 口径以 `docs/prtseek-replication/status/phase-5-final-review.md` §8、ADR-0039 与 `deploy/README.md` 为准；历史章节保留作迁移记录。
 
 ## 1. Purpose and authority
 
@@ -1364,7 +1366,7 @@ State machine (`pending` is the only entry state):
 
 ```
 pending ──approve──▶ approved ──rediscovery with a new schema_sha256──▶ pending
-   │                                                                      
+   │
    └──reject(reason required)──▶ rejected ──rediscovery with a new schema──▶ pending
 ```
 

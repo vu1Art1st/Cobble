@@ -9,6 +9,8 @@ Screens use `src/lib/workbench-api.ts`; resource adapters live under
 The fixed navigation has **12 routes**: Overview, Conversations, Tasks,
 Challenges, Graph, Reports, Evidence, Tools, Models, MCP, Agents, Settings.
 
+> **Tier 1 收口补强（2026-12-20，ADR-0039）**：当前 IA/回归口径已更新——`legacy-agents`、`agent-tools`、`agent-settings` 路由/别名及旧 `ConversationsView`/`ConfigurationViews`/`LegacyAgentsView` 已移除；`playwright-workbench.mjs`、`playwright-phase{2..5}-integration.mjs`、`playwright-remote-integration.mjs` 已删除；当前 E2E 为 `frontend/playwright-agent-phase{1..5}.mjs` 与 `frontend/playwright-ui-parity.mjs`（真实认证/临时 workbench 运行方式见 `docs/prtseek-replication/status/phase-5-final-review.md` §8 与 `var/evidence/frontend/ui-parity/03a-closing-matrix.md`）；`COBBLE_MASTER_KEY` 在 authless 测试中需设置才能验证 secret 写入；新增 `--primary-ink/--ring-ink/--ok-ink/--danger-ink` 令牌、`AppA11y`/`useModalFocus`/`agent-status`。以下历史章节保留作迁移记录。
+
 ## Runtime boundary
 
 - Default mode is remote HTTP at `/api/v1/workbench`. `VITE_WORKBENCH_API_BASE_URL` optionally supplies an origin.
