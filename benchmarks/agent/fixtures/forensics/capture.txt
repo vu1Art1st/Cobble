@@ -1,0 +1,4 @@
+Captured metadata (synthetic):
+host=synthetic-lab
+note=base64 payload follows
+payload=ZmxhZ3tmb3JlbnNpY3NfYmFzZTY0X2xheWVyc30=

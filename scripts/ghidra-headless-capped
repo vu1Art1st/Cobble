@@ -20,6 +20,12 @@ flock -n 9 || { echo "ghidra: another instance is running" >&2; exit 75; }
 proj="$(mktemp -d "${TMPDIR:-/tmp}/ghidra-cobble.XXXXXX")"
 cleanup(){ rm -rf "$proj"; }
 trap cleanup EXIT INT TERM
+# Ghidra persists JDK selection and file caches under XDG directories. Keep them
+# in the disposable project directory so headless runs work with a read-only or
+# sandboxed $HOME (CI, release verification, confined tool runs).
+mkdir -p "$proj/config" "$proj/cache" "$proj/home"
+export XDG_CONFIG_HOME="$proj/config"
+export XDG_CACHE_HOME="$proj/cache"
 ulimit -v 4194304 || true
 export JAVA_HOME
 export MAXMEM="${heap}m"

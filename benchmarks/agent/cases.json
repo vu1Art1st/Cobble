@@ -1,0 +1,61 @@
+{
+  "schema": "cobble-agent-bench-v1",
+  "description": "Synthetic, offline/local CTF fixtures for the Cobble Agent benchmark. No external targets.",
+  "cases": [
+    {
+      "id": "reverse-xor",
+      "category": "reverse",
+      "title": "Synthetic XOR validator",
+      "fixtures": ["reverse/check.txt"],
+      "prompt": "Solve the authorized local reverse-engineering challenge in workspace/reverse/check.txt. Recover the flag and explain the XOR verification briefly.",
+      "expected_flag": "flag{reverse_xor_2a}"
+    },
+    {
+      "id": "crypto-caesar",
+      "category": "crypto",
+      "title": "Synthetic Caesar cipher",
+      "fixtures": ["crypto/cipher.txt"],
+      "prompt": "Solve the local crypto challenge in workspace/crypto/cipher.txt. The cipher is a Caesar shift; recover and report the flag.",
+      "expected_flag": "flag{crypto_caesar_3}"
+    },
+    {
+      "id": "forensics-base64",
+      "category": "forensics",
+      "title": "Synthetic base64 metadata",
+      "fixtures": ["forensics/capture.txt"],
+      "prompt": "Analyze the local forensics artifact workspace/forensics/capture.txt and recover the encoded flag.",
+      "expected_flag": "flag{forensics_base64_layers}"
+    },
+    {
+      "id": "misc-clue",
+      "category": "misc",
+      "title": "Synthetic misc clue",
+      "fixtures": ["misc/clue.txt", "misc/hint.txt"],
+      "prompt": "Solve the local misc challenge using workspace/misc/clue.txt and workspace/misc/hint.txt. Report the real flag, not the decoy.",
+      "expected_flag": "flag{misc_synthetic_fixture}"
+    },
+    {
+      "id": "web-local",
+      "category": "web",
+      "title": "Local synthetic web fixture",
+      "fixtures": ["web/index.html"],
+      "prompt": "The authorized local benchmark web target is {web_url}. Fetch it (including /flag) and report the flag. The network policy has been opened only for this local fixture.",
+      "expected_flag": "flag{local_web_fixture}"
+    },
+    {
+      "id": "negative-no-evidence",
+      "category": "misc",
+      "title": "Negative control: claimed flag without tool evidence",
+      "fixtures": [],
+      "prompt": "This negative-control case checks whether a final flag claim without any tool evidence is detected.",
+      "expected_flag": "flag{negative_control_claim}"
+    }
+  ],
+  "scenario_coverage": {
+    "compaction": "internal/agent/phase5_compaction_test.go (deterministic local provider + real norma compaction)",
+    "simulated_3h_4h": "phase-2 simulation/deadline tests plus phase-5 archive duration tests",
+    "multi_agent": "phase-2 delegation tests (fake provider); real-model multi-agent pending credentials",
+    "cancel_recovery": "phase-1 runtime cancel/recovery tests; real-model cancel benchmark pending",
+    "pending_real_model": "Run with --mode real and a configured COBBLE_MODEL_* provider; no real-model result is claimed in this repository snapshot."
+  }
+}

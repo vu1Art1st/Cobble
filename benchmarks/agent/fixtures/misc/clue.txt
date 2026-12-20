@@ -1,0 +1,2 @@
+Synthetic misc task:
+The local file workspace/hint.txt contains the flag in clear text among decoys.

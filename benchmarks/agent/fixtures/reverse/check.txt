@@ -1,0 +1,5 @@
+# Synthetic reverse fixture (authorized local benchmark)
+# The validator XORs each byte with 0x2a and compares to:
+# 4c464b4d51584f5c4f58594f7552455875184b57
+def check(data: bytes) -> bool:
+    return data == bytes.fromhex("4c464b4d51584f5c4f58594f7552455875184b57")

@@ -68,6 +68,7 @@ package_paths=(
   deploy
   docs
   internal
+  profiles
   scripts
   skills
   testing
@@ -105,6 +106,7 @@ tar -tzf "$ARCHIVE" > "$manifest"
 for required in \
   Cobble/AGENTS.md \
   Cobble/bin/cobble \
+  Cobble/profiles/contest.yaml \
   Cobble/start.sh \
   Cobble/worker/main.py \
   Cobble/tools/bin/python \

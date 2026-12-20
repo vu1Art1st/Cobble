@@ -1,0 +1,104 @@
+name: CI
+
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  go:
+    name: Go vet and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - name: Vet
+        run: go vet ./...
+        env:
+          GOFLAGS: -mod=vendor
+          GOPROXY: "off"
+      - name: Test
+        run: go test -count=1 ./...
+        env:
+          GOFLAGS: -mod=vendor
+          GOPROXY: "off"
+
+  worker:
+    name: Worker compile and tests
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: python -m pip install --upgrade pip pytest
+      - run: python -m compileall -q worker
+      - run: python -m pytest -q worker/tests
+
+  control-plane:
+    name: Control-plane tests and mypy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.26.x"
+          cache: false
+      - name: Provide Go/Python tool paths used by tests
+        run: |
+          mkdir -p tools/bin
+          ln -sf "$(command -v go)" tools/bin/go
+          ln -sf "$(command -v python)" tools/bin/python
+      - run: python -m pip install --upgrade pip
+      - run: python -m pip install -e "./control-plane[harness]" pytest mypy
+      - run: python -m pytest -q control-plane/tests
+        env:
+          GOFLAGS: -mod=vendor
+          GOPROXY: "off"
+      - run: python -m mypy
+        working-directory: control-plane
+
+  frontend:
+    name: Frontend typecheck, tests and build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      - run: corepack enable
+      - run: corepack prepare pnpm@11.6.0 --activate
+      - run: pnpm install --frozen-lockfile
+        working-directory: frontend
+      - run: pnpm run typecheck
+        working-directory: frontend
+      - run: pnpm test
+        working-directory: frontend
+      - run: pnpm run build
+        working-directory: frontend
+
+  compliance:
+    name: License and i18n gates
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: bash scripts/check_licenses.sh
+      - run: bash scripts/check_i18n.sh
+
+  playwright:
+    name: Playwright (self-hosted runner only)
+    if: vars.CI_ENABLE_PLAYWRIGHT == 'true'
+    runs-on: [self-hosted, linux]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run local gate with Playwright enabled
+        run: COBBLE_CI_PLAYWRIGHT=1 bash scripts/ci_gate.sh

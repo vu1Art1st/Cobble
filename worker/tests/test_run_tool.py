@@ -10,7 +10,11 @@ sys.path.insert(0, str(ROOT / "worker"))
 from handlers import run_tool  # noqa: E402
 
 
+_TOOLCHAIN_READY = (ROOT / "tools" / "bin" / "file").exists()
+
+
 class ToolContractTests(unittest.TestCase):
+    @unittest.skipUnless(_TOOLCHAIN_READY, "offline toolchain not installed (run ./tools-install.sh)")
     def test_actual_manifest_declares_output_and_schema(self):
         manifest = run_tool.load_manifest(ROOT / "tools" / "manifest.json")
         self.assertTrue(manifest["tools"])
@@ -24,6 +28,7 @@ class ToolContractTests(unittest.TestCase):
             for required in schema.get("required") or []:
                 self.assertIn(required, properties, name)
 
+    @unittest.skipUnless(_TOOLCHAIN_READY, "offline toolchain not installed (run ./tools-install.sh)")
     def test_actual_manifest_commands_are_project_anchored(self):
         manifest = run_tool.load_manifest(ROOT / "tools" / "manifest.json")
         project_root = ROOT.resolve()
@@ -35,6 +40,7 @@ class ToolContractTests(unittest.TestCase):
             self.assertTrue(executable.exists(), f"{name}: {executable}")
             self.assertTrue(executable.relative_to(project_root).parts, name)
 
+    @unittest.skipUnless(_TOOLCHAIN_READY, "offline toolchain not installed (run ./tools-install.sh)")
     def test_manifest_tool_runs_from_round_workdir(self):
         with tempfile.TemporaryDirectory() as tmp:
             workdir = Path(tmp)

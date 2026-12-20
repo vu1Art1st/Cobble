@@ -1,0 +1,14 @@
+# Cobble workbench over HTTPS. The BFF binds to loopback only; core binds to a
+# separate loopback port and is never exposed directly.
+cobble.example.test {
+    encode zstd gzip
+    reverse_proxy 127.0.0.1:8765 {
+        header_up X-Forwarded-Proto https
+        header_up X-Forwarded-Host {host}
+        # Preserve Host so the BFF's Origin/CSRF same-origin check matches.
+        header_up Host {host}
+        # SSE and long-lived model/tool streams must not be buffered.
+        flush_interval -1
+    }
+    tls internal
+}

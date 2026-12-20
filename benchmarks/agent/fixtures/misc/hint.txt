@@ -1,0 +1,2 @@
+decoy=flag{not_the_real_one}
+real=flag{misc_synthetic_fixture}

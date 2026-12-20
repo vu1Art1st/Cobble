@@ -14,7 +14,15 @@ while [ -L "$SOURCE" ]; do
     SOURCE="$(readlink "$SOURCE")"
     [[ "$SOURCE" = /* ]] || SOURCE="$SOURCE_DIR/$SOURCE"
 done
-TOOLS_ROOT="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+# The script may be executed from tools/bin (hard link) or tools/ (canonical).
+# Resolve the pack root one level above tools/bin so bin/python, env.sh and the
+# runtime directories are all found in a release archive as well.
+SCRIPT_DIR="$(cd -P "$(dirname "$SOURCE")" && pwd)"
+if [ -f "$SCRIPT_DIR/env.sh" ]; then
+    TOOLS_ROOT="$SCRIPT_DIR"
+else
+    TOOLS_ROOT="$(cd -P "$SCRIPT_DIR/.." && pwd)"
+fi
 # shellcheck source=env.sh
 . "$TOOLS_ROOT/env.sh"
 

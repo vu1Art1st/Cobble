@@ -1,11 +1,12 @@
 # syntax=docker/dockerfile:1
 # --- build stage: static Go binary ---
-FROM golang:1.23-alpine AS build
+FROM golang:1.26-alpine AS build
 ENV CGO_ENABLED=0 GOPROXY=https://goproxy.cn,direct
 WORKDIR /src
 COPY go.mod go.sum ./
 RUN go mod download
 COPY . .
+ENV GOFLAGS=-mod=vendor GOPROXY=off
 RUN go build -trimpath -ldflags="-s -w" -o /out/cobble ./cmd/cobble
 
 # --- runtime stage: ubuntu 22.04 tool layer ---
