@@ -447,8 +447,11 @@ prepare_workbench_dirs() {
 # only writer of agent/session/turn/tool/evidence facts (ADR-0034).
 start_agent_core() {
   if [ ! -x "$BIN" ]; then
-    echo "警告: 未找到核心二进制 $BIN，跳过启动核心 Agent API（先运行 ./start.sh build）" >&2
-    return 0
+    if [ "$BUILD_MODE" = "never" ]; then
+      echo "警告: 未找到核心二进制 $BIN，跳过启动核心 Agent API（先运行 ./start.sh build）" >&2
+      return 0
+    fi
+    build_binary || return 1
   fi
   if proc_alive_file "$AGENT_PID_FILE" "$AGENT_NEEDLE"; then
     echo "核心 Agent API 已在运行 (PID=$(pid_value_of "$AGENT_PID_FILE"))，跳过"
