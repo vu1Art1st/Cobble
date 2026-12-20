@@ -88,6 +88,7 @@ func (s *Server) routes() {
 	m := s.mux
 	m.HandleFunc("GET /api/v1/agent/health", s.handleHealth)
 	m.HandleFunc("GET /api/v1/agent/models", s.handleModels)
+	m.HandleFunc("GET /api/v1/agent/roles", s.handleRoles)
 
 	m.HandleFunc("GET /api/v1/agent/sessions", s.handleListSessions)
 	m.HandleFunc("POST /api/v1/agent/sessions", s.handleCreateSession)
@@ -113,6 +114,9 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/agent/sessions/{id}/overview", s.handleOverview)
 	m.HandleFunc("GET /api/v1/agent/sessions/{id}/evidence", s.handleListEvidence)
 	m.HandleFunc("GET /api/v1/agent/sessions/{id}/outcomes", s.handleListOutcomes)
+	m.HandleFunc("GET /api/v1/agent/sessions/{id}/children", s.handleListChildren)
+	m.HandleFunc("POST /api/v1/agent/sessions/{id}/children/{child_id}/cancel", s.handleCancelChild)
+	m.HandleFunc("GET /api/v1/agent/sessions/{id}/research", s.handleGetResearch)
 	m.HandleFunc("GET /api/v1/agent/sessions/{id}/audit", s.handleAudit)
 	m.HandleFunc("GET /api/v1/agent/audit/verify", s.handleAuditVerify)
 }
@@ -120,7 +124,9 @@ func (s *Server) routes() {
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"status": "ok", "service": "cobble-core", "agent_runtime": "norma-v0.4.3",
-		"tools": []string{"Read", "Write", "Edit", "MultiEdit", "LS", "Glob", "Grep", "Shell", "WebFetch"},
+		"tools": []string{"Read", "Write", "Edit", "MultiEdit", "LS", "Glob", "Grep", "Shell", "WebFetch",
+			"research_record", "research_recall", "research_experiment", "research_status", "report_outcome",
+			"delegate_agent", "delegate_agents", "wait_agents", "cancel_agent"},
 	})
 }
 
@@ -134,10 +140,37 @@ func (s *Server) handleModels(w http.ResponseWriter, r *http.Request) {
 }
 
 func sessionResponse(s blackboard.AgentSession) map[string]any {
+	root := s.RootSessionID
+	if root == "" {
+		root = s.ID
+	}
+	key := s.AgentKey
+	if key == "" {
+		key = "triage"
+	}
 	return map[string]any{
 		"id": s.ID, "title": s.Title, "model_profile_id": s.ModelProfileID,
-		"status": s.Status, "created_at": s.CreatedAt, "updated_at": s.UpdatedAt,
+		"status": s.Status, "agent_key": key, "parent_session_id": s.ParentSessionID,
+		"root_session_id": root, "depth": s.Depth, "created_at": s.CreatedAt, "updated_at": s.UpdatedAt,
 	}
+}
+
+func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request) {
+	roles, err := s.engine.board.ListAgentRoles()
+	if err != nil {
+		apiError(w, err)
+		return
+	}
+	out := make([]map[string]any, 0, len(roles))
+	for _, role := range roles {
+		out = append(out, map[string]any{
+			"key": role.Key, "name": role.Name, "description": role.Description,
+			"run_seconds": role.RunSeconds, "max_turns": role.MaxTurns,
+			"default_model_profile_id": role.DefaultModelProfileID,
+			"enabled":                  role.Enabled, "builtin": role.Builtin,
+		})
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"roles": out})
 }
 
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {
@@ -182,13 +215,14 @@ func (s *Server) handleCreateSession(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Title          string `json:"title"`
 		ModelProfileID string `json:"model_profile_id"`
+		AgentKey       string `json:"agent_key"`
 	}
 	if r.ContentLength != 0 {
 		if !decodeJSON(w, r, &in, 1<<20) {
 			return
 		}
 	}
-	sess, err := s.engine.CreateSession(in.Title, in.ModelProfileID)
+	sess, err := s.engine.CreateSessionWithRole(in.Title, in.ModelProfileID, in.AgentKey)
 	if err != nil {
 		apiError(w, err)
 		return
@@ -218,9 +252,29 @@ func (s *Server) handleUpdateSession(w http.ResponseWriter, r *http.Request) {
 	var in struct {
 		Title          *string `json:"title"`
 		ModelProfileID string  `json:"model_profile_id"`
+		AgentKey       *string `json:"agent_key"`
 	}
 	if !decodeJSON(w, r, &in, 1<<20) {
 		return
+	}
+	if in.AgentKey != nil {
+		current, ok, err := s.engine.board.GetAgentSession(id)
+		if err != nil {
+			apiError(w, err)
+			return
+		}
+		if !ok {
+			apiError(w, ErrUnknownSession)
+			return
+		}
+		key := current.AgentKey
+		if key == "" {
+			key = "triage"
+		}
+		if strings.TrimSpace(*in.AgentKey) != key {
+			writeError(w, http.StatusBadRequest, "agent.invalid_input", "会话角色创建后不可修改")
+			return
+		}
 	}
 	sess, err := s.engine.UpdateSession(id, in.Title, in.ModelProfileID)
 	if err != nil {
@@ -653,54 +707,75 @@ func uniqueUploadName(dir, name string) string {
 
 func (s *Server) handleListFiles(w http.ResponseWriter, r *http.Request) {
 	sessionID := r.PathValue("id")
-	if _, ok, err := s.engine.board.GetAgentSession(sessionID); err != nil {
+	sess, ok, err := s.engine.board.GetAgentSession(sessionID)
+	if err != nil {
 		apiError(w, err)
 		return
 	} else if !ok {
 		apiError(w, ErrUnknownSession)
 		return
 	}
-	base := s.engine.sessionDir(sessionID)
 	type fileInfo struct {
-		Path       string `json:"path"`
-		Kind       string `json:"kind"`
-		Size       int64  `json:"size"`
-		ModifiedAt int64  `json:"modified_at"`
+		Path        string `json:"path"`
+		Kind        string `json:"kind"`
+		Size        int64  `json:"size"`
+		ModifiedAt  int64  `json:"modified_at"`
+		SessionID   string `json:"session_id,omitempty"`
+		SessionRole string `json:"session_role,omitempty"`
 	}
 	var files []fileInfo
-	_ = filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
-		if err != nil {
-			return nil
+	sessions := []blackboard.AgentSession{sess}
+	if r.URL.Query().Get("include_children") == "1" {
+		if tree, terr := s.engine.board.ListAgentSessionSubtree(sessionID); terr == nil {
+			sessions = tree
 		}
-		if d.IsDir() {
-			switch d.Name() {
-			case "transcript", "tmp", "home":
-				if p != base {
-					return filepath.SkipDir
+	}
+	for _, target := range sessions {
+		base := s.engine.sessionDir(target.ID)
+		_ = filepath.WalkDir(base, func(p string, d os.DirEntry, err error) error {
+			if err != nil {
+				return nil
+			}
+			if d.IsDir() {
+				switch d.Name() {
+				case "transcript", "tmp", "home", ".research":
+					if p != base {
+						return filepath.SkipDir
+					}
 				}
+				return nil
+			}
+			rel, err := filepath.Rel(base, p)
+			if err != nil {
+				return nil
+			}
+			rel = filepath.ToSlash(rel)
+			kind := strings.SplitN(rel, "/", 2)[0]
+			info, _ := d.Info()
+			size := int64(0)
+			mod := int64(0)
+			if info != nil {
+				size = info.Size()
+				mod = info.ModTime().Unix()
+			}
+			item := fileInfo{Path: rel, Kind: kind, Size: size, ModifiedAt: mod}
+			if target.ID != sessionID {
+				item.SessionID = target.ID
+				item.SessionRole = target.AgentKey
+			}
+			files = append(files, item)
+			if len(files) >= 2000 {
+				return filepath.SkipAll
 			}
 			return nil
+		})
+	}
+	sort.Slice(files, func(i, j int) bool {
+		if files[i].SessionID != files[j].SessionID {
+			return files[i].SessionID < files[j].SessionID
 		}
-		rel, err := filepath.Rel(base, p)
-		if err != nil {
-			return nil
-		}
-		rel = filepath.ToSlash(rel)
-		kind := strings.SplitN(rel, "/", 2)[0]
-		info, _ := d.Info()
-		size := int64(0)
-		mod := int64(0)
-		if info != nil {
-			size = info.Size()
-			mod = info.ModTime().Unix()
-		}
-		files = append(files, fileInfo{Path: rel, Kind: kind, Size: size, ModifiedAt: mod})
-		if len(files) >= 2000 {
-			return filepath.SkipAll
-		}
-		return nil
+		return files[i].Path < files[j].Path
 	})
-	sort.Slice(files, func(i, j int) bool { return files[i].Path < files[j].Path })
 	writeJSON(w, http.StatusOK, map[string]any{"files": files})
 }
 
@@ -833,11 +908,66 @@ func (s *Server) handleOverview(w http.ResponseWriter, r *http.Request) {
 	}
 	toolRuns, _ := s.engine.board.ListAgentToolRuns(sessionID, 300)
 	evidence, _ := s.engine.board.ListAgentEvidence(sessionID, 500)
+
+	role := s.engine.roleFor(sess)
+	rootID := sess.RootSessionID
+	if rootID == "" {
+		rootID = sess.ID
+	}
+	workflowInfo := map[string]any{}
+	if wf := s.engine.workflowForRoot(rootID); wf != nil {
+		wf.mu.Lock()
+		active, total := wf.active, wf.total
+		wf.mu.Unlock()
+		workflowInfo["active_children"] = active
+		workflowInfo["total_children"] = total
+		workflowInfo["model_calls_used"] = int(wf.budget.Calls())
+		workflowInfo["model_call_budget"] = int(wf.budget.Limit)
+		workflowInfo["deadline_at"] = wf.deadline.Unix()
+		workflowInfo["state"] = "running"
+	} else if row, ok, _ := s.engine.board.GetAgentWorkflowRun(rootID); ok {
+		workflowInfo["model_calls_used"] = row.ModelCalls
+		workflowInfo["model_call_budget"] = row.BudgetLimit
+		workflowInfo["deadline_at"] = row.DeadlineAt
+		workflowInfo["state"] = row.State
+	} else {
+		workflowInfo["model_calls_used"] = 0
+		workflowInfo["model_call_budget"] = s.engine.cfg.CallBudget
+		workflowInfo["state"] = "idle"
+	}
+	workflowInfo["root_session_id"] = rootID
+	children, _ := s.engine.ListChildren(sessionID)
+	activeChildren := 0
+	childPendingApprovals := 0
+	for _, c := range children {
+		if c.State == "running" {
+			activeChildren++
+		}
+		childPendingApprovals += c.PendingApprovals
+	}
+	workflowInfo["direct_children"] = len(children)
+	workflowInfo["active_direct_children"] = activeChildren
+	workflowInfo["child_pending_approvals"] = childPendingApprovals
+
+	var latestOutcome any = map[string]any{
+		"state": "unverified", "verification_level": "inference", "summary": "", "criterion": "",
+		"verification": "", "evidence": []any{}, "artifacts": []any{},
+	}
+	if o, ok, _ := s.engine.board.GetLatestAgentOutcome(sessionID); ok {
+		latestOutcome = outcomeResponse(o)
+	}
 	writeJSON(w, http.StatusOK, map[string]any{
 		"session": sessionResponse(sess), "running": s.engine.isActive(sessionID),
 		"latest_run": latestRun, "usage": usage, "duration_ms": durationMS,
 		"tool_calls": len(toolRuns), "pending_approvals": pending, "evidence_count": len(evidence),
-		"turns": len(turns),
+		"turns":     len(turns),
+		"agent_key": role.Key, "role": map[string]any{
+			"key": role.Key, "name": role.Name, "description": role.Description,
+			"run_seconds": role.RunSeconds, "max_turns": role.MaxTurns,
+		},
+		"research":       s.engine.ResearchOverview(sessionID),
+		"latest_outcome": latestOutcome,
+		"workflow":       workflowInfo,
 	})
 }
 
@@ -868,21 +998,75 @@ func (s *Server) handleListEvidence(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleListOutcomes(w http.ResponseWriter, r *http.Request) {
-	outcomes, err := s.engine.board.ListAgentOutcomes(r.PathValue("id"))
+	sessionID := r.PathValue("id")
+	if _, ok, err := s.engine.board.GetAgentSession(sessionID); err != nil {
+		apiError(w, err)
+		return
+	} else if !ok {
+		apiError(w, ErrUnknownSession)
+		return
+	}
+	outcomes, err := s.engine.board.ListAgentOutcomes(sessionID)
 	if err != nil {
 		apiError(w, err)
 		return
 	}
 	out := make([]map[string]any, 0, len(outcomes))
 	for _, o := range outcomes {
-		var ev any = []any{}
-		_ = json.Unmarshal([]byte(o.EvidenceJSON), &ev)
-		out = append(out, map[string]any{
-			"id": o.ID, "run_id": o.RunID, "status": o.Status, "confidence": o.Confidence,
-			"summary": o.Summary, "evidence": ev, "created_at": o.CreatedAt,
-		})
+		out = append(out, outcomeResponse(o))
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"outcomes": out})
+	var latest any
+	if o, ok, _ := s.engine.board.GetLatestAgentOutcome(sessionID); ok {
+		latest = outcomeResponse(o)
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"outcomes": out, "latest": latest})
+}
+
+func (s *Server) handleListChildren(w http.ResponseWriter, r *http.Request) {
+	sessionID := r.PathValue("id")
+	if _, ok, err := s.engine.board.GetAgentSession(sessionID); err != nil {
+		apiError(w, err)
+		return
+	} else if !ok {
+		apiError(w, ErrUnknownSession)
+		return
+	}
+	children, err := s.engine.ListChildren(sessionID)
+	if err != nil {
+		apiError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"children": children})
+}
+
+func (s *Server) handleCancelChild(w http.ResponseWriter, r *http.Request) {
+	parentID := r.PathValue("id")
+	childID := r.PathValue("child_id")
+	if _, ok, err := s.engine.board.GetAgentSession(parentID); err != nil {
+		apiError(w, err)
+		return
+	} else if !ok {
+		apiError(w, ErrUnknownSession)
+		return
+	}
+	runID, active, err := s.engine.CancelChild(parentID, childID)
+	if err != nil {
+		apiError(w, err)
+		return
+	}
+	writeJSON(w, http.StatusAccepted, map[string]any{"child_session_id": childID, "run_id": runID, "stopping": active})
+}
+
+func (s *Server) handleGetResearch(w http.ResponseWriter, r *http.Request) {
+	sessionID := r.PathValue("id")
+	if _, ok, err := s.engine.board.GetAgentSession(sessionID); err != nil {
+		apiError(w, err)
+		return
+	} else if !ok {
+		apiError(w, ErrUnknownSession)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"research": s.engine.ResearchOverview(sessionID)})
 }
 
 func (s *Server) handleAudit(w http.ResponseWriter, r *http.Request) {

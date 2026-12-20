@@ -71,9 +71,224 @@ func fakeDirectives(text string) []fakeDirective {
 	return out
 }
 
+type fakePlanStep struct {
+	ToolCall *struct {
+		Name  string          `json:"name"`
+		Input json.RawMessage `json:"input"`
+	} `json:"tool_call"`
+	Text string `json:"text"`
+}
+
+type fakePlan struct {
+	Steps []fakePlanStep `json:"steps"`
+}
+
+func parseFakePlan(text string) (fakePlan, bool) {
+	for _, line := range strings.Split(text, "\n") {
+		trimmed := strings.TrimSpace(line)
+		if !strings.HasPrefix(trimmed, "FAKE_PLAN:") {
+			continue
+		}
+		payload := strings.TrimSpace(strings.TrimPrefix(trimmed, "FAKE_PLAN:"))
+		var plan fakePlan
+		if err := json.Unmarshal([]byte(payload), &plan); err == nil && len(plan.Steps) > 0 {
+			return plan, true
+		}
+	}
+	return fakePlan{}, false
+}
+
+// allMessageText flattens text and tool-result text of the conversation for
+// deterministic placeholder substitution in scripted fake plans.
+func allMessageText(req llm.CompletionRequest) string {
+	var sb strings.Builder
+	for _, m := range req.Messages {
+		for _, b := range m.Content {
+			switch b.Type {
+			case llm.BlockText:
+				sb.WriteString(b.Text)
+				sb.WriteString("\n")
+			case llm.BlockToolResult:
+				for _, c := range b.Content {
+					if c.Type == llm.BlockText {
+						sb.WriteString(c.Text)
+						sb.WriteString("\n")
+					}
+				}
+			}
+		}
+	}
+	return sb.String()
+}
+
+func evidenceIDsInOrder(text string) []string {
+	var out []string
+	for i := 0; i < len(text); i++ {
+		idx := strings.Index(text[i:], "evidence_id=")
+		if idx < 0 {
+			break
+		}
+		start := i + idx + len("evidence_id=")
+		rest := text[start:]
+		id := ""
+		for _, r := range rest {
+			if (r >= '0' && r <= '9') || (len(id) == 0 && r == 't') {
+				id += string(r)
+				continue
+			}
+			break
+		}
+		if len(id) > 1 {
+			out = append(out, id)
+		}
+		i = start + len(id) - 1
+	}
+	return out
+}
+
+func lastEvidenceID(text string) string {
+	ids := evidenceIDsInOrder(text)
+	if len(ids) == 0 {
+		return ""
+	}
+	return ids[len(ids)-1]
+}
+
+func previousEvidenceID(text string) string {
+	ids := evidenceIDsInOrder(text)
+	for i := len(ids) - 2; i >= 0; i-- {
+		if ids[i] != ids[len(ids)-1] {
+			return ids[i]
+		}
+	}
+	return ""
+}
+
+func lastChildSessionID(text string) string {
+	needle := `"session_id":"s-`
+	idx := strings.LastIndex(text, needle)
+	if idx < 0 {
+		needle = `"session_id": "s-`
+		idx = strings.LastIndex(text, needle)
+	}
+	if idx < 0 {
+		return ""
+	}
+	rest := text[idx+len(`"session_id":`):]
+	rest = strings.TrimSpace(rest)
+	rest = strings.TrimLeft(rest, `"`)
+	end := 0
+	for end < len(rest) {
+		c := rest[end]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '_' || c == '-' {
+			end++
+			continue
+		}
+		break
+	}
+	return rest[:end]
+}
+
+func substituteFakePlaceholders(raw json.RawMessage, history string) json.RawMessage {
+	text := string(raw)
+	if strings.Contains(text, "__LAST_EVIDENCE_ID__") {
+		if id := lastEvidenceID(history); id != "" {
+			text = strings.ReplaceAll(text, "__LAST_EVIDENCE_ID__", id)
+		}
+	}
+	if strings.Contains(text, "__PREVIOUS_EVIDENCE_ID__") {
+		if id := previousEvidenceID(history); id != "" {
+			text = strings.ReplaceAll(text, "__PREVIOUS_EVIDENCE_ID__", id)
+		}
+	}
+	if strings.Contains(text, "__LAST_CHILD_SESSION_ID__") {
+		if id := lastChildSessionID(history); id != "" {
+			text = strings.ReplaceAll(text, "__LAST_CHILD_SESSION_ID__", id)
+		}
+	}
+	if json.Valid([]byte(text)) {
+		return json.RawMessage(text)
+	}
+	return raw
+}
+
 func (p *fakeProvider) respond(req llm.CompletionRequest) (llm.Message, string, llm.Usage) {
 	usage := llm.Usage{InputTokens: 640, OutputTokens: 96}
 	userText := lastUserText(req)
+	// Host research continuation prompts must not trigger tool calls: a scripted
+	// model that simply ignores the continuation ends as stalled after 3 checks.
+	if strings.HasPrefix(strings.TrimSpace(userText), "目标尚未通过完成检查") {
+		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{
+			{Type: llm.BlockThinking, Thinking: "收到续研检查点，但计划已结束。"},
+			llm.TextBlock("阶段检查点：当前计划已结束，没有新的工具动作。"),
+		}}, "end_turn", usage
+	}
+	allText := allMessageText(req)
+	if strings.Contains(strings.ToUpper(userText), "NO_TOOLS") {
+		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{
+			llm.TextBlock("已收到消息（伪模型仅文字回复）。"),
+		}}, "end_turn", usage
+	}
+	if strings.Contains(userText, "预算即将用尽") {
+		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{
+			llm.TextBlock("预算收尾：已整理当前工具结果与关键证据。"),
+		}}, "end_turn", usage
+	}
+	// Scripted multi-step plans: find the latest user message carrying FAKE_PLAN
+	// and derive the step from the number of assistant messages after it.
+	planIdx := -1
+	var plan fakePlan
+	for i := len(req.Messages) - 1; i >= 0; i-- {
+		m := req.Messages[i]
+		if m.Role != llm.RoleUser {
+			continue
+		}
+		if p, ok := parseFakePlan(m.Text()); ok {
+			planIdx = i
+			plan = p
+			break
+		}
+	}
+	if planIdx >= 0 {
+		// Only follow the plan while the current request is still inside the same
+		// task (tool result or the plan message itself), not a later plain hint.
+		last := req.Messages[len(req.Messages)-1]
+		insidePlan := lastMessageIsToolResult(req) || last.Role == llm.RoleUser
+		if insidePlan {
+			step := 0
+			for i := planIdx + 1; i < len(req.Messages); i++ {
+				if req.Messages[i].Role == llm.RoleAssistant {
+					step++
+				}
+			}
+			if step >= len(plan.Steps) {
+				return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{
+					llm.TextBlock("计划已完成（伪模型）。"),
+				}}, "end_turn", usage
+			}
+			cur := plan.Steps[step]
+			if cur.ToolCall != nil && cur.ToolCall.Name != "" {
+				input := cur.ToolCall.Input
+				if len(input) == 0 {
+					input = json.RawMessage("{}")
+				}
+				input = substituteFakePlaceholders(input, allText)
+				content := []llm.ContentBlock{
+					{Type: llm.BlockThinking, Thinking: "按脚本执行工具调用。"},
+					{Type: llm.BlockToolUse, ID: fmt.Sprintf("fake-plan-%d-%d", len(req.Messages)+1, step+1), Name: cur.ToolCall.Name, Input: input},
+				}
+				return llm.Message{Role: llm.RoleAssistant, Content: content}, "tool_use", usage
+			}
+			text := cur.Text
+			if text == "" {
+				text = "阶段总结（伪模型）。"
+			}
+			return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{
+				{Type: llm.BlockThinking, Thinking: "按脚本输出阶段总结。"},
+				llm.TextBlock(text),
+			}}, "end_turn", usage
+		}
+	}
 	if lastMessageIsToolResult(req) {
 		var results []string
 		if len(req.Messages) > 0 {
@@ -99,16 +314,6 @@ func (p *fakeProvider) respond(req llm.CompletionRequest) (llm.Message, string, 
 		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{
 			{Type: llm.BlockThinking, Thinking: "工具结果已回注，整理最终答复。"},
 			llm.TextBlock(text),
-		}}, "end_turn", usage
-	}
-	if strings.Contains(strings.ToUpper(userText), "NO_TOOLS") {
-		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{
-			llm.TextBlock("已收到消息（伪模型仅文字回复）。"),
-		}}, "end_turn", usage
-	}
-	if strings.Contains(userText, "预算即将用尽") {
-		return llm.Message{Role: llm.RoleAssistant, Content: []llm.ContentBlock{
-			llm.TextBlock("预算收尾：已整理当前工具结果与关键证据。"),
 		}}, "end_turn", usage
 	}
 	directives := fakeDirectives(userText)

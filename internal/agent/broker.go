@@ -46,9 +46,10 @@ type ToolOutcome struct {
 // materialized as an artifact + evidence row before its result is returned to
 // the model (ADR-0034).
 type ToolBroker struct {
-	board *blackboard.Blackboard
-	cfg   Config
-	emit  func(sessionID, runID, turnID, typ string, payload any) blackboard.AgentEvent
+	board  *blackboard.Blackboard
+	cfg    Config
+	emit   func(sessionID, runID, turnID, typ string, payload any) blackboard.AgentEvent
+	engine *Engine
 }
 
 func (b *ToolBroker) event(call ToolCall, typ string, payload any) {
@@ -101,6 +102,15 @@ func (b *ToolBroker) Execute(ctx context.Context, call ToolCall) (ToolOutcome, e
 	}
 
 	policy, approvalRequired, denyReason := b.policy(call)
+	if denyReason == "" && b.engine != nil {
+		if ar := b.engine.activeRunByRunID(call.RunID); ar != nil && ar.research != nil {
+			if block := ar.research.preToolBlock(call.ToolName, call.Input); block != "" {
+				policy = "deny_repeat_failure"
+				approvalRequired = false
+				denyReason = block
+			}
+		}
+	}
 	now := time.Now().Unix()
 	run := blackboard.AgentToolRun{
 		ID:             newID("tr"),
@@ -131,7 +141,8 @@ func (b *ToolBroker) Execute(ctx context.Context, call ToolCall) (ToolOutcome, e
 		"approval_required": approvalRequired && denyReason == "",
 	})
 	if denyReason != "" {
-		return b.finalize(ctx, call, run, ToolOutcome{Output: denyReason, IsError: true, ExitCode: -1, Status: "denied"}, nil)
+		out, err := b.finalize(ctx, call, run, ToolOutcome{Output: denyReason, IsError: true, ExitCode: -1, Status: "denied"}, nil)
+		return out, err
 	}
 
 	if approvalRequired {
@@ -186,18 +197,66 @@ func (b *ToolBroker) Execute(ctx context.Context, call ToolCall) (ToolOutcome, e
 			outcome.Status = "completed"
 		}
 	}
-	return b.finalize(ctx, call, run, outcome, nil)
+	final, err := b.finalize(ctx, call, run, outcome, nil)
+	if err != nil {
+		return final, err
+	}
+	return b.observeResearch(call, final), nil
+}
+
+// observeResearch records a host-created t... observation for every real
+// non-research/non-delegation tool result and appends the ID note to the result
+// returned to the model. Failed tool runs are recorded too but never count as
+// success evidence. Denied/rejected/cancelled tool calls do not create t rows.
+func (b *ToolBroker) observeResearch(call ToolCall, out ToolOutcome) ToolOutcome {
+	if b.engine == nil || out.Cached {
+		return out
+	}
+	if researchOrDelegationTool(call.ToolName) {
+		return out
+	}
+	if out.Status != "completed" && out.Status != "failed" {
+		return out
+	}
+	mem, err := NewResearchMemory(b.engine.sessionDir(call.SessionID))
+	if err != nil {
+		out.Output += "\n\n研究证据保存失败：" + err.Error() + "；不能把本次结果标记为已落盘。"
+		return out
+	}
+	id, oerr := mem.ObserveToolRecord(context.Background(), call.ToolName, call.Input, out.Output, out.IsError, ResearchObserveMeta{
+		ToolRunID: out.ToolRunID, EvidenceID: out.EvidenceID, ArtifactID: out.ArtifactID,
+	})
+	note := ""
+	if id != "" {
+		note = "[研究证据 evidence_id=" + id + "；仅供 research_record.entry.evidence_ids 与 report_outcome.evidence 引用，不替代原工具的业务编号] "
+	}
+	if oerr != nil {
+		note += "研究证据保存失败：" + oerr.Error() + "；不能把本次结果标记为已落盘。"
+	}
+	if ar := b.engine.activeRunByRunID(call.RunID); ar != nil && ar.research != nil {
+		if extra := ar.research.observeTool(context.Background(), call.ToolName, call.Input, out.Output, id, out.IsError); extra != "" {
+			note += "\n" + extra
+		}
+	}
+	if note != "" {
+		out.Output += "\n\n" + note
+	}
+	return out
 }
 
 func (b *ToolBroker) executeTool(ctx context.Context, call ToolCall, run blackboard.AgentToolRun) (ToolOutcome, error) {
 	sessionDir := b.sessionDir(call.SessionID)
 	switch call.ToolName {
 	case "Read", "Write", "Edit", "MultiEdit", "LS", "Glob", "Grep":
-		return executeFileTool(call.ToolName, call.Input, sessionDir, filepath.Join(sessionDir, "workspace"))
+		return executeFileToolRoots(call.ToolName, call.Input, sessionDir, filepath.Join(sessionDir, "workspace"), b.engine.sessionReadRoots(call.SessionID))
 	case "Shell":
 		return b.executeShell(ctx, call, sessionDir)
 	case "WebFetch":
 		return b.executeWebFetch(ctx, call, sessionDir)
+	case "research_record", "research_recall", "research_experiment", "research_status", "report_outcome":
+		return b.engine.executeResearchTool(ctx, call, run)
+	case "delegate_agent", "delegate_agents", "wait_agents", "cancel_agent":
+		return b.engine.executeDelegationTool(ctx, call, run)
 	default:
 		return ToolOutcome{Output: "denied: tool " + call.ToolName + " is not enabled in phase 1", IsError: true, ExitCode: -1, Status: "denied"}, nil
 	}
@@ -205,7 +264,8 @@ func (b *ToolBroker) executeTool(ctx context.Context, call ToolCall, run blackbo
 
 func (b *ToolBroker) policy(call ToolCall) (name string, approval bool, deny string) {
 	switch call.ToolName {
-	case "Read", "LS", "Glob", "Grep", "WebFetch":
+	case "Read", "LS", "Glob", "Grep", "WebFetch", "research_record", "research_recall", "research_experiment",
+		"research_status", "report_outcome", "delegate_agent", "delegate_agents", "wait_agents", "cancel_agent":
 		return "allow", false, ""
 	case "Write", "Edit", "MultiEdit":
 		return "allow_workspace_write", false, ""

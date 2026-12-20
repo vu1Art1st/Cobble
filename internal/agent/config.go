@@ -38,6 +38,12 @@ type Config struct {
 	ReasoningEffort    string
 	ThinkingType       string
 	FakeProviderScript string
+	// CallBudget is the shared logical model-call budget for one root workflow
+	// (root + all delegated descendants). 0 means the safe default (200).
+	CallBudget int
+	// Now is an injectable clock for deterministic deadline/budget tests. Nil
+	// means time.Now.
+	Now func() time.Time
 }
 
 func envString(key, def string) string {
@@ -76,6 +82,26 @@ func envBool(key string, def bool) bool {
 	return def
 }
 
+func envDurationAllowZero(key string, def time.Duration) time.Duration {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d >= 0 {
+			return d
+		}
+	}
+	return def
+}
+
+// callBudgetFromEnv reads COBBLE_AGENT_CALL_BUDGET (1..100000, default 200).
+// Invalid values keep the safe default (adapted from prtseek ctfModelCallLimit).
+func callBudgetFromEnv() int {
+	if v := strings.TrimSpace(os.Getenv("COBBLE_AGENT_CALL_BUDGET")); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 1 && n <= 100000 {
+			return n
+		}
+	}
+	return 200
+}
+
 func envDuration(key string, def time.Duration) time.Duration {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 		if d, err := time.ParseDuration(v); err == nil && d > 0 {
@@ -108,8 +134,8 @@ func LoadConfig(board *blackboard.Blackboard, workdir string) Config {
 		SessionsDir:        sessionsDir,
 		RepoRoot:           repoRoot,
 		WorkerPath:         envString("COBBLE_WORKER", "worker/main.py"),
-		MaxTurns:           envInt("COBBLE_AGENT_MAX_TURNS", 24),
-		MaxDuration:        envDuration("COBBLE_AGENT_MAX_DURATION", 15*time.Minute),
+		MaxTurns:           envInt("COBBLE_AGENT_MAX_TURNS", 0),
+		MaxDuration:        envDurationAllowZero("COBBLE_AGENT_MAX_DURATION", 0),
 		MaxTokens:          envInt("COBBLE_AGENT_MAX_OUTPUT_TOKENS", 8192),
 		MaxOutputChars:     envInt("COBBLE_AGENT_MAX_TOOL_OUTPUT_CHARS", 30000),
 		ContextTokens:      envInt("COBBLE_MODEL_CONTEXT_TOKENS", 131072),
@@ -130,5 +156,6 @@ func LoadConfig(board *blackboard.Blackboard, workdir string) Config {
 		ReasoningEffort:    envString("COBBLE_AGENT_REASONING_EFFORT", ""),
 		ThinkingType:       envString("COBBLE_AGENT_THINKING_TYPE", ""),
 		FakeProviderScript: envString("COBBLE_AGENT_FAKE_SCRIPT", ""),
+		CallBudget:         callBudgetFromEnv(),
 	}
 }

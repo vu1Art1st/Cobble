@@ -188,28 +188,32 @@ func (b *Blackboard) migrateV17() error {
 // ---- agent row types ----
 
 type AgentSession struct {
-	ID             string `json:"id"`
-	Title          string `json:"title"`
-	ModelProfileID string `json:"model_profile_id"`
-	Status         string `json:"status"`
-	CreatedAt      int64  `json:"created_at"`
-	UpdatedAt      int64  `json:"updated_at"`
+	ID              string `json:"id"`
+	Title           string `json:"title"`
+	ModelProfileID  string `json:"model_profile_id"`
+	Status          string `json:"status"`
+	AgentKey        string `json:"agent_key"`
+	ParentSessionID string `json:"parent_session_id"`
+	RootSessionID   string `json:"root_session_id"`
+	Depth           int    `json:"depth"`
+	CreatedAt       int64  `json:"created_at"`
+	UpdatedAt       int64  `json:"updated_at"`
 }
 
 type AgentTurn struct {
-	ID             string `json:"id"`
-	SessionID      string `json:"session_id"`
-	Seq            int    `json:"seq"`
-	IdempotencyKey string `json:"idempotency_key"`
-	UserInput      string `json:"user_input"`
+	ID              string `json:"id"`
+	SessionID       string `json:"session_id"`
+	Seq             int    `json:"seq"`
+	IdempotencyKey  string `json:"idempotency_key"`
+	UserInput       string `json:"user_input"`
 	AttachmentsJSON string `json:"attachments_json"`
-	Status         string `json:"status"`
-	RunID          string `json:"run_id"`
-	Model          string `json:"model"`
-	UsageJSON      string `json:"usage_json"`
-	Error          string `json:"error"`
-	CreatedAt      int64  `json:"created_at"`
-	UpdatedAt      int64  `json:"updated_at"`
+	Status          string `json:"status"`
+	RunID           string `json:"run_id"`
+	Model           string `json:"model"`
+	UsageJSON       string `json:"usage_json"`
+	Error           string `json:"error"`
+	CreatedAt       int64  `json:"created_at"`
+	UpdatedAt       int64  `json:"updated_at"`
 }
 
 type AgentRun struct {
@@ -311,14 +315,25 @@ type AgentLease struct {
 }
 
 type AgentOutcome struct {
-	ID           string `json:"id"`
-	SessionID    string `json:"session_id"`
-	RunID        string `json:"run_id"`
-	Status       string `json:"status"`
-	Confidence   string `json:"confidence"`
-	Summary      string `json:"summary"`
-	EvidenceJSON string `json:"evidence_json"`
-	CreatedAt    int64  `json:"created_at"`
+	ID                     string `json:"id"`
+	SessionID              string `json:"session_id"`
+	RunID                  string `json:"run_id"`
+	TurnID                 string `json:"turn_id"`
+	Status                 string `json:"status"`
+	Confidence             string `json:"confidence"`
+	State                  string `json:"state"`
+	VerificationLevel      string `json:"verification_level"`
+	Summary                string `json:"summary"`
+	Criterion              string `json:"criterion"`
+	Verification           string `json:"verification"`
+	EvidenceJSON           string `json:"evidence_json"`
+	ArtifactsJSON          string `json:"artifacts_json"`
+	ExperimentID           string `json:"experiment_id"`
+	BaselineEvidenceJSON   string `json:"baseline_evidence_json"`
+	ResultEvidenceJSON     string `json:"result_evidence_json"`
+	AcceptanceEvidenceJSON string `json:"acceptance_evidence_json"`
+	CreatedAt              int64  `json:"created_at"`
+	UpdatedAt              int64  `json:"updated_at"`
 }
 
 type AgentAuditEntry struct {
@@ -358,15 +373,21 @@ func (b *Blackboard) CreateAgentSession(s AgentSession) error {
 	if s.Status == "" {
 		s.Status = "idle"
 	}
-	_, err := b.db.Exec(`INSERT INTO agent_sessions(id, title, model_profile_id, status, created_at, updated_at) VALUES(?,?,?,?,?,?)`,
-		s.ID, s.Title, s.ModelProfileID, s.Status, s.CreatedAt, s.UpdatedAt)
+	if s.AgentKey == "" {
+		s.AgentKey = "triage"
+	}
+	if s.RootSessionID == "" {
+		s.RootSessionID = s.ID
+	}
+	_, err := b.db.Exec(`INSERT INTO agent_sessions(id, title, model_profile_id, status, agent_key, parent_session_id, root_session_id, depth, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		s.ID, s.Title, s.ModelProfileID, s.Status, s.AgentKey, s.ParentSessionID, s.RootSessionID, s.Depth, s.CreatedAt, s.UpdatedAt)
 	return err
 }
 
 func (b *Blackboard) GetAgentSession(id string) (AgentSession, bool, error) {
 	var s AgentSession
-	err := b.db.QueryRow(`SELECT id, title, model_profile_id, status, created_at, updated_at FROM agent_sessions WHERE id=?`, id).
-		Scan(&s.ID, &s.Title, &s.ModelProfileID, &s.Status, &s.CreatedAt, &s.UpdatedAt)
+	err := b.db.QueryRow(`SELECT id, title, model_profile_id, status, agent_key, parent_session_id, root_session_id, depth, created_at, updated_at FROM agent_sessions WHERE id=?`, id).
+		Scan(&s.ID, &s.Title, &s.ModelProfileID, &s.Status, &s.AgentKey, &s.ParentSessionID, &s.RootSessionID, &s.Depth, &s.CreatedAt, &s.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AgentSession{}, false, nil
 	}
@@ -380,7 +401,7 @@ func (b *Blackboard) ListAgentSessions(limit int) ([]AgentSession, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
-	rows, err := b.db.Query(`SELECT id, title, model_profile_id, status, created_at, updated_at FROM agent_sessions ORDER BY updated_at DESC, id DESC LIMIT ?`, limit)
+	rows, err := b.db.Query(`SELECT id, title, model_profile_id, status, agent_key, parent_session_id, root_session_id, depth, created_at, updated_at FROM agent_sessions ORDER BY updated_at DESC, id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -388,7 +409,7 @@ func (b *Blackboard) ListAgentSessions(limit int) ([]AgentSession, error) {
 	var out []AgentSession
 	for rows.Next() {
 		var s AgentSession
-		if err := rows.Scan(&s.ID, &s.Title, &s.ModelProfileID, &s.Status, &s.CreatedAt, &s.UpdatedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.Title, &s.ModelProfileID, &s.Status, &s.AgentKey, &s.ParentSessionID, &s.RootSessionID, &s.Depth, &s.CreatedAt, &s.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -428,6 +449,12 @@ func (b *Blackboard) DeleteAgentSession(id string) error {
 		if _, err := tx.Exec("DELETE FROM "+table+" WHERE "+col+"=?", id); err != nil {
 			return err
 		}
+	}
+	if _, err := tx.Exec(`DELETE FROM agent_delegations WHERE child_session_id=? OR parent_session_id=?`, id, id); err != nil {
+		return err
+	}
+	if _, err := tx.Exec(`DELETE FROM agent_workflow_runs WHERE root_session_id=?`, id); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -552,6 +579,20 @@ func (b *Blackboard) UpdateAgentRun(r AgentRun) error {
 func (b *Blackboard) GetAgentRun(id string) (AgentRun, bool, error) {
 	var r AgentRun
 	err := b.db.QueryRow(`SELECT id, session_id, turn_id, status, terminal_reason, error, model, turns, usage_json, started_at, ended_at FROM agent_runs WHERE id=?`, id).
+		Scan(&r.ID, &r.SessionID, &r.TurnID, &r.Status, &r.TerminalReason, &r.Error, &r.Model, &r.Turns, &r.UsageJSON, &r.StartedAt, &r.EndedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return AgentRun{}, false, nil
+	}
+	if err != nil {
+		return AgentRun{}, false, err
+	}
+	return r, true, nil
+}
+
+// GetLatestAgentRun returns the newest run row for a session.
+func (b *Blackboard) GetLatestAgentRun(sessionID string) (AgentRun, bool, error) {
+	var r AgentRun
+	err := b.db.QueryRow(`SELECT id, session_id, turn_id, status, terminal_reason, error, model, turns, usage_json, started_at, ended_at FROM agent_runs WHERE session_id=? ORDER BY started_at DESC, rowid DESC LIMIT 1`, sessionID).
 		Scan(&r.ID, &r.SessionID, &r.TurnID, &r.Status, &r.TerminalReason, &r.Error, &r.Model, &r.Turns, &r.UsageJSON, &r.StartedAt, &r.EndedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AgentRun{}, false, nil
@@ -894,32 +935,80 @@ func (b *Blackboard) ReleaseExpiredAgentLeases() error {
 // ---- outcomes ----
 
 func (b *Blackboard) InsertAgentOutcome(o AgentOutcome) error {
+	now := time.Now().Unix()
 	if o.CreatedAt == 0 {
-		o.CreatedAt = time.Now().Unix()
+		o.CreatedAt = now
+	}
+	if o.UpdatedAt == 0 {
+		o.UpdatedAt = o.CreatedAt
 	}
 	if o.EvidenceJSON == "" {
 		o.EvidenceJSON = "[]"
 	}
-	_, err := b.db.Exec(`INSERT INTO agent_outcomes(id, session_id, run_id, status, confidence, summary, evidence_json, created_at) VALUES(?,?,?,?,?,?,?,?)`,
-		o.ID, o.SessionID, o.RunID, o.Status, o.Confidence, o.Summary, o.EvidenceJSON, o.CreatedAt)
+	if o.ArtifactsJSON == "" {
+		o.ArtifactsJSON = "[]"
+	}
+	if o.State == "" {
+		o.State = o.Status
+	}
+	if o.Status == "" {
+		o.Status = o.State
+	}
+	if o.VerificationLevel == "" {
+		o.VerificationLevel = o.Confidence
+	}
+	if o.Confidence == "" {
+		o.Confidence = o.VerificationLevel
+	}
+	_, err := b.db.Exec(`INSERT INTO agent_outcomes(id, session_id, run_id, turn_id, status, confidence, state, verification_level, summary, criterion, verification, evidence_json, artifacts_json, experiment_id, baseline_evidence_json, result_evidence_json, acceptance_evidence_json, created_at, updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		o.ID, o.SessionID, o.RunID, o.TurnID, o.Status, o.Confidence, o.State, o.VerificationLevel, o.Summary, o.Criterion, o.Verification, o.EvidenceJSON, o.ArtifactsJSON, o.ExperimentID, o.BaselineEvidenceJSON, o.ResultEvidenceJSON, o.AcceptanceEvidenceJSON, o.CreatedAt, o.UpdatedAt)
 	return err
 }
 
+const agentOutcomeColumns = `id, session_id, run_id, turn_id, status, confidence, state, verification_level, summary, criterion, verification, evidence_json, artifacts_json, experiment_id, baseline_evidence_json, result_evidence_json, acceptance_evidence_json, created_at, updated_at`
+
+func scanAgentOutcome(sc interface{ Scan(...any) error }) (AgentOutcome, error) {
+	var o AgentOutcome
+	err := sc.Scan(&o.ID, &o.SessionID, &o.RunID, &o.TurnID, &o.Status, &o.Confidence, &o.State, &o.VerificationLevel, &o.Summary, &o.Criterion, &o.Verification, &o.EvidenceJSON, &o.ArtifactsJSON, &o.ExperimentID, &o.BaselineEvidenceJSON, &o.ResultEvidenceJSON, &o.AcceptanceEvidenceJSON, &o.CreatedAt, &o.UpdatedAt)
+	if err == nil {
+		if o.State == "" {
+			o.State = o.Status
+		}
+		if o.VerificationLevel == "" {
+			o.VerificationLevel = o.Confidence
+		}
+	}
+	return o, err
+}
+
 func (b *Blackboard) ListAgentOutcomes(sessionID string) ([]AgentOutcome, error) {
-	rows, err := b.db.Query(`SELECT id, session_id, run_id, status, confidence, summary, evidence_json, created_at FROM agent_outcomes WHERE session_id=? ORDER BY created_at ASC`, sessionID)
+	rows, err := b.db.Query(`SELECT `+agentOutcomeColumns+` FROM agent_outcomes WHERE session_id=? ORDER BY created_at ASC, rowid ASC`, sessionID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []AgentOutcome
 	for rows.Next() {
-		var o AgentOutcome
-		if err := rows.Scan(&o.ID, &o.SessionID, &o.RunID, &o.Status, &o.Confidence, &o.Summary, &o.EvidenceJSON, &o.CreatedAt); err != nil {
+		o, err := scanAgentOutcome(rows)
+		if err != nil {
 			return nil, err
 		}
 		out = append(out, o)
 	}
 	return out, rows.Err()
+}
+
+// GetLatestAgentOutcome returns the newest reported outcome for a session.
+func (b *Blackboard) GetLatestAgentOutcome(sessionID string) (AgentOutcome, bool, error) {
+	o, err := scanAgentOutcome(b.db.QueryRow(`SELECT `+agentOutcomeColumns+` FROM agent_outcomes WHERE session_id=? ORDER BY created_at DESC, rowid DESC LIMIT 1`, sessionID))
+	if errors.Is(err, sql.ErrNoRows) {
+		return AgentOutcome{}, false, nil
+	}
+	if err != nil {
+		return AgentOutcome{}, false, err
+	}
+	return o, true, nil
 }
 
 // ---- model profiles (core-owned; secrets hold only a reference name) ----

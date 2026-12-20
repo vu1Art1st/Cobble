@@ -357,7 +357,10 @@ func makeFakeRun(e *Engine, t *testing.T, sessionID, content string) (blackboard
 
 func TestRuntimeFakeMultiStepApprovalAndHistory(t *testing.T) {
 	e := testEngine(t, nil)
-	sess, err := e.CreateSession("", "fake")
+	// The writeup role has no research completion gate, so a natural text end
+	// still completes (triage/command/solver require research_status; see the
+	// phase-2 tests for continuation/stalled behavior).
+	sess, err := e.CreateSessionWithRole("", "fake", "writeup")
 	if err != nil {
 		t.Fatal(err)
 	}

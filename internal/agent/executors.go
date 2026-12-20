@@ -111,6 +111,46 @@ func isBinaryBytes(data []byte) bool {
 // ---- file tool execution ----
 
 func executeFileTool(name string, input json.RawMessage, sessionDir, workspaceDir string) (ToolOutcome, error) {
+	return executeFileToolRoots(name, input, sessionDir, workspaceDir, nil)
+}
+
+// resolveSessionPathRoots extends resolveSessionPath with read-only ancestor
+// roots: a delegated child may read its ancestors'/root session's files but can
+// never write there. Paths are matched against absolute targets or the child's
+// own session tree; symlink escapes are validated against the matching root.
+func resolveSessionPathRoots(sessionDir, workspaceDir, userPath string, write bool, readRoots []string) (string, error) {
+	if write || len(readRoots) == 0 {
+		return resolveSessionPath(sessionDir, workspaceDir, userPath, write)
+	}
+	userPath = strings.TrimSpace(userPath)
+	if userPath == "" {
+		userPath = "."
+	}
+	if !filepath.IsAbs(userPath) {
+		return resolveSessionPath(sessionDir, workspaceDir, userPath, false)
+	}
+	target := filepath.Clean(userPath)
+	if withinRoot(sessionDir, target) {
+		return resolveSessionPath(sessionDir, workspaceDir, userPath, false)
+	}
+	for _, root := range readRoots {
+		if !withinRoot(root, target) {
+			continue
+		}
+		real, err := filepath.EvalSymlinks(target)
+		if err != nil {
+			return "", fmt.Errorf("cannot resolve %s: %w", userPath, err)
+		}
+		realRoot, rerr := filepath.EvalSymlinks(root)
+		if rerr != nil || !withinRoot(realRoot, real) {
+			return "", fmt.Errorf("path escapes read-only ancestor directory via symlink: %s", userPath)
+		}
+		return real, nil
+	}
+	return "", fmt.Errorf("path escapes session directory: %s", userPath)
+}
+
+func executeFileToolRoots(name string, input json.RawMessage, sessionDir, workspaceDir string, readRoots []string) (ToolOutcome, error) {
 	fail := func(msg string) (ToolOutcome, error) {
 		return ToolOutcome{Output: msg, IsError: true, ExitCode: -1}, nil
 	}
@@ -127,7 +167,7 @@ func executeFileTool(name string, input json.RawMessage, sessionDir, workspaceDi
 		if strings.TrimSpace(in.FilePath) == "" {
 			return fail("file_path is required")
 		}
-		path, err := resolveSessionPath(sessionDir, workspaceDir, in.FilePath, false)
+		path, err := resolveSessionPathRoots(sessionDir, workspaceDir, in.FilePath, false, readRoots)
 		if err != nil {
 			return fail(err.Error())
 		}
@@ -213,11 +253,11 @@ func executeFileTool(name string, input json.RawMessage, sessionDir, workspaceDi
 
 	case "Edit", "MultiEdit":
 		var in struct {
-			FilePath  string `json:"file_path"`
-			OldString string `json:"old_string"`
-			NewString string `json:"new_string"`
-			ReplaceAll bool  `json:"replace_all"`
-			Edits     []struct {
+			FilePath   string `json:"file_path"`
+			OldString  string `json:"old_string"`
+			NewString  string `json:"new_string"`
+			ReplaceAll bool   `json:"replace_all"`
+			Edits      []struct {
 				OldString  string `json:"old_string"`
 				NewString  string `json:"new_string"`
 				ReplaceAll bool   `json:"replace_all"`
@@ -281,7 +321,7 @@ func executeFileTool(name string, input json.RawMessage, sessionDir, workspaceDi
 		if len(input) > 0 {
 			_ = json.Unmarshal(input, &in)
 		}
-		path, err := resolveSessionPath(sessionDir, workspaceDir, in.Path, false)
+		path, err := resolveSessionPathRoots(sessionDir, workspaceDir, in.Path, false, readRoots)
 		if err != nil {
 			return fail(err.Error())
 		}
@@ -321,7 +361,7 @@ func executeFileTool(name string, input json.RawMessage, sessionDir, workspaceDi
 		if strings.TrimSpace(in.Pattern) == "" {
 			return fail("pattern is required")
 		}
-		base, err := resolveSessionPath(sessionDir, workspaceDir, in.Path, false)
+		base, err := resolveSessionPathRoots(sessionDir, workspaceDir, in.Path, false, readRoots)
 		if err != nil {
 			return fail(err.Error())
 		}
@@ -380,7 +420,7 @@ func executeFileTool(name string, input json.RawMessage, sessionDir, workspaceDi
 		if err != nil {
 			return fail("invalid regex: " + err.Error())
 		}
-		base, err := resolveSessionPath(sessionDir, workspaceDir, in.Path, false)
+		base, err := resolveSessionPathRoots(sessionDir, workspaceDir, in.Path, false, readRoots)
 		if err != nil {
 			return fail(err.Error())
 		}
