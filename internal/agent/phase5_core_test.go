@@ -159,6 +159,118 @@ func llmRequestForTest(text string) llm.CompletionRequest {
 	return llm.CompletionRequest{System: []string{"probe"}, Messages: []llm.Message{llm.UserText(text)}}
 }
 
+func TestPhase5ModelProfileCredentialRefsAndMaxRetries(t *testing.T) {
+	t.Setenv("P5_REF_KEY", "env-secret-value")
+	e, _ := phase3EngineWithSecrets(t, nil)
+	srv := httptest.NewServer(NewServer(e).Handler())
+	defer srv.Close()
+	base := srv.URL + "/api/v1/agent/model-profiles"
+
+	// (a) env: reference survives create, a full UI-style PATCH without api_key,
+	// and a partial PATCH; supplying api_key still stores a new core secret.
+	status, created, _ := phase4JSON(t, http.MethodPost, base, map[string]any{
+		"id": "env-ref", "name": "Env Ref", "format": "openai",
+		"base_url": "https://env.example.test/v1", "model": "env-model",
+		"secret_name": "env:P5_REF_KEY",
+	})
+	if status != http.StatusCreated {
+		t.Fatalf("create env-ref status=%d body=%v", status, created)
+	}
+	createdProfile, _ := created["profile"].(map[string]any)
+	if createdProfile["credential_ref"] != "env:P5_REF_KEY" || createdProfile["has_api_key"] != true || createdProfile["configured"] != true {
+		t.Fatalf("created env-ref profile: %v", created)
+	}
+	row, ok, err := e.board.GetAgentModelProfile("env-ref")
+	if err != nil || !ok || row.SecretName != "env:P5_REF_KEY" {
+		t.Fatalf("stored env-ref row: %+v ok=%v err=%v", row, ok, err)
+	}
+
+	// The Models page PATCHes the full draft (including secret_name) while editing
+	// other fields; without api_key the stored env: reference must remain intact.
+	status, updated, _ := phase4JSON(t, http.MethodPatch, base+"/env-ref", map[string]any{
+		"id": "env-ref", "name": "Env Ref Renamed", "format": "openai",
+		"base_url": "https://env.example.test/v1", "model": "env-model-2",
+		"secret_name": "env:P5_REF_KEY", "context_window": 131072, "max_tokens": 4096,
+		"request_timeout_ms": 120000, "max_retries": 0, "retry_interval_ms": 0,
+		"priority": 100, "pool_enabled": true, "enabled": true,
+		"rate_limit_per_sec": 0, "rate_limit_per_min": 0,
+		"session_header_key": "", "cache_enabled": true,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("patch env-ref status=%d body=%v", status, updated)
+	}
+	patchedProfile, _ := updated["profile"].(map[string]any)
+	if patchedProfile["credential_ref"] != "env:P5_REF_KEY" || patchedProfile["has_api_key"] != true {
+		t.Fatalf("env reference lost after full patch: %v", updated)
+	}
+	// Omitting credential fields entirely must also keep the existing reference.
+	status, kept, _ := phase4JSON(t, http.MethodPatch, base+"/env-ref", map[string]any{"max_tokens": 2048})
+	if status != http.StatusOK {
+		t.Fatalf("partial patch env-ref status=%d body=%v", status, kept)
+	}
+	keptProfile, _ := kept["profile"].(map[string]any)
+	if keptProfile["credential_ref"] != "env:P5_REF_KEY" || keptProfile["has_api_key"] != true {
+		t.Fatalf("env reference lost after partial patch: %v", kept)
+	}
+	// A write-only api_key takes precedence and rotates to a core secret reference.
+	status, rotated, _ := phase4JSON(t, http.MethodPatch, base+"/env-ref", map[string]any{"api_key": "rotated-env-key-123"})
+	if status != http.StatusOK || strings.Contains(fmt.Sprint(rotated), "rotated-env-key-123") {
+		t.Fatalf("rotate env-ref status=%d body=%v", status, rotated)
+	}
+	rotatedProfile, _ := rotated["profile"].(map[string]any)
+	if ref, _ := rotatedProfile["credential_ref"].(string); !strings.HasPrefix(ref, "secret:model-env-ref") {
+		t.Fatalf("rotated credential_ref=%q", ref)
+	}
+	if row, ok, err := e.board.GetAgentModelProfile("env-ref"); err != nil || !ok || row.SecretName != "secret:model-env-ref" {
+		t.Fatalf("stored rotated row: %+v ok=%v err=%v", row, ok, err)
+	}
+
+	// (b) max_retries: omitted on create defaults to 3; explicit 0 is preserved
+	// across create, readback, update and omitted-field updates.
+	status, defaulted, _ := phase4JSON(t, http.MethodPost, base, map[string]any{
+		"id": "retries-default", "name": "Retries Default", "format": "openai",
+		"base_url": "https://env.example.test/v1", "model": "m",
+	})
+	if status != http.StatusCreated || defaulted["profile"].(map[string]any)["max_retries"] != float64(3) {
+		t.Fatalf("create default max_retries status=%d body=%v", status, defaulted)
+	}
+	if row, ok, err := e.board.GetAgentModelProfile("retries-default"); err != nil || !ok || row.MaxRetries != 3 {
+		t.Fatalf("stored default max_retries row: %+v ok=%v err=%v", row, ok, err)
+	}
+
+	status, createdZero, _ := phase4JSON(t, http.MethodPost, base, map[string]any{
+		"id": "retries-zero", "name": "Retries Zero", "format": "openai",
+		"base_url": "https://env.example.test/v1", "model": "m", "max_retries": 0,
+	})
+	if status != http.StatusCreated || createdZero["profile"].(map[string]any)["max_retries"] != float64(0) {
+		t.Fatalf("create max_retries=0 status=%d body=%v", status, createdZero)
+	}
+	if row, ok, err := e.board.GetAgentModelProfile("retries-zero"); err != nil || !ok || row.MaxRetries != 0 {
+		t.Fatalf("stored max_retries=0 row: %+v ok=%v err=%v", row, ok, err)
+	}
+	status, fetched, _ := phase4Request(t, http.MethodGet, base+"/retries-zero", nil, "")
+	if status != http.StatusOK || fetched["profile"].(map[string]any)["max_retries"] != float64(0) {
+		t.Fatalf("get max_retries=0 status=%d body=%v", status, fetched)
+	}
+	// Updating unrelated fields must not turn 0 back into a default.
+	status, keptZero, _ := phase4JSON(t, http.MethodPatch, base+"/retries-zero", map[string]any{"max_tokens": 1024})
+	if status != http.StatusOK || keptZero["profile"].(map[string]any)["max_retries"] != float64(0) {
+		t.Fatalf("patch unrelated field lost max_retries=0: status=%d body=%v", status, keptZero)
+	}
+	// Explicitly updating a default profile to 0 persists 0; later non-zero works.
+	status, zeroed, _ := phase4JSON(t, http.MethodPatch, base+"/retries-default", map[string]any{"max_retries": 0})
+	if status != http.StatusOK || zeroed["profile"].(map[string]any)["max_retries"] != float64(0) {
+		t.Fatalf("update max_retries=0 status=%d body=%v", status, zeroed)
+	}
+	if row, ok, err := e.board.GetAgentModelProfile("retries-default"); err != nil || !ok || row.MaxRetries != 0 {
+		t.Fatalf("stored updated max_retries=0 row: %+v ok=%v err=%v", row, ok, err)
+	}
+	status, five, _ := phase4JSON(t, http.MethodPatch, base+"/retries-default", map[string]any{"max_retries": 5})
+	if status != http.StatusOK || five["profile"].(map[string]any)["max_retries"] != float64(5) {
+		t.Fatalf("update max_retries=5 status=%d body=%v", status, five)
+	}
+}
+
 func TestPhase5SessionPinAndCascadeDelete(t *testing.T) {
 	e := testEngine(t, nil)
 	root, err := e.CreateSession("root", "fake")

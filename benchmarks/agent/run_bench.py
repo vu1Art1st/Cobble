@@ -117,6 +117,10 @@ def start_core(mode: str, temp_dir: Path, port: int) -> tuple[subprocess.Popen[b
             "COBBLE_AGENT_ARCHIVE_DIR": str(archives),
             "COBBLE_MASTER_KEY_FILE": str(runtime / "master.key"),
             "COBBLE_AGENT_ENABLE_FAKE": "1" if mode == "fake" else "0",
+            # Isolated local benchmark fixtures: auto-approve Shell so a real
+            # solving model is not blocked on interactive approval. The benchmark
+            # is not an approval/policy UX test; policy is covered by Go tests.
+            "COBBLE_AGENT_AUTO_APPROVE_SHELL": "1",
             "COBBLE_ROOT": str(ROOT),
         }
     )
@@ -203,15 +207,45 @@ def run_case(
     deadline = time.time() + timeout
     finished = False
     timed_out = False
+    auto_approved = 0
+    last_seq = 0
     while time.time() < deadline:
-        events = request_json(base, "GET", f"/api/v1/agent/sessions/{session_id}/events?after_seq=0&limit=2000").get("events", [])
+        # Page incrementally: real models emit many thinking deltas and the
+        # terminal event can be beyond the first page. Fetching after_seq=0 with
+        # a fixed limit would never see run.finished on long runs.
+        events = request_json(
+            base, "GET", f"/api/v1/agent/sessions/{session_id}/events?after_seq={last_seq}&limit=2000"
+        ).get("events", [])
         for event in events:
+            try:
+                last_seq = max(last_seq, int(event.get("seq", 0)))
+            except (TypeError, ValueError):
+                pass
             payload = event.get("payload") or {}
             if event.get("type") == "run.finished" and (not run_id or payload.get("run_id") == run_id):
                 finished = True
                 break
         if finished:
             break
+        if mode == "real":
+            # The benchmark runs only isolated local fixtures and is not an
+            # approval UX/policy exercise; approve pending tool approvals so a
+            # real model can complete the task (e.g. Shell). Policy/approval
+            # behavior is covered by the Go tests.
+            approvals = request_json(base, "GET", f"/api/v1/agent/sessions/{session_id}/approvals").get("approvals", [])
+            for approval in approvals:
+                if approval.get("status") != "pending":
+                    continue
+                try:
+                    request_json(
+                        base,
+                        "POST",
+                        f"/api/v1/agent/approvals/{approval.get('id')}/decision",
+                        {"decision": "approve", "note": "benchmark auto-approval (isolated local fixture)"},
+                    )
+                    auto_approved += 1
+                except Exception:  # noqa: BLE001 - approval may have expired/been resolved
+                    pass
         time.sleep(0.1 if mode == "fake" else 0.5)
     elapsed_ms = int((time.time() - started) * 1000)
     if not finished:
@@ -241,7 +275,11 @@ def run_case(
     }
     tool_failures = sum(1 for run in tool_runs if run.get("status") not in {"completed"})
     claimed = str(case["expected_flag"]) in final_text
-    evidence_ok = len(evidence) > 0 and tool_failures == 0 and any(run.get("status") == "completed" and run.get("evidence_id") for run in tool_runs)
+    # evidence_ok is structural, not a semantic flag-proof check: the model must
+    # have produced at least one successful tool observation with an evidence
+    # id. Exploratory failed tool calls (common for real models) do not by
+    # themselves invalidate a successful solve; they are reported separately.
+    evidence_ok = len(evidence) > 0 and any(run.get("status") == "completed" and run.get("evidence_id") for run in tool_runs)
     return {
         "id": case["id"],
         "category": case["category"],
@@ -257,6 +295,7 @@ def run_case(
         "false_completion": bool(claimed and not evidence_ok),
         "tool_calls": len(tool_runs),
         "tool_failures": tool_failures,
+        "auto_approved": auto_approved,
         "evidence_count": len(evidence),
         "tokens": tokens,
         "final_text": final_text[:1200],
@@ -305,9 +344,19 @@ def main(argv: list[str] | None = None) -> int:
         results = []
         timeout = args.timeout or (120.0 if args.mode == "fake" else 1800.0)
         for case in cases:
+            print(f"[bench {args.mode}] case {case.get('id')} ...", file=sys.stderr, flush=True)
             try:
-                results.append(run_case(base, args.mode, case, sessions_dir, local_web.url, timeout))
+                result = run_case(base, args.mode, case, sessions_dir, local_web.url, timeout)
+                print(
+                    f"[bench {args.mode}] case {case.get('id')} done: solved={result.get('solved')} "
+                    f"finished={result.get('finished')} elapsed_ms={result.get('elapsed_ms')} "
+                    f"tool_calls={result.get('tool_calls')}",
+                    file=sys.stderr,
+                    flush=True,
+                )
+                results.append(result)
             except Exception as exc:  # noqa: BLE001 - record case failure and continue
+                print(f"[bench {args.mode}] case {case.get('id')} error: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
                 results.append(
                     {
                         "id": case.get("id"),
@@ -327,6 +376,7 @@ def main(argv: list[str] | None = None) -> int:
         solved = sum(1 for r in results if r.get("solved"))
         false_completion = sum(1 for r in results if r.get("false_completion"))
         evidence_ok = sum(1 for r in results if r.get("evidence_ok"))
+        auto_approvals = sum(int(r.get("auto_approved", 0)) for r in results)
         summary = {
             "schema": "cobble-agent-bench-result-v1",
             "mode": args.mode,
@@ -347,6 +397,7 @@ def main(argv: list[str] | None = None) -> int:
                 "solve_rate": round(solved / total, 4) if total else 0,
                 "evidence_ok": evidence_ok,
                 "false_completions": false_completion,
+                "auto_approvals": auto_approvals,
                 "elapsed_ms": int((time.time() - started) * 1000),
                 "total_tokens": sum(int(r.get("tokens", {}).get("input", 0)) + int(r.get("tokens", {}).get("output", 0)) for r in results),
                 "cache_read_tokens": sum(int(r.get("tokens", {}).get("cache_read", 0)) for r in results),

@@ -56,6 +56,6 @@
     "simulated_3h_4h": "phase-2 simulation/deadline tests plus phase-5 archive duration tests",
     "multi_agent": "phase-2 delegation tests (fake provider); real-model multi-agent pending credentials",
     "cancel_recovery": "phase-1 runtime cancel/recovery tests; real-model cancel benchmark pending",
-    "pending_real_model": "Run with --mode real and a configured COBBLE_MODEL_* provider; no real-model result is claimed in this repository snapshot."
+    "pending_real_model": "Real-model results are recorded in docs/prtseek-replication/status/phase-5-benchmark.md; a real run requires a configured COBBLE_MODEL_* provider and is never fabricated when unavailable."
   }
 }

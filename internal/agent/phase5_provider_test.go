@@ -28,7 +28,7 @@ func p5AddProfile(t *testing.T, e *Engine, id, baseURL, model string, mutate fun
 		ID: id, Name: id, Format: "openai", BaseURL: baseURL, Model: model,
 		SecretName: "env:P5_MODEL_KEY", Enabled: true, PoolEnabled: true,
 		ContextWindow: 131072, MaxTokens: 512, RequestTimeoutMS: 5000,
-		MaxRetries: 0, RetryIntervalMS: 1, Priority: 100, CacheEnabled: true,
+		MaxRetries: 3, RetryIntervalMS: 1, Priority: 100, CacheEnabled: true,
 	}
 	if mutate != nil {
 		mutate(&row)

@@ -14,7 +14,7 @@ import type {
 import type { ModelProfile } from "@/lib/workbench-types";
 import { t } from "@/i18n";
 
-interface Draft extends AgentModelProfilePayload {
+export interface Draft extends AgentModelProfilePayload {
   id?: string;
   name: string;
   format: string;
@@ -39,7 +39,7 @@ interface Draft extends AgentModelProfilePayload {
   is_default: boolean;
 }
 
-function draftFrom(profile?: AgentModelProfile): Draft {
+export function draftFrom(profile?: AgentModelProfile): Draft {
   if (!profile) {
     return {
       name: "", format: "openai", base_url: "", model: "", context_window: 131072, max_tokens: 8192,
@@ -58,7 +58,33 @@ function draftFrom(profile?: AgentModelProfile): Draft {
     pool_enabled: profile.pool_enabled ?? true, enabled: profile.enabled ?? true,
     rate_limit_per_sec: profile.rate_limit_per_sec ?? 0, rate_limit_per_min: profile.rate_limit_per_min ?? 0,
     session_header_key: profile.session_header_key ?? "", cache_enabled: profile.cache_enabled ?? true,
-    secret_name: profile.credential_ref?.startsWith("secret:") ? profile.credential_ref : "", is_default: profile.is_default,
+    // Keep the full core credential reference (secret: or env:). It is written
+    // back on save, so editing other fields never clears an env: reference.
+    secret_name: profile.credential_ref ?? "", is_default: profile.is_default,
+  };
+}
+
+export function isReadOnlyModelProfile(profile?: { id?: string } | null): boolean {
+  return profile?.id === "default" || profile?.id === "fake";
+}
+
+/** Prefer an editable DB profile; fall back to the built-in read-only rows. */
+export function pickSelectedModelId(profiles: AgentModelProfile[], current = ""): string {
+  if (current && profiles.some(item => item.id === current)) return current;
+  const editable = profiles.filter(item => !isReadOnlyModelProfile(item));
+  return editable.find(item => item.is_default)?.id
+    ?? editable[0]?.id
+    ?? profiles.find(item => item.is_default)?.id
+    ?? profiles[0]?.id
+    ?? "";
+}
+
+/** Build the PATCH/POST body; an explicit api_key wins over the stored reference. */
+export function buildModelProfilePayload(draft: Draft, apiKey: string): AgentModelProfilePayload {
+  return {
+    ...draft,
+    secret_name: draft.secret_name.trim(),
+    api_key: apiKey.trim() || undefined,
   };
 }
 
@@ -91,7 +117,7 @@ export function CoreModelsView({ navigate, legacyModels }: { navigate: (route: "
       setRoles(roleList);
       setUsage(usageResult.usage.slice(0, 80));
       setTotals(usageResult.totals);
-      setSelectedId(current => current || list.find(item => item.is_default)?.id || list[0]?.id || "");
+      setSelectedId(current => pickSelectedModelId(list, current));
     } catch (cause) {
       if (!signal?.aborted) setError(cause);
     } finally {
@@ -106,6 +132,9 @@ export function CoreModelsView({ navigate, legacyModels }: { navigate: (route: "
   }, [load]);
 
   const selected = useMemo(() => profiles.find(item => item.id === selectedId) ?? null, [profiles, selectedId]);
+  // Built-in env/fake rows are read-only; a new-profile form stays editable even
+  // if the operator types a reserved id (core will reject it with a clear error).
+  const readOnly = isReadOnlyModelProfile(selected);
   useEffect(() => {
     setDraft(draftFrom(selected ?? undefined));
     setApiKey("");
@@ -127,10 +156,10 @@ export function CoreModelsView({ navigate, legacyModels }: { navigate: (route: "
   };
 
   const save = async () => {
-    if (!draft) return;
+    if (!draft || readOnly) return;
     setBusy("save"); setError(null); setMessage("");
     try {
-      const payload: AgentModelProfilePayload = { ...draft, api_key: apiKey.trim() || undefined };
+      const payload = buildModelProfilePayload(draft, apiKey);
       if (draft.id) {
         const saved = await agentApi.updateModelProfile(draft.id, payload);
         setSelectedId(saved.id);
@@ -146,7 +175,7 @@ export function CoreModelsView({ navigate, legacyModels }: { navigate: (route: "
   };
 
   const remove = async () => {
-    if (!selected || !window.confirm(t("modelsCore.deleteConfirm"))) return;
+    if (!selected || readOnly || !window.confirm(t("modelsCore.deleteConfirm"))) return;
     setBusy("delete"); setError(null);
     try {
       await agentApi.deleteModelProfile(selected.id);
@@ -233,6 +262,7 @@ export function CoreModelsView({ navigate, legacyModels }: { navigate: (route: "
                 <strong>{profile.name || profile.id}</strong>{" "}
                 {profile.is_default && <Badge tone="blue">{t("models.defaultBadge")}</Badge>}
                 {profile.fake && <Badge>{t("agent.models.fake")}</Badge>}
+                {isReadOnlyModelProfile(profile) && <Badge>{t("evidence.readOnly")}</Badge>}
                 {!profile.configured && <Badge tone="amber">{t("agent.models.unconfigured")}</Badge>}
                 <div className="muted-copy">{profile.id} · {profile.format} · {profile.model}</div>
                 <div className="muted-copy">
@@ -254,41 +284,42 @@ export function CoreModelsView({ navigate, legacyModels }: { navigate: (route: "
                 <div><h2>{draft.name || t("modelsCore.newProfile")}</h2><p>{t("models.credentialsWriteOnly")}</p></div>
                 {draft.id && <Badge>{draft.id}</Badge>}
               </div>
+              {readOnly && <Notice testId="models-core-readonly">{draft.id} · {t("evidence.readOnly")} · {t("settings.notWritableHere")}</Notice>}
               <div className="form-grid">
-                {!draft.id && <Field label={t("modelsCore.field.id")}><input data-testid="model-id" value={draft.id ?? ""} onChange={event => update("id", event.target.value)} placeholder={t("modelsCore.idPlaceholder")} /></Field>}
-                <Field label={t("models.field.name")}><input data-testid="model-name" value={draft.name} onChange={event => update("name", event.target.value)} /></Field>
-                <Field label={t("models.field.format")}><select data-testid="model-format" value={draft.format} onChange={event => update("format", event.target.value)}><option value="openai">OpenAI Chat</option><option value="anthropic">Anthropic</option><option value="openai-responses">OpenAI Responses</option></select></Field>
-                <Field label={t("models.field.baseUrl")}><input data-testid="model-base-url" value={draft.base_url} onChange={event => update("base_url", event.target.value)} /></Field>
-                <Field label={t("models.field.model")}><div className="field-with-action"><input data-testid="model-model" value={draft.model} onChange={event => update("model", event.target.value)} /><Button data-testid="model-discover" variant="outline" size="sm" disabled={!draft.id || busy !== ""} onClick={() => void discover()}>{busy === "discover" ? t("models.discovering") : t("models.discover")}</Button></div></Field>
-                {discovered.length > 0 && <Field label={t("models.useDiscovered")}><select data-testid="model-discovered-select" value={draft.model} onChange={event => update("model", event.target.value)}>{discovered.map(item => <option key={item} value={item}>{item}</option>)}</select></Field>}
-                <Field label={t("models.field.apiKey")} hint={selected?.credential_ref || ""}><input data-testid="model-api-key" type="password" autoComplete="new-password" value={apiKey} onChange={event => setApiKey(event.target.value)} placeholder={selected?.has_api_key ? t("models.apiKeyPlaceholder") : t("models.apiKeyPlaceholderEmpty")} /></Field>
-                <Field label={t("modelsCore.field.secretRef")}><input data-testid="model-secret-ref" value={draft.secret_name} onChange={event => update("secret_name", event.target.value)} placeholder="secret:model-key / env:COBBLE_MODEL_API_KEY" /></Field>
-                <Field label={t("models.field.contextWindow")}><input data-testid="model-context-window" type="number" value={draft.context_window} onChange={event => update("context_window", Number(event.target.value))} /></Field>
-                <Field label={t("models.field.maxTokens")}><input data-testid="model-max-tokens" type="number" value={draft.max_tokens} onChange={event => update("max_tokens", Number(event.target.value))} /></Field>
-                <Field label={t("models.field.thinking")}><select data-testid="model-thinking" value={draft.thinking_type} onChange={event => update("thinking_type", event.target.value)}><option value="enabled">{t("models.thinking.enabled")}</option><option value="disabled">{t("models.thinking.disabled")}</option><option value="">{t("modelsCore.modelDefault")}</option></select></Field>
-                <Field label={t("models.field.effort")} hint={selected?.verified_efforts?.length ? t("modelsCore.verifiedEfforts", { list: selected.verified_efforts.join(", ") }) : t("modelsCore.unverifiedEffort")}><select data-testid="model-effort" value={draft.reasoning_effort} onChange={event => update("reasoning_effort", event.target.value)}><option value="">{t("modelsCore.modelDefault")}</option>{["low", "medium", "high", "max"].map(value => <option key={value} value={value}>{value}</option>)}</select></Field>
-                <Field label={t("modelsCore.field.timeoutMs")}><input data-testid="model-timeout-ms" type="number" value={draft.request_timeout_ms} onChange={event => update("request_timeout_ms", Number(event.target.value))} /></Field>
-                <Field label={t("models.field.retries")}><input data-testid="model-retries" type="number" value={draft.max_retries} onChange={event => update("max_retries", Number(event.target.value))} /></Field>
-                <Field label={t("modelsCore.field.retryInterval")}><input data-testid="model-retry-interval" type="number" value={draft.retry_interval_ms} onChange={event => update("retry_interval_ms", Number(event.target.value))} /></Field>
-                <Field label={t("models.field.ratePerSecond")}><input data-testid="model-rate-sec" type="number" value={draft.rate_limit_per_sec} onChange={event => update("rate_limit_per_sec", Number(event.target.value))} /></Field>
-                <Field label={t("models.field.rateLimit")}><input data-testid="model-rate-min" type="number" value={draft.rate_limit_per_min} onChange={event => update("rate_limit_per_min", Number(event.target.value))} /></Field>
-                <Field label={t("models.field.proxy")}><input data-testid="model-proxy" value={draft.proxy} onChange={event => update("proxy", event.target.value)} /></Field>
-                <Field label={t("modelsCore.field.priority")}><input data-testid="model-priority" type="number" value={draft.priority} onChange={event => update("priority", Number(event.target.value))} /></Field>
-                <Field label={t("modelsCore.field.sessionHeader")}><input data-testid="model-session-header" value={draft.session_header_key} onChange={event => update("session_header_key", event.target.value)} /></Field>
+                {!draft.id && <Field label={t("modelsCore.field.id")}><input data-testid="model-id" value={draft.id ?? ""} disabled={readOnly} onChange={event => update("id", event.target.value)} placeholder={t("modelsCore.idPlaceholder")} /></Field>}
+                <Field label={t("models.field.name")}><input data-testid="model-name" value={draft.name} disabled={readOnly} onChange={event => update("name", event.target.value)} /></Field>
+                <Field label={t("models.field.format")}><select data-testid="model-format" value={draft.format} disabled={readOnly} onChange={event => update("format", event.target.value)}><option value="openai">OpenAI Chat</option><option value="anthropic">Anthropic</option><option value="openai-responses">OpenAI Responses</option></select></Field>
+                <Field label={t("models.field.baseUrl")}><input data-testid="model-base-url" value={draft.base_url} disabled={readOnly} onChange={event => update("base_url", event.target.value)} /></Field>
+                <Field label={t("models.field.model")}><div className="field-with-action"><input data-testid="model-model" value={draft.model} disabled={readOnly} onChange={event => update("model", event.target.value)} /><Button data-testid="model-discover" variant="outline" size="sm" disabled={readOnly || !draft.id || busy !== ""} onClick={() => void discover()}>{busy === "discover" ? t("models.discovering") : t("models.discover")}</Button></div></Field>
+                {discovered.length > 0 && <Field label={t("models.useDiscovered")}><select data-testid="model-discovered-select" value={draft.model} disabled={readOnly} onChange={event => update("model", event.target.value)}>{discovered.map(item => <option key={item} value={item}>{item}</option>)}</select></Field>}
+                <Field label={t("models.field.apiKey")} hint={selected?.credential_ref || ""}><input data-testid="model-api-key" type="password" autoComplete="new-password" value={apiKey} disabled={readOnly} onChange={event => setApiKey(event.target.value)} placeholder={selected?.has_api_key ? t("models.apiKeyPlaceholder") : t("models.apiKeyPlaceholderEmpty")} /></Field>
+                <Field label={t("modelsCore.field.secretRef")}><input data-testid="model-secret-ref" value={draft.secret_name} disabled={readOnly} onChange={event => update("secret_name", event.target.value)} placeholder="secret:model-key / env:COBBLE_MODEL_API_KEY" /></Field>
+                <Field label={t("models.field.contextWindow")}><input data-testid="model-context-window" type="number" value={draft.context_window} disabled={readOnly} onChange={event => update("context_window", Number(event.target.value))} /></Field>
+                <Field label={t("models.field.maxTokens")}><input data-testid="model-max-tokens" type="number" value={draft.max_tokens} disabled={readOnly} onChange={event => update("max_tokens", Number(event.target.value))} /></Field>
+                <Field label={t("models.field.thinking")}><select data-testid="model-thinking" value={draft.thinking_type} disabled={readOnly} onChange={event => update("thinking_type", event.target.value)}><option value="enabled">{t("models.thinking.enabled")}</option><option value="disabled">{t("models.thinking.disabled")}</option><option value="">{t("modelsCore.modelDefault")}</option></select></Field>
+                <Field label={t("models.field.effort")} hint={selected?.verified_efforts?.length ? t("modelsCore.verifiedEfforts", { list: selected.verified_efforts.join(", ") }) : t("modelsCore.unverifiedEffort")}><select data-testid="model-effort" value={draft.reasoning_effort} disabled={readOnly} onChange={event => update("reasoning_effort", event.target.value)}><option value="">{t("modelsCore.modelDefault")}</option>{["low", "medium", "high", "max"].map(value => <option key={value} value={value}>{value}</option>)}</select></Field>
+                <Field label={t("modelsCore.field.timeoutMs")}><input data-testid="model-timeout-ms" type="number" value={draft.request_timeout_ms} disabled={readOnly} onChange={event => update("request_timeout_ms", Number(event.target.value))} /></Field>
+                <Field label={t("models.field.retries")}><input data-testid="model-retries" type="number" value={draft.max_retries} disabled={readOnly} onChange={event => update("max_retries", Number(event.target.value))} /></Field>
+                <Field label={t("modelsCore.field.retryInterval")}><input data-testid="model-retry-interval" type="number" value={draft.retry_interval_ms} disabled={readOnly} onChange={event => update("retry_interval_ms", Number(event.target.value))} /></Field>
+                <Field label={t("models.field.ratePerSecond")}><input data-testid="model-rate-sec" type="number" value={draft.rate_limit_per_sec} disabled={readOnly} onChange={event => update("rate_limit_per_sec", Number(event.target.value))} /></Field>
+                <Field label={t("models.field.rateLimit")}><input data-testid="model-rate-min" type="number" value={draft.rate_limit_per_min} disabled={readOnly} onChange={event => update("rate_limit_per_min", Number(event.target.value))} /></Field>
+                <Field label={t("models.field.proxy")}><input data-testid="model-proxy" value={draft.proxy} disabled={readOnly} onChange={event => update("proxy", event.target.value)} /></Field>
+                <Field label={t("modelsCore.field.priority")}><input data-testid="model-priority" type="number" value={draft.priority} disabled={readOnly} onChange={event => update("priority", Number(event.target.value))} /></Field>
+                <Field label={t("modelsCore.field.sessionHeader")}><input data-testid="model-session-header" value={draft.session_header_key} disabled={readOnly} onChange={event => update("session_header_key", event.target.value)} /></Field>
               </div>
               <div className="toggle-row">
-                <label className="toggle-label"><input data-testid="model-enabled" type="checkbox" checked={draft.enabled} onChange={event => update("enabled", event.target.checked)} />{t("modelsCore.field.enabled")}</label>
-                <label className="toggle-label"><input data-testid="model-pool" type="checkbox" checked={draft.pool_enabled} onChange={event => update("pool_enabled", event.target.checked)} />{t("modelsCore.field.pool")}</label>
-                <label className="toggle-label"><input data-testid="model-cache" type="checkbox" checked={draft.cache_enabled} onChange={event => update("cache_enabled", event.target.checked)} />{t("modelsCore.field.cache")}</label>
-                <label className="toggle-label"><input data-testid="model-default" type="checkbox" checked={draft.is_default} onChange={event => update("is_default", event.target.checked)} />{t("models.isDefault")}</label>
+                <label className="toggle-label"><input data-testid="model-enabled" type="checkbox" checked={draft.enabled} disabled={readOnly} onChange={event => update("enabled", event.target.checked)} />{t("modelsCore.field.enabled")}</label>
+                <label className="toggle-label"><input data-testid="model-pool" type="checkbox" checked={draft.pool_enabled} disabled={readOnly} onChange={event => update("pool_enabled", event.target.checked)} />{t("modelsCore.field.pool")}</label>
+                <label className="toggle-label"><input data-testid="model-cache" type="checkbox" checked={draft.cache_enabled} disabled={readOnly} onChange={event => update("cache_enabled", event.target.checked)} />{t("modelsCore.field.cache")}</label>
+                <label className="toggle-label"><input data-testid="model-default" type="checkbox" checked={draft.is_default} disabled={readOnly} onChange={event => update("is_default", event.target.checked)} />{t("models.isDefault")}</label>
               </div>
               <div className="panel-actions">
-                <Button data-testid="model-save" disabled={busy !== "" || !draft.name.trim() || !draft.model.trim()} onClick={() => void save()}><Save size={14} />{busy === "save" ? t("common.saving") : t("models.saveProfile")}</Button>
+                <Button data-testid="model-save" disabled={readOnly || busy !== "" || !draft.name.trim() || !draft.model.trim()} onClick={() => void save()}><Save size={14} />{busy === "save" ? t("common.saving") : t("models.saveProfile")}</Button>
                 {draft.id && <Button variant="outline" data-testid="model-test" disabled={busy !== ""} onClick={() => void test()}><Activity size={14} />{busy === "test" ? t("models.probing") : t("modelsCore.test")}</Button>}
-                {draft.id && !selected?.is_default && <Button variant="outline" data-testid="model-set-default" disabled={busy !== ""} onClick={() => void makeDefault()}><CheckCircle2 size={14} />{t("modelsCore.setDefault")}</Button>}
-                {draft.id && <Button variant="outline" data-testid="model-probe-effort" disabled={busy !== ""} onClick={() => void probeEfforts()}><Server size={14} />{t("modelsCore.probeEffort")}</Button>}
+                {draft.id && !selected?.is_default && <Button variant="outline" data-testid="model-set-default" disabled={busy !== "" || draft.id === "fake"} onClick={() => void makeDefault()}><CheckCircle2 size={14} />{t("modelsCore.setDefault")}</Button>}
+                {draft.id && <Button variant="outline" data-testid="model-probe-effort" disabled={readOnly || busy !== ""} onClick={() => void probeEfforts()}><Server size={14} />{t("modelsCore.probeEffort")}</Button>}
                 {draft.id && selected?.health && <Button variant="outline" data-testid="model-reset-health" disabled={busy !== ""} onClick={() => void resetHealth()}>{t("modelsCore.resetHealth")}</Button>}
-                {draft.id && <Button variant="destructive" data-testid="model-delete" disabled={busy !== ""} onClick={() => void remove()}><Trash2 size={14} />{t("modelsCore.delete")}</Button>}
+                {draft.id && <Button variant="destructive" data-testid="model-delete" disabled={readOnly || busy !== ""} onClick={() => void remove()}><Trash2 size={14} />{t("modelsCore.delete")}</Button>}
               </div>
               {testResult && (
                 <Notice tone={testResult.ok ? "success" : "error"} testId="model-test-result">

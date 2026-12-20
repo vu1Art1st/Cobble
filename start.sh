@@ -787,7 +787,11 @@ run_workbench_foreground() {
 runtime_check() {
   local _py="$CP_DIR/.venv/bin/python"
   if [ ! -x "$_py" ]; then
-    echo "模型运行时: 未知（缺少 $CP_DIR/.venv，跳过）" >&2
+    if command -v uv >/dev/null 2>&1; then
+      echo "模型运行时: 未静态检查（无 .venv；workbench 将经 uv run 启动，Agent 使用 core 模型配置）" >&2
+    else
+      echo "模型运行时: 未知（缺少 $CP_DIR/.venv 且未找到 uv，跳过）" >&2
+    fi
     return 0
   fi
   local _report
@@ -876,7 +880,13 @@ workbench_check() {
     if [ -n "$_missing" ]; then _missing="$_missing、前端依赖"; else _missing="前端依赖"; fi
   fi
   if [ -n "$_missing" ]; then
-    echo "工作台前置缺失: $_missing（core 不受影响，可先忽略）" >&2
+    echo "工作台前置缺失: $_missing（core/Contest Auto 不受影响；工作台不可用，检查未通过）" >&2
+    return 1
+  fi
+  if [ -f "$FE_DIR/dist/index.html" ]; then
+    echo "工作台就绪: 控制面可用（.venv 或 uv run）、前端产物就绪（$FE_DIR/dist）"
+  else
+    echo "工作台就绪: 控制面可用（.venv 或 uv run）；前端产物待首次 workbench 构建（$FE_DIR/node_modules）"
   fi
   return 0
 }

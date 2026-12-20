@@ -1066,9 +1066,9 @@ func (b *Blackboard) UpsertAgentModelProfile(p AgentModelProfile) error {
 	if p.RequestTimeoutMS <= 0 {
 		p.RequestTimeoutMS = 120000
 	}
-	if p.MaxRetries == 0 {
-		p.MaxRetries = 3
-	}
+	// MaxRetries is not defaulted here: 0 disables per-profile retries and is a
+	// valid persisted value. Create paths default it to 3 when the caller omits
+	// max_retries.
 	if p.Priority == 0 {
 		p.Priority = 100
 	}

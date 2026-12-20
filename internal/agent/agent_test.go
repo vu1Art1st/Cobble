@@ -52,6 +52,72 @@ func waitFor(t *testing.T, timeout time.Duration, what string, cond func() bool)
 	t.Fatalf("timed out waiting for %s", what)
 }
 
+// runFinishedEvents filters the terminal run.finished events for one run.
+func runFinishedEvents(events []blackboard.AgentEvent, runID string) []blackboard.AgentEvent {
+	var out []blackboard.AgentEvent
+	for _, ev := range events {
+		if ev.Type == "run.finished" && ev.RunID == runID {
+			out = append(out, ev)
+		}
+	}
+	return out
+}
+
+// requireRunFinishedPersisted checks the terminal-visibility invariant at the
+// instant a caller observes run.EndedAt > 0: run.finished must already be
+// persisted, exactly once, and match the terminal run row. It reads the event
+// table immediately once and never polls for the event, so a regression in
+// write ordering fails the test instead of being masked by a later wait.
+func requireRunFinishedPersisted(t *testing.T, e *Engine, sessionID string, run blackboard.AgentRun) {
+	t.Helper()
+	events, err := e.board.ListAgentEvents(sessionID, 0, 5000)
+	if err != nil {
+		t.Fatalf("list events after run %s became terminal: %v", run.ID, err)
+	}
+	finished := runFinishedEvents(events, run.ID)
+	if len(finished) == 0 {
+		t.Fatalf("run %s was observed terminal (status=%s terminal_reason=%s ended_at=%d) before its run.finished event was persisted", run.ID, run.Status, run.TerminalReason, run.EndedAt)
+	}
+	if len(finished) > 1 {
+		t.Fatalf("run %s persisted %d run.finished events, want exactly 1", run.ID, len(finished))
+	}
+	var payload map[string]any
+	if err := json.Unmarshal([]byte(finished[0].PayloadJSON), &payload); err != nil {
+		t.Fatalf("run.finished payload for %s is not JSON: %v", run.ID, err)
+	}
+	if got, _ := payload["run_id"].(string); got != run.ID {
+		t.Fatalf("run.finished payload run_id=%v want %q", payload["run_id"], run.ID)
+	}
+	if got, _ := payload["status"].(string); got != run.Status {
+		t.Fatalf("run.finished payload status=%v want terminal run status %q", payload["status"], run.Status)
+	}
+	if got, _ := payload["terminal_reason"].(string); got != run.TerminalReason {
+		t.Fatalf("run.finished payload terminal_reason=%v want %q", payload["terminal_reason"], run.TerminalReason)
+	}
+}
+
+// waitRunTerminalObserved polls until the run row exposes ended_at and then
+// immediately verifies that run.finished was already persisted. It deliberately
+// does not wait for the event separately.
+func waitRunTerminalObserved(t *testing.T, e *Engine, sessionID, runID string, timeout time.Duration) blackboard.AgentRun {
+	t.Helper()
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		run, ok, err := e.board.GetAgentRun(runID)
+		if err != nil {
+			t.Fatalf("get run %s: %v", runID, err)
+		}
+		if ok && run.EndedAt > 0 {
+			requireRunFinishedPersisted(t, e, sessionID, run)
+			return run
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	run, _, _ := e.board.GetAgentRun(runID)
+	t.Fatalf("run %s did not reach terminal state in %s (status=%s ended_at=%d)", runID, timeout, run.Status, run.EndedAt)
+	return run
+}
+
 func runCall(t *testing.T, e *Engine, sessionID, tool, input string) ToolOutcome {
 	t.Helper()
 	out, err := e.broker.Execute(t.Context(), ToolCall{
@@ -347,6 +413,9 @@ func makeFakeRun(e *Engine, t *testing.T, sessionID, content string) (blackboard
 		}
 		run, ok, _ := e.board.GetAgentRun(runID)
 		if ok && run.EndedAt > 0 {
+			// Observing the terminal row must imply run.finished is already
+			// persisted; do not wait for a later event poll here.
+			requireRunFinishedPersisted(t, e, sessionID, run)
 			return turn, runID
 		}
 		time.Sleep(30 * time.Millisecond)
@@ -409,6 +478,9 @@ func TestRuntimeFakeMultiStepApprovalAndHistory(t *testing.T) {
 			t.Fatalf("missing event type %s in %v", want, types)
 		}
 	}
+	if got := len(runFinishedEvents(events, runID)); got != 1 {
+		t.Fatalf("run %s persisted %d run.finished events, want exactly 1", runID, got)
+	}
 	messages, _ := e.board.ListAgentMessages(sess.ID, 0, 1000)
 	var hasAssistantText bool
 	for _, m := range messages {
@@ -451,6 +523,12 @@ func TestRuntimeFakeMultiStepApprovalAndHistory(t *testing.T) {
 	if len(recs) < 4 {
 		t.Fatalf("expected evidence for two turns, got %d", len(recs))
 	}
+	eventsAfter, _ := e.board.ListAgentEvents(sess.ID, 0, 2000)
+	for _, rid := range []string{runID, run2} {
+		if got := len(runFinishedEvents(eventsAfter, rid)); got != 1 {
+			t.Fatalf("run %s persisted %d run.finished events after second turn, want exactly 1", rid, got)
+		}
+	}
 }
 
 func TestRuntimeStopAndRecovery(t *testing.T) {
@@ -484,11 +562,7 @@ func TestRuntimeStopAndRecovery(t *testing.T) {
 	if err != nil || !active || stoppedRun != runID {
 		t.Fatalf("stop: run=%s active=%v err=%v", stoppedRun, active, err)
 	}
-	waitFor(t, 5*time.Second, "run cancelled", func() bool {
-		run, ok, _ := e.board.GetAgentRun(runID)
-		return ok && run.EndedAt > 0
-	})
-	run, _, _ := e.board.GetAgentRun(runID)
+	run := waitRunTerminalObserved(t, e, sess.ID, runID, 5*time.Second)
 	if run.Status != "cancelled" {
 		t.Fatalf("expected cancelled run, got %+v", run)
 	}
@@ -589,10 +663,7 @@ func TestServerAPIUploadAndMessage(t *testing.T) {
 	}
 	t.Logf("sent=%+v", sent)
 	resp.Body.Close()
-	waitFor(t, 5*time.Second, "api run finished", func() bool {
-		run, ok, _ := e.board.GetAgentRun(sent.RunID)
-		return ok && run.EndedAt > 0
-	})
+	waitRunTerminalObserved(t, e, created.Session.ID, sent.RunID, 5*time.Second)
 	// events list + overview + session list
 	resp, err = http.Get(srv.URL + "/api/v1/agent/sessions/" + created.Session.ID + "/events?after_seq=0")
 	if err != nil || resp.StatusCode != 200 {
@@ -633,6 +704,18 @@ func TestServerAPIUploadAndMessage(t *testing.T) {
 		t.Fatalf("approval decision status %d", resp.StatusCode)
 	}
 	resp.Body.Close()
+	// The second run is still finishing after approval; wait for it (approving
+	// any follow-up approval) so test cleanup never closes the DB under a
+	// still-running runtime goroutine.
+	waitFor(t, 5*time.Second, "api background run settled", func() bool {
+		approvals, _ := e.board.ListAgentApprovals(created.Session.ID, 200)
+		for _, a := range approvals {
+			if a.Status == "pending" {
+				_, _ = e.DecideApproval(a.ID, "approve", "tester", "ok")
+			}
+		}
+		return e.ActiveRunID(created.Session.ID) == ""
+	})
 }
 
 func TestRuntimeMaxTurnsSettlement(t *testing.T) {
@@ -648,11 +731,7 @@ func TestRuntimeMaxTurnsSettlement(t *testing.T) {
 	if err != nil {
 		t.Fatalf("send: %v", err)
 	}
-	waitFor(t, 8*time.Second, "settlement run finish", func() bool {
-		run, ok, _ := e.board.GetAgentRun(runID)
-		return ok && run.EndedAt > 0
-	})
-	run, _, _ := e.board.GetAgentRun(runID)
+	run := waitRunTerminalObserved(t, e, sess.ID, runID, 8*time.Second)
 	if run.Status != "max_turns" {
 		t.Fatalf("expected max_turns status, got %+v", run)
 	}

@@ -181,16 +181,26 @@ func (e *Engine) recoverStale() error {
 		run.TerminalReason = "server_restart"
 		run.Error = "core restarted before the run finished; send a new message to continue"
 		run.EndedAt = now
-		_ = e.board.UpdateAgentRun(run)
+		// Persist run.interrupted before the terminal run row becomes visible,
+		// mirroring the run.finished ordering in runSession/failRun. A failure
+		// to write the event is reported but never leaves the stale run row
+		// running.
+		eventErr := e.appendEventWithRetry(run.SessionID, run.ID, run.TurnID, "run.interrupted", map[string]any{
+			"run_id": run.ID, "turn_id": run.TurnID, "status": "interrupted", "reason": "server_restart",
+		})
+		if eventErr != nil {
+			fmt.Fprintf(os.Stderr, "cobble: agent run %s run.interrupted event not persisted: %v\n", run.ID, eventErr)
+		}
 		if turn, ok, _ := e.board.GetAgentTurn(run.TurnID); ok {
 			turn.Status = "interrupted"
 			turn.Error = run.Error
 			_ = e.board.UpdateAgentTurn(turn)
 		}
 		_ = e.board.TouchAgentSession(run.SessionID, "idle")
-		e.emitEvent(run.SessionID, run.ID, run.TurnID, "run.interrupted", map[string]any{
-			"run_id": run.ID, "turn_id": run.TurnID, "status": "interrupted", "reason": "server_restart",
-		})
+		e.updateRunTerminal(run)
+		if eventErr == nil {
+			e.wakeSession(run.SessionID)
+		}
 	}
 	return nil
 }
@@ -202,6 +212,14 @@ func (e *Engine) emitEvent(sessionID, runID, turnID, typ string, payload any) bl
 	if err != nil {
 		return blackboard.AgentEvent{}
 	}
+	e.wakeSession(sessionID)
+	return ev
+}
+
+// wakeSession notifies stream subscribers that at least one new event row was
+// committed. It is split out of emitEvent so terminating runs can persist
+// run.finished and commit the terminal run row before subscribers are woken.
+func (e *Engine) wakeSession(sessionID string) {
 	e.mu.Lock()
 	for ch := range e.subs[sessionID] {
 		select {
@@ -210,7 +228,67 @@ func (e *Engine) emitEvent(sessionID, runID, turnID, typ string, payload any) bl
 		}
 	}
 	e.mu.Unlock()
-	return ev
+}
+
+// runTerminalWriteAttempts bounds retries for terminal run bookkeeping. SQLite
+// is opened with a single connection and a busy timeout; retrying transient
+// errors keeps a finished run from being left in running or losing its
+// terminal event.
+const runTerminalWriteAttempts = 3
+
+func retryRunWrite(op func() error) error {
+	var err error
+	for attempt := 0; attempt < runTerminalWriteAttempts; attempt++ {
+		if err = op(); err == nil {
+			return nil
+		}
+		if attempt+1 < runTerminalWriteAttempts {
+			time.Sleep(time.Duration(attempt+1) * 10 * time.Millisecond)
+		}
+	}
+	return err
+}
+
+// appendEventWithRetry persists an event row without waking subscribers.
+func (e *Engine) appendEventWithRetry(sessionID, runID, turnID, typ string, payload any) error {
+	ev := blackboard.AgentEvent{
+		SessionID: sessionID, RunID: runID, TurnID: turnID, Type: typ, PayloadJSON: mustJSON(payload),
+	}
+	return retryRunWrite(func() error {
+		_, err := e.board.AddAgentEvent(ev)
+		return err
+	})
+}
+
+// updateRunTerminal writes the terminal agent_runs row with bounded retries.
+// Callers must persist the terminal event first so an observer that sees
+// ended_at > 0 can already read run.finished/run.interrupted.
+func (e *Engine) updateRunTerminal(run blackboard.AgentRun) {
+	if err := retryRunWrite(func() error { return e.board.UpdateAgentRun(run) }); err != nil {
+		fmt.Fprintf(os.Stderr, "cobble: agent run %s terminal state not persisted: %v\n", run.ID, err)
+	}
+}
+
+// persistRunFinished writes the run.finished audit and event rows in that
+// order without waking subscribers, and reports whether the event was
+// persisted. Callers then update turn/session state and the terminal run row
+// (updateRunTerminal), and finally call wakeSession so push consumers only see
+// run.finished after the terminal state is visible. If the event write fails
+// after retries the caller still terminalizes the run: a DB hiccup must not
+// leave the run stuck in running. The audit/event write is retried, and a
+// failure is reported on stderr instead of being silently dropped.
+func (e *Engine) persistRunFinished(sessionID, runID, turnID string, eventPayload, auditPayload map[string]any) bool {
+	auditJSON := mustJSON(auditPayload)
+	if err := retryRunWrite(func() error {
+		return e.board.AppendAgentAudit(sessionID, "runtime", "run.finished", runID, auditJSON)
+	}); err != nil {
+		fmt.Fprintf(os.Stderr, "cobble: agent run %s run.finished audit not persisted: %v\n", runID, err)
+	}
+	if err := e.appendEventWithRetry(sessionID, runID, turnID, "run.finished", eventPayload); err != nil {
+		fmt.Fprintf(os.Stderr, "cobble: agent run %s run.finished event not persisted: %v\n", runID, err)
+		return false
+	}
+	return true
 }
 
 // Subscribe wakes the caller whenever a new event lands for the session.
@@ -1134,7 +1212,6 @@ func (e *Engine) runSession(ctx context.Context, ar *activeRun, sess blackboard.
 	if run.Model == "" {
 		run.Model = profile.Model
 	}
-	_ = e.board.UpdateAgentRun(run)
 	turnStatus := "completed"
 	if status != "completed" && status != "max_turns" && status != "blocked" && status != "chat_only" {
 		turnStatus = "failed"
@@ -1142,6 +1219,29 @@ func (e *Engine) runSession(ctx context.Context, ar *activeRun, sess blackboard.
 	if status == "cancelled" {
 		turnStatus = "cancelled"
 	}
+	sessionStatus := "idle"
+	if status == "failed" {
+		sessionStatus = "error"
+	}
+	// Terminal-visibility ordering (P1-3): commit the run.finished audit and
+	// event rows first, then the terminal turn/session rows, and write the
+	// terminal agent_runs row (status/ended_at) last. Any observer that sees
+	// run.EndedAt > 0 therefore also sees run.finished and the terminal
+	// turn/session state already persisted. Subscribers are woken only after
+	// the run row is updated, so SSE/push consumers never receive
+	// run.finished while the run still reads as running. An event poller can
+	// still observe the event row in the tiny window before the run row is
+	// updated; that is the trade-off for keeping blackboard's per-statement
+	// APIs, and it is strictly smaller than the previous terminal-row-first
+	// window. If event persistence fails after retries we still terminalize
+	// the run below so a DB failure cannot leave it stuck in running.
+	eventPersisted := e.persistRunFinished(ar.sessionID, ar.runID, ar.turnID, map[string]any{
+		"run_id": ar.runID, "turn_id": ar.turnID, "status": status, "terminal_reason": terminalReason,
+		"error": runErr, "turns": finalTurns, "usage": json.RawMessage(usageJSON),
+		"duration_ms": time.Since(start).Milliseconds(), "model": profile.Model,
+	}, map[string]any{
+		"status": status, "terminal_reason": terminalReason, "turns": finalTurns, "usage": json.RawMessage(usageJSON), "error": runErr,
+	})
 	if turn, ok, _ := e.board.GetAgentTurn(ar.turnID); ok {
 		turn.Status = turnStatus
 		turn.Model = profile.Model
@@ -1152,19 +1252,11 @@ func (e *Engine) runSession(ctx context.Context, ar *activeRun, sess blackboard.
 		}
 		_ = e.board.UpdateAgentTurn(turn)
 	}
-	sessionStatus := "idle"
-	if status == "failed" {
-		sessionStatus = "error"
-	}
 	_ = e.board.TouchAgentSession(ar.sessionID, sessionStatus)
-	_ = e.board.AppendAgentAudit(ar.sessionID, "runtime", "run.finished", ar.runID, mustJSON(map[string]any{
-		"status": status, "terminal_reason": terminalReason, "turns": finalTurns, "usage": json.RawMessage(usageJSON), "error": runErr,
-	}))
-	e.emitEvent(ar.sessionID, ar.runID, ar.turnID, "run.finished", map[string]any{
-		"run_id": ar.runID, "turn_id": ar.turnID, "status": status, "terminal_reason": terminalReason,
-		"error": runErr, "turns": finalTurns, "usage": json.RawMessage(usageJSON),
-		"duration_ms": time.Since(start).Milliseconds(), "model": profile.Model,
-	})
+	e.updateRunTerminal(run)
+	if eventPersisted {
+		e.wakeSession(ar.sessionID)
+	}
 	if isRoot {
 		e.maybeAutoArchive(ar.sessionID, status, terminalReason, start, e.now())
 	}
@@ -1203,26 +1295,11 @@ func (e *Engine) emitResearchState(ar *activeRun, st CTFResearchState) {
 }
 
 func (e *Engine) failRun(ar *activeRun, sess blackboard.AgentSession, run blackboard.AgentRun, start time.Time, code, msg string) {
-	e.detachActive(ar)
 	now := time.Now().Unix()
 	run.Status = "failed"
 	run.TerminalReason = code
 	run.Error = msg
 	run.EndedAt = now
-	_ = e.board.UpdateAgentRun(run)
-	if turn, ok, _ := e.board.GetAgentTurn(ar.turnID); ok {
-		turn.Status = "failed"
-		turn.Error = msg
-		_ = e.board.UpdateAgentTurn(turn)
-	}
-	_ = e.board.TouchAgentSession(ar.sessionID, "error")
-	e.emitEvent(ar.sessionID, ar.runID, ar.turnID, "run.finished", map[string]any{
-		"run_id": ar.runID, "turn_id": ar.turnID, "status": "failed", "terminal_reason": code,
-		"error": msg, "duration_ms": time.Since(start).Milliseconds(),
-	})
-	_ = e.board.AppendAgentAudit(ar.sessionID, "runtime", "run.finished", ar.runID, mustJSON(map[string]any{
-		"status": "failed", "terminal_reason": code, "error": msg,
-	}))
 	if sess.ParentSessionID == "" && ar.workflow != nil {
 		ar.workflow.cancel()
 		ar.workflow.wg.Wait()
@@ -1232,6 +1309,27 @@ func (e *Engine) failRun(ar *activeRun, sess blackboard.AgentSession, run blackb
 			delete(e.workflows, sess.ID)
 		}
 		e.mu.Unlock()
+	}
+	e.detachActive(ar)
+	// Same terminal-visibility ordering as the normal runSession tail: the
+	// run.finished event/audit are persisted before the terminal run row, and
+	// subscribers are woken afterwards. A failed event write is retried and
+	// reported but still terminalizes the run.
+	eventPersisted := e.persistRunFinished(ar.sessionID, ar.runID, ar.turnID, map[string]any{
+		"run_id": ar.runID, "turn_id": ar.turnID, "status": "failed", "terminal_reason": code,
+		"error": msg, "duration_ms": time.Since(start).Milliseconds(),
+	}, map[string]any{
+		"status": "failed", "terminal_reason": code, "error": msg,
+	})
+	if turn, ok, _ := e.board.GetAgentTurn(ar.turnID); ok {
+		turn.Status = "failed"
+		turn.Error = msg
+		_ = e.board.UpdateAgentTurn(turn)
+	}
+	_ = e.board.TouchAgentSession(ar.sessionID, "error")
+	e.updateRunTerminal(run)
+	if eventPersisted {
+		e.wakeSession(ar.sessionID)
 	}
 }
 
