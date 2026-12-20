@@ -301,3 +301,20 @@
   .agent-modal-body { grid-template-columns: 1fr; }
   .agent-files-list { border-right: 0; border-bottom: 1px solid var(--agent-border, #314145); max-height: 40%; }
 }
+
+/* Phase 3 Tier 1.5 admin surfaces (minimal functional; phase 4 polishes). */
+.admin-split { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(360px, 1.4fr); gap: 14px; align-items: start; }
+@media (max-width: 1000px) { .admin-split { grid-template-columns: 1fr; } }
+.admin-row { display: flex; flex-direction: column; gap: 6px; width: 100%; text-align: left; padding: 10px; border: 1px solid var(--border, #2a2a2a); border-radius: 2px; background: transparent; margin-bottom: 6px; }
+.admin-row.selected { border-color: var(--accent, #e0c200); }
+.admin-row-actions { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 6px; }
+.admin-form-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; margin: 8px 0; }
+.admin-checks { display: flex; flex-wrap: wrap; gap: 12px; align-items: center; margin: 6px 0; }
+.admin-role-row { display: flex; flex-wrap: wrap; gap: 10px; margin: 4px 0; }
+.admin-create-row { display: flex; gap: 6px; margin-top: 8px; }
+.admin-tool-list { margin: 6px 0 0; padding-left: 18px; font-size: 12px; }
+.admin-skill-files { display: flex; flex-wrap: wrap; gap: 4px; margin: 8px 0; }
+.admin-file { font-family: monospace; font-size: 11px; padding: 3px 6px; border: 1px solid var(--border, #2a2a2a); background: transparent; border-radius: 2px; }
+.admin-file.selected { border-color: var(--accent, #e0c200); }
+.admin-role-row label, .admin-checks label { font-size: 12px; }
+.agent-approval-meta { display: flex; flex-wrap: wrap; gap: 6px; margin: 4px 0 6px; }

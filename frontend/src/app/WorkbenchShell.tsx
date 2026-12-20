@@ -1,4 +1,4 @@
-import { Activity, Bot, BrainCircuit, CircleGauge, Database, FileText, GitBranch, ListChecks, Menu, MessageSquare, Network, Plus, Search, Settings, ShieldCheck, Wrench, X } from "lucide-react";
+import { Activity, Bot, BookOpen, BrainCircuit, CircleGauge, Database, FileText, GitBranch, ListChecks, Menu, MessageSquare, Network, Plus, ScrollText, Search, Settings, ShieldCheck, SlidersHorizontal, Wrench, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { apiSource } from "@/lib/workbench-api";
 import type { Route, WorkbenchData } from "@/lib/workbench-types";
@@ -16,10 +16,14 @@ const navigation: Array<{ route: Route; label: string; icon: typeof CircleGauge;
   { route: "reports", label: t("nav.reports"), icon: FileText, group: "workspace" },
   { route: "evidence", label: t("nav.evidence"), icon: Database, group: "workspace" },
   { route: "tools", label: t("nav.tools"), icon: Wrench, group: "capabilities" },
+  { route: "agent-tools", label: t("nav.agentTools"), icon: Wrench, group: "capabilities" },
   { route: "models", label: t("nav.models"), icon: BrainCircuit, group: "capabilities" },
   { route: "mcp", label: t("nav.mcp"), icon: Network, group: "capabilities" },
+  { route: "skills", label: t("nav.skills"), icon: BookOpen, group: "capabilities" },
   { route: "agents", label: t("nav.agents"), icon: Bot, group: "capabilities" },
+  { route: "agent-settings", label: t("nav.agentSettings"), icon: SlidersHorizontal, group: "system" },
   { route: "settings", label: t("nav.settings"), icon: Settings, group: "system" },
+  { route: "audit", label: t("nav.audit"), icon: ScrollText, group: "system" },
 ];
 const groups: Array<{ id: "workspace" | "capabilities" | "system"; label: string }> = [
   { id: "workspace", label: t("nav.group.workspace") },

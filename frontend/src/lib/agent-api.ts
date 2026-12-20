@@ -215,6 +215,9 @@ export interface AgentApproval {
   status: "pending" | "approved" | "rejected" | "expired" | string;
   decided_by: string;
   decision_note: string;
+  risk?: string;
+  rule?: string;
+  detail?: unknown;
   created_at: number;
   decided_at: number;
   expires_at: number;
@@ -291,7 +294,7 @@ async function agentFetch(path: string, init: RequestInit = {}, signal?: AbortSi
   }
 }
 
-async function agentJson<T>(path: string, init: RequestInit = {}, signal?: AbortSignal): Promise<T> {
+export async function agentJson<T>(path: string, init: RequestInit = {}, signal?: AbortSignal): Promise<T> {
   const response = await agentFetch(path, init, signal);
   if (response.ok) {
     if (response.status === 204) return undefined as T;

@@ -12,15 +12,15 @@ import { DashboardView } from "@/views/workbench/DashboardView";
 import { EvidenceBrowser } from "@/views/workbench/EvidenceBrowser";
 import { ReportsView } from "@/views/workbench/ReportsView";
 import { TasksView } from "@/views/workbench/TasksView";
-import { AgentsView, McpView, ModelsView, ToolsView } from "@/views/workbench/ConfigurationViews";
+import { AgentsView, ModelsView, ToolsView } from "@/views/workbench/ConfigurationViews";
+import { AgentAuditView, AgentMcpView, AgentSettingsView, AgentSkillsView, AgentToolsView } from "@/views/workbench/AgentAdminViews";
 import { deleteProfile as deleteAgentProfile, listVersions as listAgentVersions, rollbackProfile as rollbackAgentProfile } from "@/lib/workbench/agents";
-import { deleteProfile as deleteMcpServer, listVersions as listMcpVersions, rollbackProfile as rollbackMcpServer } from "@/lib/workbench/mcp";
 import { deleteProfile as deleteModelProfile, listVersions as listModelVersions, rollbackProfile as rollbackModelProfile } from "@/lib/workbench/models";
 import { SettingsView } from "@/views/workbench/SettingsView";
 import type { TaskControlAction } from "@/views/workbench/TasksView";
 import { t } from "@/i18n";
 
-const routes: Route[] = ["overview", "conversations", "tasks", "challenges", "graph", "reports", "evidence", "tools", "models", "mcp", "agents", "settings"];
+const routes: Route[] = ["overview", "conversations", "tasks", "challenges", "graph", "reports", "evidence", "tools", "agent-tools", "models", "mcp", "skills", "agents", "agent-settings", "settings", "audit"];
 /** The native agent chat route renders without waiting for the legacy workbench projection. */
 const EMPTY_WORKBENCH: WorkbenchData = { projects: [], cases: [], sessions: [], messages: [], tasks: [], challenges: [], reports: [], evidence: [], models: [], mcp: [], agents: [], tools: [], toolRuns: [], settings: null, dashboard: null, approvals: [], capabilities: [] };
 function currentRoute(): Route { const value = window.location.hash.slice(1).split("/")[0] as Route; return routes.includes(value) ? value : "conversations"; }
@@ -83,7 +83,6 @@ export function App(): JSX.Element {
   const selectToolRun = (id: string) => { setFocusToolRun(id); navigate("tools"); };
   const update = async (operation: () => Promise<unknown>) => { setActionError(null); try { await operation(); await refetch(); } catch (cause) { setActionError(cause); throw cause; } };
   const modelLifecycle = { listVersions: listModelVersions, deleteProfile: deleteModelProfile, rollbackProfile: rollbackModelProfile, reload: async () => { await refetch(); } };
-  const mcpLifecycle = { listVersions: listMcpVersions, deleteProfile: deleteMcpServer, rollbackProfile: rollbackMcpServer, reload: async () => { await refetch(); } };
   const agentLifecycle = { listVersions: listAgentVersions, deleteProfile: deleteAgentProfile, rollbackProfile: rollbackAgentProfile, reload: async () => { await refetch(); } };
   const renameSession = async (id: string, title: string, key: string) => { await workbenchApi.renameSession(id, title, key); await refetch(); };
   const decideApproval = async (approval: Approval, decision: "approved" | "rejected") => { try { await workbenchApi.decideApproval(approval, decision); await refetch(); } catch (cause) { setActionError(cause); } };
@@ -107,7 +106,11 @@ export function App(): JSX.Element {
     case "evidence": page = <EvidenceBrowser data={scoped} selectedId={evidenceId} selectEvidence={setEvidenceId} selectSession={selectSession} />; break;
     case "tools": page = <ToolsView data={scoped} listToolDefinitions={workbenchApi.listToolDefinitions} getMcpTool={workbenchApi.getMcpTool} decideMcpTool={workbenchApi.decideMcpTool} callMcpTool={workbenchApi.callMcpTool} getGlobalAudit={workbenchApi.getGlobalAudit} focusRunId={focusToolRun} onClearFocus={() => setFocusToolRun("")} onChanged={async () => { await refetch(); }} />; break;
     case "models": page = <ModelsView data={scoped} saveModel={async (model, key, requestKey) => { const saved = await workbenchApi.saveModel(model, key, requestKey); await refetch(); return saved; }} testModel={workbenchApi.testModel} discoverModels={workbenchApi.listProfileModels} lifecycle={modelLifecycle} resolveModel={workbenchApi.getModelResolution} saveProjectDefault={workbenchApi.saveProjectDefaultModel} saveTaskOverride={workbenchApi.putTaskModelOverride} clearTaskOverride={workbenchApi.deleteTaskModelOverride} saveSessionOverride={workbenchApi.putSessionModelOverride} clearSessionOverride={workbenchApi.deleteSessionModelOverride} />; break;
-    case "mcp": page = <McpView data={scoped} saveMcp={async (server, requestKey) => { const saved = await workbenchApi.saveMcp(server, requestKey); await refetch(); return saved; }} discoverMcp={workbenchApi.discoverMcp} lifecycle={mcpLifecycle} />; break;
+    case "mcp": page = <AgentMcpView />; break;
+    case "agent-tools": page = <AgentToolsView />; break;
+    case "skills": page = <AgentSkillsView />; break;
+    case "agent-settings": page = <AgentSettingsView />; break;
+    case "audit": page = <AgentAuditView />; break;
     case "agents": page = <AgentsView data={scoped} saveAgent={async (agent, requestKey) => { const saved = await workbenchApi.saveAgent(agent, requestKey); await refetch(); return saved; }} lifecycle={agentLifecycle} />; break;
     case "settings": page = <SettingsView data={scoped} settingsError={viewData.settingsError} save={async (values, expectedRevision, idempotencyKey) => { await update(() => workbenchApi.saveSettings(values, expectedRevision, idempotencyKey)); }} reload={async () => { await refetch(); }} />; break;
     default: page = <AgentChatView sessionId={sessionId} draftRequest={draftRequest} selectSession={selectSession} />;

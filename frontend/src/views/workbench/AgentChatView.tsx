@@ -92,6 +92,9 @@ interface ApprovalTranscriptItem {
   status: string;
   decidedBy: string;
   decisionNote: string;
+  risk: string;
+  rule: string;
+  detail: unknown;
   createdAt: number;
 }
 
@@ -194,13 +197,36 @@ function shortId(value: string): string {
   return trimmed.length > 12 ? trimmed.slice(0, 12) : trimmed;
 }
 
-function toolPreview(input: unknown): string {
+function toolPreview(input: unknown, toolName = ""): string {
   const obj = asRecord(input);
   const command = asString(obj.command);
   if (command) return command;
+  const action = asString(obj.action);
+  const url = asString(obj.url);
+  if (action && url) return `${action} ${url}`;
+  if (action && asString(obj.selector)) return `${action} ${asString(obj.selector)}`;
+  if (action && asString(obj.js)) return `${action} ${asString(obj.js)}`;
+  if (action) return action;
+  const query = asString(obj.query);
+  if (query) {
+    const host = asString(obj.host);
+    return host ? `${host} · ${query}` : query;
+  }
+  const host = asString(obj.host);
+  if (host) return host;
+  const data = asString(obj.data);
+  const session = asString(obj.session_id);
+  if (session && data) return `${session}: ${data}`;
+  const name = asString(obj.name);
+  if (name && toolName === "Skill") return name;
+  const selector = asString(obj.selector);
+  if (selector) return selector;
+  const apkPath = asString(obj.apk_path);
+  if (apkPath) return apkPath;
+  const sha = asString(obj.sha256);
+  if (sha) return sha.slice(0, 16);
   const filePath = asString(obj.file_path) || asString(obj.path);
   if (filePath) return filePath;
-  const url = asString(obj.url);
   if (url) return url;
   const raw = JSON.stringify(obj);
   return raw.length > 120 ? `${raw.slice(0, 120)}…` : raw;
@@ -330,6 +356,9 @@ export function buildTranscript(events: AgentEvent[]): TranscriptItem[] {
           status: "pending",
           decidedBy: "",
           decisionNote: "",
+          risk: asString(payload.risk),
+          rule: asString(payload.rule),
+          detail: payload.detail ?? {},
           createdAt: ev.created_at,
         };
         if (approvalId) approvalsById.set(approvalId, items.length);
@@ -516,6 +545,35 @@ export function buildTranscript(events: AgentEvent[]): TranscriptItem[] {
       }
       case "run.interrupted":
         items.push({ kind: "notice", key: `notice-${ev.seq}`, status: "interrupted", title: t("agent.transcript.interruptedTitle"), detail: asString(payload.error) || asString(payload.reason) });
+        lastSegmentKind = "";
+        break;
+      case "skill.loaded":
+        items.push({
+          kind: "notice", key: `notice-${ev.seq}`, status: "skill", title: t("agent.transcript.eventSkill"),
+          detail: `${asString(payload.skill)}${Array.isArray(payload.mcps) && payload.mcps.length ? ` · ${(payload.mcps as unknown[]).join(", ")}` : ""}`,
+        });
+        lastSegmentKind = "";
+        break;
+      case "browser.action":
+        items.push({
+          kind: "notice", key: `notice-${ev.seq}`, status: "browser", title: t("agent.transcript.eventBrowser"),
+          detail: `${asString(payload.action)} ${asString(payload.url)}${asString(payload.screenshot) ? ` · ${asString(payload.screenshot)}` : ""}`.trim(),
+        });
+        lastSegmentKind = "";
+        break;
+      case "mcp.discovered":
+        items.push({
+          kind: "notice", key: `notice-${ev.seq}`, status: "mcp", title: t("agent.transcript.eventMcp"),
+          detail: `${asString(payload.server)} · ${typeof payload.tools === "number" ? payload.tools : 0}`,
+        });
+        lastSegmentKind = "";
+        break;
+      case "pty.opened":
+      case "pty.closed":
+        items.push({
+          kind: "notice", key: `notice-${ev.seq}`, status: "pty", title: t("agent.transcript.eventPty"),
+          detail: `${asString(payload.pty_session_id)}${asString(payload.command) ? ` · ${asString(payload.command)}` : ""}`,
+        });
         lastSegmentKind = "";
         break;
       default:
@@ -1493,7 +1551,7 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                         {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
                         {item.toolName === "Shell" ? <Terminal size={14} /> : item.toolName === "WebFetch" ? <FolderOpen size={14} /> : <FileCode size={14} />}
                         <span className="agent-tool-name">{item.toolName}</span>
-                        <code className="agent-tool-preview">{toolPreview(item.input)}</code>
+                        <code className="agent-tool-preview">{toolPreview(item.input, item.toolName)}</code>
                         <span className={`agent-tool-status ${tone}`} data-testid={`agent-tool-status-${item.toolRunId}`}>
                           {item.status === "running" || item.status === "pending" || item.status === "awaiting_approval" ? <Loader2 size={12} className="animate-spin" /> : null}
                           {t(labelKey)}
@@ -1555,10 +1613,42 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                         <span className={`agent-pill ${tone}`} data-testid={`agent-approval-status-${item.approvalId}`}>{t(labelKey)}</span>
                       </div>
                       <p className="agent-approval-summary">{item.summary}</p>
+                      {(item.risk || item.rule || Boolean(item.detail && typeof item.detail === "object" && (item.detail as Record<string, unknown>).source)) && (
+                        <div className="agent-approval-meta">
+                          {item.risk && <span className="agent-pill warn" data-testid="agent-approval-risk">{t("agent.approval.risk")}: {item.risk}</span>}
+                          {item.rule && <span className="agent-pill" data-testid="agent-approval-rule">{t("agent.approval.rule")}: {item.rule}</span>}
+                          {Boolean(item.detail && typeof item.detail === "object" && (item.detail as Record<string, unknown>).source) && (
+                            <span className="agent-pill" data-testid="agent-approval-source">{t("agent.approval.source")}: {String((item.detail as Record<string, unknown>).source)}</span>
+                          )}
+                        </div>
+                      )}
                       <details className="agent-approval-details">
                         <summary>{t("agent.approval.input")}</summary>
                         <pre className="agent-code-block">{JSON.stringify(item.input ?? {}, null, 2)}</pre>
                       </details>
+                      {Boolean(item.detail && typeof item.detail === "object" && (item.detail as Record<string, unknown>).script_snapshot) && (
+                        <details className="agent-approval-details" data-testid="agent-approval-script">
+                          <summary>{t("agent.approval.script")}{Boolean((item.detail as Record<string, unknown>).incomplete) ? ` · ${t("agent.approval.incomplete")}` : ""}</summary>
+                          {Boolean(((item.detail as Record<string, unknown>).script_snapshot as Record<string, unknown>).command) && (
+                            <div className="agent-detail-row">
+                              <span className="agent-mono-label">{t("agent.approval.command")}</span>
+                              <pre className="agent-code-block">{String(((item.detail as Record<string, unknown>).script_snapshot as Record<string, unknown>).command)}</pre>
+                            </div>
+                          )}
+                          {Boolean(((item.detail as Record<string, unknown>).script_snapshot as Record<string, unknown>).heredoc_body) && (
+                            <div className="agent-detail-row">
+                              <span className="agent-mono-label">{t("agent.approval.heredoc")}</span>
+                              <pre className="agent-code-block">{String(((item.detail as Record<string, unknown>).script_snapshot as Record<string, unknown>).heredoc_body)}</pre>
+                            </div>
+                          )}
+                          {Array.isArray(((item.detail as Record<string, unknown>).script_snapshot as Record<string, unknown>).referenced_files) && (
+                            <div className="agent-detail-row">
+                              <span className="agent-mono-label">{t("agent.approval.files")}</span>
+                              <pre className="agent-code-block">{JSON.stringify(((item.detail as Record<string, unknown>).script_snapshot as Record<string, unknown>).referenced_files, null, 2)}</pre>
+                            </div>
+                          )}
+                        </details>
+                      )}
                       {pending ? (
                         <div className="agent-approval-actions">
                           <input
