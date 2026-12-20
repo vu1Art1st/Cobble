@@ -16,6 +16,7 @@ class ErrorCategory(StrEnum):
     budget = "budget"
     approval = "approval"
     audit = "audit"
+    auth = "auth"
     internal = "internal"
 
 

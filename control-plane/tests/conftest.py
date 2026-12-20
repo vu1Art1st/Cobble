@@ -165,6 +165,17 @@ def core_binary() -> Path:
 
 
 @pytest.fixture(autouse=True)
+def auth_disabled_for_legacy_tests(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Legacy control-plane tests exercise the pre-auth API surface.
+
+    Authentication is enabled by default in production; tests that cover the
+    security domain remove this variable explicitly and drive setup/login.
+    """
+
+    monkeypatch.setenv("COBBLE_AUTH_DISABLED", "1")
+
+
+@pytest.fixture(autouse=True)
 def core_database(monkeypatch: pytest.MonkeyPatch, work_tmp_path: Path) -> Path:
     """Give every test its own core database, never the developer's var/data one."""
 

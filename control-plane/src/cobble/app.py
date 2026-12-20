@@ -1,5 +1,8 @@
 """FastAPI application entry point."""
 
+import hashlib
+import logging
+import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from pathlib import Path
@@ -14,6 +17,8 @@ from cobble.api.errors import register_error_handling
 from cobble.api.routers.agent_turns import router as agent_turns_router
 from cobble.api.routers.agent_runtime import router as agent_runtime_router
 from cobble.api.routers.artifacts import router as artifacts_router
+from cobble.api.routers.auth import legal_router as legal_router
+from cobble.api.routers.auth import router as auth_router
 from cobble.api.routers.audit import router as audit_router
 from cobble.api.routers.cases import router as cases_router
 from cobble.api.routers.challenge_flags import router as challenge_flags_router
@@ -44,6 +49,8 @@ from cobble.api.routers.workbench import router as workbench_router
 from cobble.api.routers.workbench_graph import router as workbench_graph_router
 from cobble.api.routers.workspace_settings import router as workspace_settings_router
 from cobble.audit.exporter import AuditExporter
+from cobble.auth.middleware import install_security_gateway
+from cobble.auth.service import AuthService
 from cobble.components.agent_orchestrator import AgentOrchestrator
 from cobble.components.agent_turn import AgentTurnCoordinator
 from cobble.components.artifact_catalog import ArtifactCatalog
@@ -86,6 +93,7 @@ from cobble.storage.agent_sessions import AgentSessionRepository
 from cobble.storage.approvals import ApprovalRepository
 from cobble.storage.artifacts import ArtifactStore
 from cobble.storage.audit import AuditRepository, GlobalAuditRepository
+from cobble.storage.auth import AuthRepository
 from cobble.storage.cases import CaseRepository
 from cobble.storage.context_policies import ContextPolicyRepository
 from cobble.storage.context_records import ContextPlanRepository, ContextSummaryRepository
@@ -119,6 +127,39 @@ from cobble.tools.readiness import OfflineToolReadiness
 from cobble.tools.web_client import SafeWebClient
 
 
+_AUTH_LOGGER = logging.getLogger(__name__)
+
+
+def _env_flag(name: str) -> bool:
+    return os.environ.get(name, "").strip().lower() in {"1", "true", "yes", "on"}
+
+
+def _env_int(name: str, default: int) -> int:
+    raw = os.environ.get(name, "").strip()
+    if not raw:
+        return default
+    try:
+        value = int(raw)
+    except ValueError:
+        return default
+    return value if value > 0 else default
+
+
+def _build_id() -> str:
+    explicit = os.environ.get("COBBLE_BUILD_ID", "").strip()
+    if explicit:
+        return explicit
+    frontend_index = Path(__file__).resolve().parents[3] / "frontend" / "dist" / "index.html"
+    try:
+        stat = frontend_index.stat()
+        digest = hashlib.sha256(
+            f"{frontend_index}:{stat.st_size}:{stat.st_mtime_ns}".encode()
+        ).hexdigest()[:16]
+    except OSError:
+        digest = "dev"
+    return digest
+
+
 class HealthResponse(BaseModel):
     """Health response exposed to local clients."""
 
@@ -145,6 +186,17 @@ def create_app(
     migrations = MigrationRunner(database, storage_settings.migrations_path)
     case_repository = CaseRepository(database)
     audit_repository = AuditRepository(database)
+    auth_service = AuthService(
+        AuthRepository(database),
+        disabled=_env_flag("COBBLE_AUTH_DISABLED"),
+        idle_seconds=_env_int("COBBLE_AUTH_IDLE_SECONDS", 12 * 3600),
+        absolute_seconds=_env_int("COBBLE_AUTH_ABSOLUTE_SECONDS", 7 * 24 * 3600),
+        max_failures=_env_int("COBBLE_AUTH_MAX_FAILURES", 5),
+        failure_window_seconds=_env_int("COBBLE_AUTH_FAILURE_WINDOW_SECONDS", 15 * 60),
+        max_ip_failures=_env_int("COBBLE_AUTH_MAX_IP_FAILURES", 30),
+    )
+    app_version = os.environ.get("COBBLE_VERSION", "0.1.0")
+    build_id = _build_id()
     audit_log = AuditLog(
         audit=audit_repository,
         exporter=AuditExporter(
@@ -393,6 +445,11 @@ def create_app(
     @asynccontextmanager
     async def lifespan(application: FastAPI) -> AsyncIterator[None]:
         migrations.apply_pending()
+        if auth_service.disabled:
+            _AUTH_LOGGER.warning(
+                "COBBLE_AUTH_DISABLED=1: workbench authentication is DISABLED for this run; "
+                "do not expose this instance outside tests/development"
+            )
         database.ping()
         # Phase 3B: move any legacy plaintext credentials into core and purge
         # them. Idempotent: after the first run nothing is left to move.
@@ -408,6 +465,10 @@ def create_app(
         application.state.database = database
         application.state.migrations = migrations
         application.state.settings_store = store
+        application.state.database = database
+        application.state.auth_service = auth_service
+        application.state.app_version = app_version
+        application.state.build_id = build_id
         application.state.artifact_store = artifact_store
         application.state.artifact_catalog = artifact_catalog
         application.state.evidence_store = evidence_store
@@ -464,6 +525,9 @@ def create_app(
     application.state.database = database
     application.state.migrations = migrations
     application.state.settings_store = store
+    application.state.auth_service = auth_service
+    application.state.app_version = app_version
+    application.state.build_id = build_id
     application.state.artifact_store = artifact_store
     application.state.artifact_catalog = artifact_catalog
     application.state.evidence_store = evidence_store
@@ -502,11 +566,16 @@ def create_app(
     application.state.report_service = report_service
     application.state.frida_session_manager = frida_session_manager
     application.state.frida_templates = frida_templates
+    # Security gateway must be registered before error handling so the request
+    # id / error envelope middleware wraps it and every refusal is well-formed.
+    install_security_gateway(application, auth_service)
     register_error_handling(
         application,
         idempotency=idempotency_service,
         require_for_legacy=store.get_server().require_idempotency_key,
     )
+    application.include_router(auth_router)
+    application.include_router(legal_router)
     application.include_router(cases_router)
     application.include_router(prompts_router)
     application.include_router(context_policy_router)
