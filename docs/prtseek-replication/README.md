@@ -135,9 +135,11 @@ M0 基础与合规（AGPL/ADR/参考基线/loop spike/规格/基准）（1–2�
 | [`06-tier1-followup-plan.md`](06-tier1-followup-plan.md) | Tier1-only 初版、AGPL 合规清单、Tier1 后 Gate/原 Tier2 表（Tier2 以 07 的 CTF-only 版为准） | 决策者/负责人/项目管理 |
 | [`07-final-p0-p5-m0-m5-plan.md`](07-final-p0-p5-m0-m5-plan.md) | **最终完整版**：AGPL+norma 复用策略、品牌/条款/截图合规处理、Tier1/Tier1.5/CTF-only Tier2、**P0–P5**、**M0–M5 WBS/依赖/Gate**、CTF-only P6a–P6d、验收与启动 | 决策者/负责人/架构/研发/QA |
 | [`prompts/README.md`](prompts/README.md) | 五阶段开发提示词索引（阶段 1=P0+P1/M0+M1；阶段 2–5 待阶段完成后生成） | 研发/项目管理 |
-| [`prompts/phase-1.md`](prompts/phase-1.md) | **当前轮提示词**：阶段 1 / 共 5 阶段（基础合规 + 原生 Agent Runtime MVP + 对话工作台，前后端同提示词） | 编码 Agent/研发 |
+| [`prompts/phase-1.md`](prompts/phase-1.md) | 阶段 1 / 共 5 阶段（已完成；报告 `status/phase-1.md`）：基础合规 + 原生 Agent Runtime MVP + 对话工作台 | 参考/留档 |
+| [`prompts/phase-2.md`](prompts/phase-2.md) | 阶段 2 / 共 5 阶段（已完成；报告 `status/phase-2.md`）：CTF 研究协议 + 四角色 + 多 Agent + outcome/writeup | 参考/留档 |
 | [`05-evidence-index.md`](05-evidence-index.md) | 基线/统计口径/关键证据入口/复现命令/限制/开放问题 | 复核者/后来者 |
 | [`status/phase-1.md`](status/phase-1.md) | **阶段 1（P0+P1 / M0+M1）完成报告**：实现清单、adopt/adapt/drop 复用审计、schema v17/API/事件、测试命令与真实结果、安全/合规检查、已知限制/偏差、阶段 2 交接 | 研发/QA/决策者 |
+| [`status/phase-2.md`](status/phase-2.md) | **阶段 2（P2 / M2）完成报告**：研究协议/四角色/多 Agent/outcome/writeup 实现清单、schema v18/API/事件/工具、测试命令与真实结果、安全/合规、已知限制/偏差、阶段 3 交接 | 研发/QA/决策者 |
 
 原始证据草稿（不参与提交，位于 `var/analysis/`）：`prtseek-kernel.md`（896 行）、`prtseek-tools.md`（928 行）、`prtseek-platform.md`（894 行）、`prtseek-web.md`（>950 行）、`norma-core.md`（727 行）、`cobble-core.md`（419 行）、`cobble-workbench.md`（403 行）。
 

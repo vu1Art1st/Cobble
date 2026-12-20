@@ -351,3 +351,19 @@ Reporter 必须是独立 AgentProfile：
 - **范围**：CTF-only；不引入 ARTEX/渗透测试域、品牌/PRTS 资产、登录须知原文或第三方截图。
 
 实现状态、复用审计、测试与偏差见 `docs/prtseek-replication/status/phase-1.md`。
+
+---
+
+## 阶段 2 更新（2026-12-20，ADR-0035 生效）
+
+本节补充阶段 1 附录；单写者、ToolBroker 唯一治理、CTF-only 与既有页面保留原则不变。
+
+- **Schema v18（增量）**：`agent_sessions` 增加 `agent_key`/`parent_session_id`/`root_session_id`/`depth`；新增 `agent_roles`（seed 四角色 `triage`/`command`/`solver` 4h、`writeup` 30min）、`agent_delegations`、`agent_workflow_runs`；`agent_outcomes` 扩展四态四级、criterion/verification、证据引用、artifacts、experiment_id 与 baseline/result/acceptance 证据列，旧字段保持兼容。旧库启动自动升级；回滚依赖升级前备份 `var/data/cobble.db`。
+- **研究协议**：研究记忆落 `var/data/sessions/<id>/.research/`（`state.json`/`run.json`/`evidence/t*.json`/`experiments/exp-*`，路径安全、原子写、文件锁、限额、脱敏、SHA256）；`research_record`/`recall`/`experiment`/`status` 与 `report_outcome` 全部注册进 `BuildTools` 并经 `ToolBroker` 执行。`triage/command/solver` 受宿主“结束≠完成”门禁约束：自然文本结束且研究状态仍 active 时注入续研提示，连续 3 次无新增工具证据判 `stalled`；`completed`/`blocked` 需要新成功工具证据/具体外部阻塞与恢复条件；未收取子任务阻止收口；`writeup` 豁免研究门禁。
+- **四角色与委派树**：`delegate_agent`（同步）、`delegate_agents`（仅 command，1–6 solver，异步）、`wait_agents`、`cancel_agent`；子会话是真实 `agent_sessions` 行（独立 workspace/research/transcript/events/approvals），只读访问祖先/根材料、只写自己 workspace；容量 8 活跃/24 总计、深度 4；根 workflow 共享逻辑模型调用预算（默认 200，`COBBLE_AGENT_CALL_BUDGET`）与根 deadline（根角色 run_seconds，子取父剩余与子角色预算较小值）；根回合结束/停止/失败/预算耗尽时取消并 drain 全部后代，重启将 running 标为 `interrupted` 不重放。
+- **Outcome**：`report_outcome` 支持 `unverified|partial|blocked|verified` 与 `inference|observed|reproduced|accepted`；证据限当前会话或后代委派树并校验字节/SHA；`verified` 不能是 `inference` 且需成功非研究/非派发工具观察；`reproduced` 需 `research_experiment` 实验目录与顺序正确的不同 baseline/result；`accepted` 需 acceptance 证据；artifacts 限当前会话 workspace 真实普通文件；多次上报保留历史，`overview` 显示最新（未上报默认 `unverified`）。不替代 Cobble flag grounding/平台提交。
+- **前端**：新建会话可选四角色（创建后不可改）；转录新增研究状态/续研提示/实验/outcome/子任务卡；概览条显示角色、目标状态、共享预算、子任务；研究状态与目标报告面板；子 Agent rail 显示角色/状态/结果/outcome/待审批/取消/打开子会话；子会话可返回父会话；会话文件聚合后代产物（含 `WRITEUP.md`/`exp.py`）。
+- **模型绑定**：根会话有效模型 = 会话覆盖 > 角色默认 profile > 全局默认；子会话继承父有效模型。BFF `ModelProfile` 自动桥接未在阶段 2 完成，Models 页提示改为如实说明两套配置（桥接/统一见阶段 5 范围与阶段 2 状态报告）。
+- **合规**：prtseek 研究/派发/outcome/提示词移植记录见 `docs/licensing/provenance.md` 阶段 2 表；未复制 prtseek 前端组件/品牌/须知/截图；仍为 CTF-only。
+
+实现状态、接口/事件/工具、测试结果与阶段 3 交接见 `docs/prtseek-replication/status/phase-2.md`。

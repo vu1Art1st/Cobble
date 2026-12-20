@@ -1,8 +1,8 @@
 # 来源与复用记录（provenance）
 
-> 状态：阶段 1（2026-12-20）实现记录。Cobble 整体按 AGPL-3.0 发布/提供；本文件记录与
-> prtseek、ARTEX、norma 相关的来源、版本、复用范围、修改说明与源码提供方式，供合规审计使用。
-> 本文件是工程合规记录，不替代法律意见。
+> 状态：阶段 1（2026-12-20）与阶段 2（2026-12-20）实现记录。Cobble 整体按 AGPL-3.0 发布/提供；
+> 本文件记录与 prtseek、ARTEX、norma 相关的来源、版本、复用范围、修改说明与源码提供方式，
+> 供合规审计使用。本文件是工程合规记录，不替代法律意见。
 
 ## 1. Cobble 自身的许可
 
@@ -29,6 +29,28 @@
 见 `docs/prtseek-replication/03a-ui-ux-parity.md`）。阶段 2–4 如需复用 prtseek 的 CTF 研究协议/派发/outcome/UI
 组件，必须在合并时逐文件登记以下信息：源文件路径与 commit、复制/修改方式、修改说明、保留的版权/许可头；
 并继续排除 ARTEX/渗透测试域、品牌资产、登录须知和第三方截图。
+
+### 阶段 2 实际复用情况（2026-12-20，feat/prtseek-phase2）
+
+阶段 2 开始移植/改写 prtseek v2.1.0（commit `5871f19acb6a7a29b98c03dc81fbfaefc58f517c`，
+AGPL-3.0）的 CTF 研究协议、四角色提示词、多 Agent 派发与 outcome 校验逻辑。所有移植文件均按
+Cobble core 单写者 / ToolBroker 统一 / 事件模型重构，去品牌、去 ARTEX/渗透测试域；文件头保留
+来源、AGPL-3.0 与修改说明。未复制任何 prtseek 前端组件/品牌素材/截图/《使用须知》文本。
+
+| prtseek 源文件（v2.1.0） | Cobble 目标文件 | 方式 | 主要修改 |
+|---|---|---|---|
+| `agent/ctf.go`（四角色 prompt + 方法卡 + 证据优先级） | `internal/blackboard/agent_v18.go`（seed 角色 prompt）、`internal/agent/prompts.go`（方法卡/证据优先级/协作协议） | adapt | 去品牌、去渗透/外部设备措辞、CTF-only；角色 prompt 存 `agent_roles`，方法卡/证据优先级/研究协议由宿主固定追加，不能被 DB prompt 覆盖 |
+| `agent/ctf_research.go`（研究状态/续研/停滞/sealed reply/上下文注入） | `internal/agent/research_run.go`、`internal/agent/run_control.go`、`internal/agent/runtime.go` | adapt | 改为 Cobble `.research/run.json` + Engine 会话循环；run deadline/budget 接入共享 workflow；状态工具经 ToolBroker；continuation 注入同一 norma Session |
+| `agent/research_memory.go`（研究记忆/证据/脱敏/锁/上下文摘要） | `internal/agent/research_memory.go`、`internal/agent/research_memory_lock_unix.go`、`internal/agent/research_memory_lock_windows.go` | adapt | 根目录改为 core 会话目录；去掉直接注册 norma tool 的方式（改由 BuildTools/ToolBroker 执行）；observation 增加 tool_run/evidence/artifact 关联；保留脱敏、限额、原子写、文件锁、严格 JSON、SHA256 |
+| `agent/research_runtime.go`（工具观察包装、同参失败阻断、受控解锁、进度提示） | `internal/agent/research_run.go`、`internal/agent/broker.go`、`internal/agent/research_tools.go` | adapt | 观察挂到 ToolBroker 真实执行结果；去掉 personal/ARTEX/task 逻辑；decision 解锁基于持久化记录；不额外调模型 |
+| `agent/research_progress.go`（实验工具、阶段复核提示） | `internal/agent/research_run.go`、`internal/agent/research_tools.go` | adapt | `research_experiment` 经 ToolBroker 执行并创建 `.research/experiments/exp-*`；移除自动写 hypothesis 记录，仅保留提示 |
+| `agent/run_budget.go`（共享 RunBudget） | `internal/agent/run_control.go`、`internal/agent/delegation.go`、`internal/agent/runtime.go` | adapt | 预算挂在根 workflow，覆盖根与全部后代及 compaction/续研请求；计数镜像到 `agent_workflow_runs`；`COBBLE_AGENT_CALL_BUDGET` 替代原环境变量 |
+| `server/ctf_execution.go`（delegate/wait/cancel/子会话/容量/深度/共享预算） | `internal/agent/delegation.go`、`internal/agent/tools.go`、`internal/agent/server.go` | adapt | 子会话为真实 `agent_sessions`（parent/root/depth/role）；使用 session id 字符串；子会话独立 workspace/research/approvals；新增父 rail children API 与 cancel-child 接口；根结束/取消 drain 全部后代；重启标记 interrupted |
+| `server/ctf_outcome.go`（report_outcome 四态四级/证据树/实验/产物校验） | `internal/agent/research_tools.go`、`internal/blackboard/agent_v18.go` | adapt | 证据会话由 integer conversation id 改为 session id；子树校验基于 `agent_sessions.parent_session_id`；证据字节/SHA 校验；artifacts 限定当前会话 workspace 真实普通文件；写入 `agent_outcomes` v18 扩展列并保留旧字段兼容 |
+| `web/src/components/{transcript,conversation-overview}.tsx`、`web/src/app/(main)/chat/page.tsx` | 未复制；`frontend/src/views/workbench/AgentChatView.tsx` 为 Cobble 自写 | behavior reference | 仅参考研究/子 Agent/outcome 交互信息需求；布局、样式、文案、组件为 Cobble 自有，不复制 prtseek Next/组件源码或素材 |
+
+阶段 2 明确未移植：`noa`、`research_guide`、ARTEX/渗透测试/资产/发现/情报域、旧任务归档/个人后台、
+品牌/PRTS 资产/登录须知/第三方截图。
 
 ### 明确不复用（drop）
 

@@ -10,7 +10,9 @@ Cobble 是面向 CTF 与授权安全研究的本地优先分析平台，提供 f
 
 > **当前纠偏基线（2026-10-31）**：Cobble Go core 是唯一执行与业务事实源。现有 Python control-plane 和 DSH 工作台属于过渡实现，不得独立持有任务、工具、证据或报告事实。当前实现与目标状态见 [`docs/ARCHITECTURE_REALIGNMENT.md`](docs/ARCHITECTURE_REALIGNMENT.md)，交互规格见 [`docs/WORKBENCH_UX_SPEC.md`](docs/WORKBENCH_UX_SPEC.md)。
 
-> **阶段 1 更新（2026-12-20，ADR-0034）**：Cobble 整体按 **AGPL-3.0** 提供/发布（见 `LICENSE`、`NOTICE`、`docs/licensing/`、`docs/legal/`）。对话工作台改为 **core 内原生 Agent Runtime（in-process norma v0.4.3）**：所有工具（Read/Write/Edit/MultiEdit/LS/Glob/Grep、受治理 Shell、观测 WebFetch）统一经过 Cobble ToolBroker（审批/租约/幂等/审计哈希链/证据/产物）；core 是会话、回合、运行、事件、工具、证据、审批的唯一写入者；BFF 只做同源代理；新对话不依赖 DSH（DSH 保留为可选诊断/旧路径兼容）。Contest Auto（`cobble run`）、platform/grounding/flag ledger/selfheal/worker 与既有工作台页面保持不变。实现状态与交接见 [`docs/prtseek-replication/status/phase-1.md`](docs/prtseek-replication/status/phase-1.md)。
+> **阶段 1 更新（2026-12-20，ADR-0034）**：Cobble 整体按 **AGPL-3.0** 提供/发布（见 `LICENSE`、`NOTICE`、`docs/licensing/`、`docs/legal/`）。对话工作台改为 **core 内原生 Agent Runtime（in-process norma v0.4.3）**：所有工具通过 Cobble ToolBroker（审批/租约/幂等/审计哈希链/证据/产物）；core 是会话、回合、运行、事件、工具、证据、审批的唯一写入者；BFF 只做同源代理；新对话不依赖 DSH。
+>
+> **阶段 2 更新（2026-12-20，ADR-0035）**：新增 CTF 研究协议（`research_record/recall/experiment/status`、`t.../r...` 证据编号与哈希、续研/停滞/同参失败阻断、`.research` 研究记忆）、四角色（`triage`/`command`/`solver`/`writeup`，4h/30min）、多 Agent 派发（`delegate_agent(s)`/`wait_agents`/`cancel_agent`、子会话树、共享调用预算、容量/深度限制、根结束 drain）、`report_outcome` 四态四级校验与 `WRITEUP.md`/EXP 产物发现；schema v18 增量迁移。实现状态与交接见 [`docs/prtseek-replication/status/phase-2.md`](docs/prtseek-replication/status/phase-2.md)。
 
 当前功能路线见 [`docs/NEXT_ITERATION_PLAN.md`](docs/NEXT_ITERATION_PLAN.md)，早期设计、harness 演进和 CairnRE 吸收记录已统一整理到 [`docs/PROJECT_HISTORY.md`](docs/PROJECT_HISTORY.md)。
 
@@ -211,9 +213,9 @@ COBBLE_COOKIE_PATH=var/data/cookies.json
 - 概览条显示状态、模型、回合、工具调用、Token/缓存、耗时、待审批；支持“会话文件”查看/下载/预览；
 - 运行中可停止；刷新/重启后从 core transcript 与事件恢复；取消/失败/超时/中断都有明确状态。
 
-模型配置复用 `cobble.env` 的 `COBBLE_MODEL_BASE_URL` / `COBBLE_MODEL_API_KEY` / `COBBLE_MODEL` / `COBBLE_MODEL_FORMAT`；Agent 运行时相关可选变量：`COBBLE_AGENT_ADDR`（默认 `127.0.0.1:8766`）、`COBBLE_AGENT_MAX_TURNS`、`COBBLE_AGENT_MAX_DURATION`、`COBBLE_AGENT_SHELL_TIMEOUT`、`COBBLE_AGENT_AUTO_APPROVE_SHELL=1`（仅本机测试）、`COBBLE_AGENT_ENABLE_FAKE=1`（确定性伪模型，自动化测试用）、`COBBLE_AGENT_ALLOW_LOCAL_FETCH=1`（仅本地 WebFetch 测试）。API 密钥只从环境/secret store 读取，不写库、不回显、不写日志。
+模型配置复用 `cobble.env` 的 `COBBLE_MODEL_BASE_URL` / `COBBLE_MODEL_API_KEY` / `COBBLE_MODEL` / `COBBLE_MODEL_FORMAT`；Agent 运行时相关可选变量：`COBBLE_AGENT_ADDR`（默认 `127.0.0.1:8766`）、`COBBLE_AGENT_MAX_TURNS`、`COBBLE_AGENT_MAX_DURATION`（可选上限；默认使用角色预算：triage/command/solver 4h、writeup 30min）、`COBBLE_AGENT_CALL_BUDGET`（根委派树共享逻辑模型调用预算，默认 200，1–100000）、`COBBLE_AGENT_SHELL_TIMEOUT`、`COBBLE_AGENT_AUTO_APPROVE_SHELL=1`（仅本机测试）、`COBBLE_AGENT_ENABLE_FAKE=1`（确定性伪模型，自动化测试用）、`COBBLE_AGENT_ALLOW_LOCAL_FETCH=1`（仅本地 WebFetch 测试）。API 密钥只从环境/secret store 读取，不写库、不回显、不写日志。
 
-自动化门禁新增：`bash scripts/check_licenses.sh` / `zsh scripts/check_licenses.sh`（AGPL/来源/依赖清单/品牌隔离）与 `bash scripts/check_i18n.sh`。阶段 1 的实现清单、测试结果、已知限制和阶段 2 交接见 [`docs/prtseek-replication/status/phase-1.md`](docs/prtseek-replication/status/phase-1.md)。
+自动化门禁新增：`bash scripts/check_licenses.sh` / `zsh scripts/check_licenses.sh`（AGPL/来源/依赖清单/品牌隔离）与 `bash scripts/check_i18n.sh`。阶段 1 的实现清单、测试结果、已知限制和阶段 2 交接见 [`docs/prtseek-replication/status/phase-1.md`](docs/prtseek-replication/status/phase-1.md)；阶段 2 的状态、测试与阶段 3 交接见 [`docs/prtseek-replication/status/phase-2.md`](docs/prtseek-replication/status/phase-2.md)。
 - 页面是 hash 路由：`/#overview`、`/#conversations`、`/#tools`、`/#settings` 等；接口在 `/api/v1/`。
 - 端口默认取 `control-plane/config/app.yaml`（`127.0.0.1:8765`），可用 `--port` 或 `COBBLE_CP_PORT` 覆盖；`--dev` 下 `COBBLE_FE_PORT` 覆盖 Vite 端口，代理会自动指向实际控制面端口。
 - PID 与日志同样落在 `var/`：`var/data/control-plane.pid`、`var/data/frontend.pid`、`var/data/logs/{control-plane,frontend}.log`。

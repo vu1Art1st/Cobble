@@ -47,7 +47,8 @@ Use an ADR when a change affects architecture, a public contract, data schema, P
 - `0032-naming-unification-and-compat-window.md`
 - `0033-dsh-reuse-boundary.md`
 - `0034-native-agent-runtime-and-toolbroker.md`（原生 Go core + in-process norma + core 单写者 + ToolBroker 统一 + 双模一体 + 旧 DSH 对话路径处置；见 `docs/prtseek-replication/status/phase-1.md`）
+- `0035-ctf-research-protocol-and-delegation.md`（阶段 2：schema v18、四角色、研究记忆/续研/停滞门禁、委派树、共享预算、provenance 扩展 outcome schema；见 `docs/prtseek-replication/status/phase-2.md`）
 
 ## Binding Architecture Baseline
 
-ADR-0029 is the binding decision for backend ownership and workbench scope. It is reinforced by ADR-0034: the native Go core runs the in-process norma agent runtime, core is the sole writer of agent/session/turn/tool/evidence facts, and every tool call goes through the Cobble ToolBroker. ADR-0031 (single writer / dual graph) and ADR-0033 (DSH is optional diagnostics, not the agent kernel) remain in force. Older ADRs remain valid only where they do not conflict with ADR-0029/0034.
+ADR-0029 is the binding decision for backend ownership and workbench scope. It is reinforced by ADR-0034 (native Go core + in-process norma runtime, core single writer, ToolBroker for every tool) and ADR-0035 (phase 2 research protocol, four roles, delegation tree, shared budget, outcome schema). ADR-0031 (single writer / dual graph) and ADR-0033 (DSH is optional diagnostics, not the agent kernel) remain in force. Older ADRs remain valid only where they do not conflict with ADR-0029/0034/0035.
