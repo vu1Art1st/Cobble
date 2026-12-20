@@ -146,7 +146,7 @@ func TestPhase4RoleEditingVersionsPreviewAndAudit(t *testing.T) {
 		!strings.Contains(effective, "report_outcome") || !strings.Contains(effective, "preview-session") {
 		t.Fatalf("preview missing fixed sections: %s", effective[:minInt(len(effective), 400)])
 	}
-	if preview["variables_supported"] != false {
+	if preview["variables_supported"] != true {
 		t.Fatalf("variables unexpectedly supported: %v", preview["variables_supported"])
 	}
 	if fixed, ok := preview["fixed_sections"].(map[string]any); !ok || fixed["evidence_priority"] == "" || fixed["collaboration"] == "" {

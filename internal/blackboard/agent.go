@@ -196,6 +196,7 @@ type AgentSession struct {
 	ParentSessionID string `json:"parent_session_id"`
 	RootSessionID   string `json:"root_session_id"`
 	Depth           int    `json:"depth"`
+	PinnedAt        int64  `json:"pinned_at"`
 	CreatedAt       int64  `json:"created_at"`
 	UpdatedAt       int64  `json:"updated_at"`
 }
@@ -352,15 +353,30 @@ type AgentAuditEntry struct {
 }
 
 type AgentModelProfile struct {
-	ID         string `json:"id"`
-	Name       string `json:"name"`
-	Format     string `json:"format"`
-	BaseURL    string `json:"base_url"`
-	Model      string `json:"model"`
-	SecretName string `json:"secret_name"`
-	IsDefault  bool   `json:"is_default"`
-	CreatedAt  int64  `json:"created_at"`
-	UpdatedAt  int64  `json:"updated_at"`
+	ID               string `json:"id"`
+	Name             string `json:"name"`
+	Format           string `json:"format"`
+	BaseURL          string `json:"base_url"`
+	Model            string `json:"model"`
+	SecretName       string `json:"secret_name"`
+	IsDefault        bool   `json:"is_default"`
+	ContextWindow    int    `json:"context_window"`
+	MaxTokens        int    `json:"max_tokens"`
+	ReasoningEffort  string `json:"reasoning_effort"`
+	ThinkingType     string `json:"thinking_type"`
+	RequestTimeoutMS int    `json:"request_timeout_ms"`
+	MaxRetries       int    `json:"max_retries"`
+	RetryIntervalMS  int    `json:"retry_interval_ms"`
+	Proxy            string `json:"proxy"`
+	Priority         int    `json:"priority"`
+	PoolEnabled      bool   `json:"pool_enabled"`
+	Enabled          bool   `json:"enabled"`
+	RateLimitPerSec  int    `json:"rate_limit_per_sec"`
+	RateLimitPerMin  int    `json:"rate_limit_per_min"`
+	SessionHeaderKey string `json:"session_header_key"`
+	CacheEnabled     bool   `json:"cache_enabled"`
+	CreatedAt        int64  `json:"created_at"`
+	UpdatedAt        int64  `json:"updated_at"`
 }
 
 // ---- sessions ----
@@ -382,15 +398,15 @@ func (b *Blackboard) CreateAgentSession(s AgentSession) error {
 	if s.RootSessionID == "" {
 		s.RootSessionID = s.ID
 	}
-	_, err := b.db.Exec(`INSERT INTO agent_sessions(id, title, model_profile_id, status, agent_key, parent_session_id, root_session_id, depth, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
-		s.ID, s.Title, s.ModelProfileID, s.Status, s.AgentKey, s.ParentSessionID, s.RootSessionID, s.Depth, s.CreatedAt, s.UpdatedAt)
+	_, err := b.db.Exec(`INSERT INTO agent_sessions(id, title, model_profile_id, status, agent_key, parent_session_id, root_session_id, depth, pinned_at, created_at, updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?)`,
+		s.ID, s.Title, s.ModelProfileID, s.Status, s.AgentKey, s.ParentSessionID, s.RootSessionID, s.Depth, s.PinnedAt, s.CreatedAt, s.UpdatedAt)
 	return err
 }
 
 func (b *Blackboard) GetAgentSession(id string) (AgentSession, bool, error) {
 	var s AgentSession
-	err := b.db.QueryRow(`SELECT id, title, model_profile_id, status, agent_key, parent_session_id, root_session_id, depth, created_at, updated_at FROM agent_sessions WHERE id=?`, id).
-		Scan(&s.ID, &s.Title, &s.ModelProfileID, &s.Status, &s.AgentKey, &s.ParentSessionID, &s.RootSessionID, &s.Depth, &s.CreatedAt, &s.UpdatedAt)
+	err := b.db.QueryRow(`SELECT id, title, model_profile_id, status, agent_key, parent_session_id, root_session_id, depth, pinned_at, created_at, updated_at FROM agent_sessions WHERE id=?`, id).
+		Scan(&s.ID, &s.Title, &s.ModelProfileID, &s.Status, &s.AgentKey, &s.ParentSessionID, &s.RootSessionID, &s.Depth, &s.PinnedAt, &s.CreatedAt, &s.UpdatedAt)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AgentSession{}, false, nil
 	}
@@ -404,7 +420,7 @@ func (b *Blackboard) ListAgentSessions(limit int) ([]AgentSession, error) {
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
-	rows, err := b.db.Query(`SELECT id, title, model_profile_id, status, agent_key, parent_session_id, root_session_id, depth, created_at, updated_at FROM agent_sessions ORDER BY updated_at DESC, id DESC LIMIT ?`, limit)
+	rows, err := b.db.Query(`SELECT id, title, model_profile_id, status, agent_key, parent_session_id, root_session_id, depth, pinned_at, created_at, updated_at FROM agent_sessions ORDER BY (CASE WHEN pinned_at>0 THEN 0 ELSE 1 END), pinned_at DESC, updated_at DESC, id DESC LIMIT ?`, limit)
 	if err != nil {
 		return nil, err
 	}
@@ -412,7 +428,7 @@ func (b *Blackboard) ListAgentSessions(limit int) ([]AgentSession, error) {
 	var out []AgentSession
 	for rows.Next() {
 		var s AgentSession
-		if err := rows.Scan(&s.ID, &s.Title, &s.ModelProfileID, &s.Status, &s.AgentKey, &s.ParentSessionID, &s.RootSessionID, &s.Depth, &s.CreatedAt, &s.UpdatedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.Title, &s.ModelProfileID, &s.Status, &s.AgentKey, &s.ParentSessionID, &s.RootSessionID, &s.Depth, &s.PinnedAt, &s.CreatedAt, &s.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -443,7 +459,7 @@ func (b *Blackboard) DeleteAgentSession(id string) error {
 		return err
 	}
 	defer tx.Rollback()
-	tables := []string{"agent_messages", "agent_events", "agent_tool_runs", "agent_evidence", "agent_approvals", "agent_leases", "agent_outcomes", "agent_runs", "agent_turns", "agent_audit", "agent_sessions"}
+	tables := []string{"agent_messages", "agent_events", "agent_tool_runs", "agent_evidence", "agent_approvals", "agent_leases", "agent_outcomes", "agent_runs", "agent_turns", "agent_side_questions", "agent_archives", "agent_model_usage", "agent_model_records", "agent_audit", "agent_sessions"}
 	for _, table := range tables {
 		col := "session_id"
 		if table == "agent_sessions" {
@@ -1016,54 +1032,122 @@ func (b *Blackboard) GetLatestAgentOutcome(sessionID string) (AgentOutcome, bool
 
 // ---- model profiles (core-owned; secrets hold only a reference name) ----
 
+const agentModelProfileCols = `id, name, format, base_url, model, secret_name, is_default,
+	context_window, max_tokens, reasoning_effort, thinking_type, request_timeout_ms, max_retries,
+	retry_interval_ms, proxy, priority, pool_enabled, enabled, rate_limit_per_sec, rate_limit_per_min,
+	session_header_key, cache_enabled, created_at, updated_at`
+
+func scanAgentModelProfile(sc interface{ Scan(...any) error }) (AgentModelProfile, error) {
+	var p AgentModelProfile
+	var def, pool, enabled, cache int
+	err := sc.Scan(&p.ID, &p.Name, &p.Format, &p.BaseURL, &p.Model, &p.SecretName, &def,
+		&p.ContextWindow, &p.MaxTokens, &p.ReasoningEffort, &p.ThinkingType, &p.RequestTimeoutMS, &p.MaxRetries,
+		&p.RetryIntervalMS, &p.Proxy, &p.Priority, &pool, &enabled, &p.RateLimitPerSec, &p.RateLimitPerMin,
+		&p.SessionHeaderKey, &cache, &p.CreatedAt, &p.UpdatedAt)
+	p.IsDefault = def == 1
+	p.PoolEnabled = pool == 1
+	p.Enabled = enabled == 1
+	p.CacheEnabled = cache == 1
+	return p, err
+}
+
 func (b *Blackboard) UpsertAgentModelProfile(p AgentModelProfile) error {
 	now := time.Now().Unix()
 	if p.CreatedAt == 0 {
 		p.CreatedAt = now
 	}
 	p.UpdatedAt = now
-	defaultVal := 0
-	if p.IsDefault {
-		defaultVal = 1
+	if p.ContextWindow <= 0 {
+		p.ContextWindow = 131072
 	}
-	_, err := b.db.Exec(`INSERT INTO agent_model_profiles(id, name, format, base_url, model, secret_name, is_default, created_at, updated_at)
-		VALUES(?,?,?,?,?,?,?,?,?)
-		ON CONFLICT(id) DO UPDATE SET name=excluded.name, format=excluded.format, base_url=excluded.base_url, model=excluded.model, secret_name=excluded.secret_name, is_default=excluded.is_default, updated_at=excluded.updated_at`,
-		p.ID, p.Name, p.Format, p.BaseURL, p.Model, p.SecretName, defaultVal, p.CreatedAt, p.UpdatedAt)
+	if p.MaxTokens <= 0 {
+		p.MaxTokens = 8192
+	}
+	if p.RequestTimeoutMS <= 0 {
+		p.RequestTimeoutMS = 120000
+	}
+	if p.MaxRetries == 0 {
+		p.MaxRetries = 3
+	}
+	if p.Priority == 0 {
+		p.Priority = 100
+	}
+	_, err := b.db.Exec(`INSERT INTO agent_model_profiles(id, name, format, base_url, model, secret_name, is_default,
+		context_window, max_tokens, reasoning_effort, thinking_type, request_timeout_ms, max_retries,
+		retry_interval_ms, proxy, priority, pool_enabled, enabled, rate_limit_per_sec, rate_limit_per_min,
+		session_header_key, cache_enabled, created_at, updated_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+		ON CONFLICT(id) DO UPDATE SET name=excluded.name, format=excluded.format, base_url=excluded.base_url,
+		model=excluded.model, secret_name=excluded.secret_name, is_default=excluded.is_default,
+		context_window=excluded.context_window, max_tokens=excluded.max_tokens,
+		reasoning_effort=excluded.reasoning_effort, thinking_type=excluded.thinking_type,
+		request_timeout_ms=excluded.request_timeout_ms, max_retries=excluded.max_retries,
+		retry_interval_ms=excluded.retry_interval_ms, proxy=excluded.proxy, priority=excluded.priority,
+		pool_enabled=excluded.pool_enabled, enabled=excluded.enabled,
+		rate_limit_per_sec=excluded.rate_limit_per_sec, rate_limit_per_min=excluded.rate_limit_per_min,
+		session_header_key=excluded.session_header_key, cache_enabled=excluded.cache_enabled,
+		updated_at=excluded.updated_at`,
+		p.ID, p.Name, p.Format, p.BaseURL, p.Model, p.SecretName, boolInt(p.IsDefault),
+		p.ContextWindow, p.MaxTokens, p.ReasoningEffort, p.ThinkingType, p.RequestTimeoutMS, p.MaxRetries,
+		p.RetryIntervalMS, p.Proxy, p.Priority, boolInt(p.PoolEnabled), boolInt(p.Enabled),
+		p.RateLimitPerSec, p.RateLimitPerMin, p.SessionHeaderKey, boolInt(p.CacheEnabled), p.CreatedAt, p.UpdatedAt)
+	return err
+}
+
+// SetDefaultAgentModelProfile marks one profile as the DB default and clears
+// every other default flag in the same transaction. Empty id clears the DB
+// default (the environment-backed "default" acts as fallback).
+func (b *Blackboard) SetDefaultAgentModelProfile(id string) error {
+	tx, err := b.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(`UPDATE agent_model_profiles SET is_default=0, updated_at=? WHERE is_default=1`, time.Now().Unix()); err != nil {
+		return err
+	}
+	if id != "" {
+		res, err := tx.Exec(`UPDATE agent_model_profiles SET is_default=1, updated_at=? WHERE id=?`, time.Now().Unix(), id)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return fmt.Errorf("model profile %q not found", id)
+		}
+	}
+	return tx.Commit()
+}
+
+func (b *Blackboard) DeleteAgentModelProfile(id string) error {
+	_, err := b.db.Exec(`DELETE FROM agent_model_profiles WHERE id=?`, id)
 	return err
 }
 
 func (b *Blackboard) ListAgentModelProfiles() ([]AgentModelProfile, error) {
-	rows, err := b.db.Query(`SELECT id, name, format, base_url, model, secret_name, is_default, created_at, updated_at FROM agent_model_profiles ORDER BY is_default DESC, id ASC`)
+	rows, err := b.db.Query(`SELECT ` + agentModelProfileCols + ` FROM agent_model_profiles ORDER BY is_default DESC, priority ASC, id ASC`)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
 	var out []AgentModelProfile
 	for rows.Next() {
-		var p AgentModelProfile
-		var def int
-		if err := rows.Scan(&p.ID, &p.Name, &p.Format, &p.BaseURL, &p.Model, &p.SecretName, &def, &p.CreatedAt, &p.UpdatedAt); err != nil {
+		p, err := scanAgentModelProfile(rows)
+		if err != nil {
 			return nil, err
 		}
-		p.IsDefault = def == 1
 		out = append(out, p)
 	}
 	return out, rows.Err()
 }
 
 func (b *Blackboard) GetAgentModelProfile(id string) (AgentModelProfile, bool, error) {
-	var p AgentModelProfile
-	var def int
-	err := b.db.QueryRow(`SELECT id, name, format, base_url, model, secret_name, is_default, created_at, updated_at FROM agent_model_profiles WHERE id=?`, id).
-		Scan(&p.ID, &p.Name, &p.Format, &p.BaseURL, &p.Model, &p.SecretName, &def, &p.CreatedAt, &p.UpdatedAt)
+	p, err := scanAgentModelProfile(b.db.QueryRow(`SELECT `+agentModelProfileCols+` FROM agent_model_profiles WHERE id=?`, id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return AgentModelProfile{}, false, nil
 	}
 	if err != nil {
 		return AgentModelProfile{}, false, err
 	}
-	p.IsDefault = def == 1
 	return p, true, nil
 }
 

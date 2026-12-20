@@ -66,6 +66,8 @@ func apiError(w http.ResponseWriter, err error) {
 		writeError(w, http.StatusConflict, "agent.session_busy", "该会话正在运行中，请先停止当前回复")
 	case errors.Is(err, ErrApprovalResolved):
 		writeError(w, http.StatusConflict, "agent.approval_resolved", "该审批已被处理")
+	case errors.Is(err, ErrSideQuestionBusy):
+		writeError(w, http.StatusTooManyRequests, "agent.side_question_busy", "该会话的旁路提问并发已达上限")
 	default:
 		writeError(w, http.StatusInternalServerError, "agent.internal_error", err.Error())
 	}
@@ -121,11 +123,12 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/agent/audit/verify", s.handleAuditVerify)
 	s.phase3Routes()
 	s.phase4Routes()
+	s.phase5Routes()
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status": "ok", "service": "cobble-core", "agent_runtime": "norma-v0.4.3", "schema_version": "20",
+		"status": "ok", "service": "cobble-core", "agent_runtime": "norma-v0.4.3", "schema_version": "21",
 		"tools": append([]string{"Read", "Write", "Edit", "MultiEdit", "LS", "Glob", "Grep", "Shell", "WebFetch",
 			"research_record", "research_recall", "research_experiment", "research_status", "report_outcome",
 			"delegate_agent", "delegate_agents", "wait_agents", "cancel_agent",
@@ -157,7 +160,8 @@ func sessionResponse(s blackboard.AgentSession) map[string]any {
 	return map[string]any{
 		"id": s.ID, "title": s.Title, "model_profile_id": s.ModelProfileID,
 		"status": s.Status, "agent_key": key, "parent_session_id": s.ParentSessionID,
-		"root_session_id": root, "depth": s.Depth, "created_at": s.CreatedAt, "updated_at": s.UpdatedAt,
+		"root_session_id": root, "depth": s.Depth, "pinned_at": s.PinnedAt,
+		"created_at": s.CreatedAt, "updated_at": s.UpdatedAt,
 	}
 }
 

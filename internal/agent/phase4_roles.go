@@ -59,15 +59,15 @@ func builtinRoleDefault(key string) (blackboard.BuiltinAgentRole, bool) {
 }
 
 type roleUpdatePayload struct {
-	Key                  *string `json:"key"`
-	Name                 *string `json:"name"`
-	Description          *string `json:"description"`
-	SystemPrompt         *string `json:"system_prompt"`
-	RunSeconds           *int    `json:"run_seconds"`
-	MaxTurns             *int    `json:"max_turns"`
-	DefaultModelProfile  *string `json:"default_model_profile_id"`
-	Enabled              *bool   `json:"enabled"`
-	Note                 string  `json:"note"`
+	Key                 *string `json:"key"`
+	Name                *string `json:"name"`
+	Description         *string `json:"description"`
+	SystemPrompt        *string `json:"system_prompt"`
+	RunSeconds          *int    `json:"run_seconds"`
+	MaxTurns            *int    `json:"max_turns"`
+	DefaultModelProfile *string `json:"default_model_profile_id"`
+	Enabled             *bool   `json:"enabled"`
+	Note                string  `json:"note"`
 }
 
 func validateRoleFields(role blackboard.AgentRole) error {
@@ -86,6 +86,9 @@ func validateRoleFields(role blackboard.AgentRole) error {
 	}
 	if utf8.ValidString(role.SystemPrompt) == false {
 		return fmt.Errorf("%w: system prompt must be valid UTF-8", ErrInvalidInput)
+	}
+	if err := validateRolePromptTemplate(role.SystemPrompt); err != nil {
+		return err
 	}
 	if role.RunSeconds < minRoleRunSeconds || role.RunSeconds > maxRoleRunSeconds {
 		return fmt.Errorf("%w: run_seconds must be between %d and %d", ErrInvalidInput, minRoleRunSeconds, maxRoleRunSeconds)
@@ -430,13 +433,18 @@ func (s *Server) handlePreviewRolePrompt(w http.ResponseWriter, r *http.Request)
 	const previewWorkspace = "/preview/sessions/preview-session/workspace"
 	const previewUploads = "/preview/sessions/preview-session/uploads"
 	const previewResearch = "/preview/sessions/preview-session/.research"
-	effective := buildRoleSystemPrompt(prompt, key, previewSession, previewWorkspace, previewUploads, previewResearch, nil)
+	if err := validateRolePromptTemplate(prompt); err != nil {
+		writeError(w, http.StatusBadRequest, "agent.invalid_prompt_template", err.Error())
+		return
+	}
+	vars := sampleRolePromptVars(key, previewWorkspace)
+	effective, _ := buildRoleSystemPromptWithVars(prompt, key, previewSession, previewWorkspace, previewUploads, previewResearch, nil, vars)
 	var methodCard string
 	if method := ctfRoleMethod(key); method != "" {
 		methodCard = method
 	}
 	writeJSON(w, http.StatusOK, map[string]any{
-		"role_key": key,
+		"role_key":         key,
 		"effective_prompt": effective,
 		"editable_prompt":  prompt,
 		"fixed_sections": map[string]any{
@@ -447,8 +455,12 @@ func (s *Server) handlePreviewRolePrompt(w http.ResponseWriter, r *http.Request)
 			"research_gate_text": ctfResearchPrompt,
 			"runtime_prompt":     researchRuntimePrompt,
 		},
-		"variables_supported": false,
-		"variables": map[string]any{
+		"variables_supported": true,
+		"variables":           rolePromptVariableDocs,
+		"sample_values": map[string]string{
+			"Now": vars.Now, "NowTurn": vars.NowTurn, "AgentKey": vars.AgentKey, "Workspace": vars.Workspace,
+		},
+		"variables_context": map[string]any{
 			"session_id": previewSession, "workspace_dir": previewWorkspace,
 			"uploads_dir": previewUploads, "research_root": previewResearch,
 		},

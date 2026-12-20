@@ -17,7 +17,7 @@ func TestMigrateV18ToV19ToolPlatform(t *testing.T) {
 	if err := b.db.QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != currentSchemaVersion || currentSchemaVersion != "20" {
+	if version != currentSchemaVersion || currentSchemaVersion != "21" {
 		t.Fatalf("schema version = %q, want current %s", version, currentSchemaVersion)
 	}
 	for _, table := range []string{

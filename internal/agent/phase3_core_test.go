@@ -337,6 +337,11 @@ func TestPhase3TrafficProxyCaptureHTTPSIsolationRedactionAndPolicy(t *testing.T)
 		t.Fatalf("proxy response: %d %s", resp.StatusCode, body)
 	}
 
+	// Streaming responses are recorded after the body finishes; wait for the row.
+	waitFor(t, 3*time.Second, "plain HTTP traffic record", func() bool {
+		_, total, _ := e.board.SearchAgentTraffic(blackboard.AgentTrafficFilter{SessionID: sess1.ID, RootSessionID: sess1.ID, Scope: "session", Host: "127.0.0.1", Limit: 10})
+		return total > 0
+	})
 	// Search as session 1 finds the recorded exchange; session 2 is isolated.
 	out := p3Execute(t, e, sess1.ID, "traffic_search", `{"host":"127.0.0.1"}`)
 	if out.IsError || !strings.Contains(out.Output, "total:") || !strings.Contains(out.Output, "GET") {
@@ -411,6 +416,17 @@ func TestPhase3TrafficProxyCaptureHTTPSIsolationRedactionAndPolicy(t *testing.T)
 	if resp.StatusCode != 200 || !strings.Contains(string(body), "tls-body-captured") {
 		t.Fatalf("HTTPS response: %d %s", resp.StatusCode, body)
 	}
+	// The proxy streams the response and writes the traffic record after the
+	// upstream body finishes; wait for that asynchronous record.
+	waitFor(t, 3*time.Second, "HTTPS traffic record", func() bool {
+		entries, _, _ = e.board.SearchAgentTraffic(blackboard.AgentTrafficFilter{SessionID: sess1.ID, RootSessionID: sess1.ID, Scope: "session", Host: "127.0.0.1", Limit: 20})
+		for _, item := range entries {
+			if item.Scheme == "https" && strings.Contains(item.URL, "/secure") && strings.Contains(item.RespPreview, "tls-body-captured") {
+				return true
+			}
+		}
+		return false
+	})
 	entries, _, _ = e.board.SearchAgentTraffic(blackboard.AgentTrafficFilter{SessionID: sess1.ID, RootSessionID: sess1.ID, Scope: "session", Host: "127.0.0.1", Limit: 20})
 	foundTLS := false
 	for _, item := range entries {
@@ -978,6 +994,14 @@ func TestPhase3TrafficCapturesWebFetchShellCustomAndBrowser(t *testing.T) {
 			}
 		}
 	}
+	waitFor(t, 3*time.Second, "webfetch/shell/custom traffic records", func() bool {
+		rows, _, _ := e.board.SearchAgentTraffic(blackboard.AgentTrafficFilter{SessionID: solver.ID, RootSessionID: solver.ID, Scope: "session", Host: "127.0.0.1", Limit: 50})
+		seen := map[string]bool{}
+		for _, item := range rows {
+			seen[item.Path] = true
+		}
+		return seen["/webfetch"] && seen["/shell-capture"] && seen["/custom-capture"]
+	})
 	entries, _, err := e.board.SearchAgentTraffic(blackboard.AgentTrafficFilter{SessionID: solver.ID, RootSessionID: solver.ID, Scope: "session", Host: "127.0.0.1", Limit: 50})
 	if err != nil {
 		t.Fatal(err)

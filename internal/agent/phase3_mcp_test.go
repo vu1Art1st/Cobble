@@ -397,6 +397,9 @@ func TestPhase3MCPTransportsDiscoveryVisibilityApprovalAndAPI(t *testing.T) {
 	if out.IsError || !strings.Contains(out.Output, "sse-echo:legacy") {
 		t.Fatalf("SSE MCP call: %+v", out)
 	}
+	// The pooled legacy SSE connection stays open for reuse; close it before
+	// the fixture server cleanup so httptest.Server.Close is not blocked.
+	e.eco.mcp.closeSession(solver.ID)
 
 	// Broken server: explicit error + unhealthy health, no fake success.
 	if status, _ := callAPI(http.MethodPost, "/api/v1/agent/mcp/servers", mustJSON(map[string]any{

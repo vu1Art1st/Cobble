@@ -8,7 +8,9 @@ package agent
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -17,6 +19,7 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"cobble/internal/blackboard"
@@ -25,15 +28,206 @@ import (
 
 type mcpManager struct {
 	engine *Engine
+
+	mu   sync.Mutex
+	pool map[string]*pooledMCP
 }
 
-func newMCPManager(e *Engine) *mcpManager { return &mcpManager{engine: e} }
+type pooledMCP struct {
+	key         string
+	sessionID   string
+	serverName  string
+	client      mcpSession
+	initialized bool
+	lastUsed    time.Time
 
-// One-shot connections are closed by each operation; these hooks exist so the
-// ecosystem lifecycle (session end/close) can be extended without changing
-// callers.
-func (m *mcpManager) closeSession(string) {}
-func (m *mcpManager) closeAll()           {}
+	mu sync.Mutex
+}
+
+func newMCPManager(e *Engine) *mcpManager {
+	return &mcpManager{engine: e, pool: map[string]*pooledMCP{}}
+}
+
+func mcpIdleTTL() time.Duration {
+	if raw := strings.TrimSpace(os.Getenv("COBBLE_AGENT_MCP_IDLE_TTL")); raw != "" {
+		if d, err := time.ParseDuration(raw); err == nil && d > 0 {
+			return d
+		}
+	}
+	return 5 * time.Minute
+}
+
+func mcpPoolKey(sessionID string, srv blackboard.AgentMCPServer) string {
+	data, _ := json.Marshal(srv)
+	sum := sha256.Sum256(append([]byte(sessionID+"|"), data...))
+	return hex.EncodeToString(sum[:])
+}
+
+// closeSession drains every pooled connection for a session (run end/cancel,
+// root drain or session delete). Idle TTL is enforced opportunistically on
+// every acquire, and closeAll handles process shutdown.
+func (m *mcpManager) closeSession(sessionID string) {
+	m.mu.Lock()
+	var closeList []*pooledMCP
+	for key, entry := range m.pool {
+		if entry.sessionID == sessionID {
+			delete(m.pool, key)
+			closeList = append(closeList, entry)
+		}
+	}
+	m.mu.Unlock()
+	for _, entry := range closeList {
+		entry.mu.Lock()
+		_ = entry.client.Close()
+		entry.mu.Unlock()
+	}
+}
+
+func (m *mcpManager) closeAll() {
+	m.mu.Lock()
+	var closeList []*pooledMCP
+	for key, entry := range m.pool {
+		delete(m.pool, key)
+		closeList = append(closeList, entry)
+	}
+	m.mu.Unlock()
+	for _, entry := range closeList {
+		entry.mu.Lock()
+		_ = entry.client.Close()
+		entry.mu.Unlock()
+	}
+}
+
+func (m *mcpManager) sweepIdleLocked() {
+	ttl := mcpIdleTTL()
+	now := time.Now()
+	var closeList []*pooledMCP
+	for key, entry := range m.pool {
+		if entry.lastUsed.Add(ttl).Before(now) {
+			delete(m.pool, key)
+			closeList = append(closeList, entry)
+		}
+	}
+	for _, entry := range closeList {
+		entry.mu.Lock()
+		_ = entry.client.Close()
+		entry.mu.Unlock()
+	}
+}
+
+func (m *mcpManager) evict(entry *pooledMCP) {
+	m.mu.Lock()
+	if cur, ok := m.pool[entry.key]; ok && cur == entry {
+		delete(m.pool, entry.key)
+	}
+	m.mu.Unlock()
+	entry.mu.Lock()
+	_ = entry.client.Close()
+	entry.mu.Unlock()
+}
+
+// acquire returns a pooled connection for session+server configuration. A
+// changed server row produces a new key and closes the stale connection for the
+// same session/server name. The "control" session and empty session IDs use
+// one-shot connections handled by runSession.
+func (m *mcpManager) acquire(sessionID string, srv blackboard.AgentMCPServer) (*pooledMCP, error) {
+	key := mcpPoolKey(sessionID, srv)
+	m.mu.Lock()
+	m.sweepIdleLocked()
+	var stale []*pooledMCP
+	for k, entry := range m.pool {
+		if k != key && entry.sessionID == sessionID && entry.serverName == srv.Name {
+			delete(m.pool, k)
+			stale = append(stale, entry)
+		}
+	}
+	for _, entry := range stale {
+		entry.mu.Lock()
+		_ = entry.client.Close()
+		entry.mu.Unlock()
+	}
+	if entry, ok := m.pool[key]; ok {
+		entry.lastUsed = time.Now()
+		m.mu.Unlock()
+		return entry, nil
+	}
+	m.mu.Unlock()
+	client, err := m.buildClient(sessionID, srv)
+	if err != nil {
+		return nil, err
+	}
+	entry := &pooledMCP{key: key, sessionID: sessionID, serverName: srv.Name, client: client, lastUsed: time.Now()}
+	m.mu.Lock()
+	if existing, ok := m.pool[key]; ok {
+		m.mu.Unlock()
+		_ = client.Close()
+		existing.lastUsed = time.Now()
+		return existing, nil
+	}
+	m.pool[key] = entry
+	m.mu.Unlock()
+	return entry, nil
+}
+
+// runSession executes fn against an initialized session. Read-only operations
+// (discover/list/test) retry once after a connection failure; tool calls never
+// replay automatically because the tool may have side effects. Timeouts and
+// transport failures evict the connection so the next call reconnects.
+func (m *mcpManager) runSession(ctx context.Context, sessionID string, srv blackboard.AgentMCPServer, retry bool, fn func(context.Context, mcpSession) error) error {
+	ephemeral := strings.TrimSpace(sessionID) == "" || sessionID == "control"
+	for attempt := 0; ; attempt++ {
+		var entry *pooledMCP
+		var client mcpSession
+		if ephemeral {
+			c, err := m.buildClient(sessionID, srv)
+			if err != nil {
+				return err
+			}
+			client = c
+			defer c.Close()
+		} else {
+			e, err := m.acquire(sessionID, srv)
+			if err != nil {
+				return err
+			}
+			entry = e
+			entry.mu.Lock()
+			client = entry.client
+		}
+		opCtx, cancel := context.WithTimeout(ctx, mcpCallTimeout(srv))
+		if !ephemeral && !entry.initialized {
+			if err := client.Initialize(opCtx); err != nil {
+				cancel()
+				entry.mu.Unlock()
+				m.evict(entry)
+				return err
+			}
+			entry.initialized = true
+		} else if ephemeral {
+			if err := client.Initialize(opCtx); err != nil {
+				cancel()
+				return err
+			}
+		}
+		err := fn(opCtx, client)
+		cancel()
+		if ephemeral {
+			return err
+		}
+		entry.lastUsed = time.Now()
+		entry.mu.Unlock()
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil || errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || errors.Is(err, mcp.ErrUnreachable) {
+			m.evict(entry)
+		}
+		if retry && attempt == 0 && ctx.Err() == nil {
+			continue
+		}
+		return err
+	}
+}
 
 func (m *mcpManager) buildClient(sessionID string, srv blackboard.AgentMCPServer) (mcpSession, error) {
 	b := m.engine.broker
@@ -144,17 +338,12 @@ func mcpCallTimeout(srv blackboard.AgentMCPServer) time.Duration {
 // discover connects, performs the MCP handshake, lists tools and returns the
 // cache rows. It never persists; callers update the core table.
 func (m *mcpManager) discover(ctx context.Context, sessionID string, srv blackboard.AgentMCPServer) ([]blackboard.AgentMCPTool, error) {
-	client, err := m.buildClient(sessionID, srv)
-	if err != nil {
-		return nil, err
-	}
-	defer client.Close()
-	opCtx, cancel := context.WithTimeout(ctx, mcpCallTimeout(srv))
-	defer cancel()
-	if err := client.Initialize(opCtx); err != nil {
-		return nil, err
-	}
-	tools, err := client.ListTools(opCtx)
+	var tools []mcp.Tool
+	err := m.runSession(ctx, sessionID, srv, true, func(opCtx context.Context, client mcpSession) error {
+		var lerr error
+		tools, lerr = client.ListTools(opCtx)
+		return lerr
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -175,17 +364,13 @@ func (m *mcpManager) discover(ctx context.Context, sessionID string, srv blackbo
 }
 
 func (m *mcpManager) call(ctx context.Context, sessionID string, srv blackboard.AgentMCPServer, toolName string, args map[string]any) (*mcp.CallResult, error) {
-	client, err := m.buildClient(sessionID, srv)
-	if err != nil {
-		return nil, err
-	}
-	defer client.Close()
-	opCtx, cancel := context.WithTimeout(ctx, mcpCallTimeout(srv))
-	defer cancel()
-	if err := client.Initialize(opCtx); err != nil {
-		return nil, err
-	}
-	return client.CallTool(opCtx, toolName, args)
+	var result *mcp.CallResult
+	err := m.runSession(ctx, sessionID, srv, false, func(opCtx context.Context, client mcpSession) error {
+		var cerr error
+		result, cerr = client.CallTool(opCtx, toolName, args)
+		return cerr
+	})
+	return result, err
 }
 
 // TestConnection performs handshake + tools/list and returns the tool count.

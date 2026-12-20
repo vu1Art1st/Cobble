@@ -302,7 +302,7 @@ func (b *Blackboard) ListAgentDelegationsByParent(parentSessionID string) ([]Age
 }
 
 func (b *Blackboard) ListAgentChildren(parentSessionID string) ([]AgentSession, error) {
-	rows, err := b.db.Query(`SELECT id, title, model_profile_id, status, agent_key, parent_session_id, root_session_id, depth, created_at, updated_at
+	rows, err := b.db.Query(`SELECT id, title, model_profile_id, status, agent_key, parent_session_id, root_session_id, depth, pinned_at, created_at, updated_at
 		FROM agent_sessions WHERE parent_session_id=? ORDER BY created_at ASC, id ASC`, parentSessionID)
 	if err != nil {
 		return nil, err
@@ -311,7 +311,7 @@ func (b *Blackboard) ListAgentChildren(parentSessionID string) ([]AgentSession, 
 	var out []AgentSession
 	for rows.Next() {
 		var s AgentSession
-		if err := rows.Scan(&s.ID, &s.Title, &s.ModelProfileID, &s.Status, &s.AgentKey, &s.ParentSessionID, &s.RootSessionID, &s.Depth, &s.CreatedAt, &s.UpdatedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.Title, &s.ModelProfileID, &s.Status, &s.AgentKey, &s.ParentSessionID, &s.RootSessionID, &s.Depth, &s.PinnedAt, &s.CreatedAt, &s.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, s)
@@ -328,7 +328,7 @@ func (b *Blackboard) ListAgentSessionSubtree(sessionID string) ([]AgentSession, 
 			UNION ALL
 			SELECT s.id FROM agent_sessions s JOIN tree ON s.parent_session_id=tree.id
 		)
-		SELECT s.id, s.title, s.model_profile_id, s.status, s.agent_key, s.parent_session_id, s.root_session_id, s.depth, s.created_at, s.updated_at
+		SELECT s.id, s.title, s.model_profile_id, s.status, s.agent_key, s.parent_session_id, s.root_session_id, s.depth, s.pinned_at, s.created_at, s.updated_at
 		FROM agent_sessions s JOIN tree ON s.id=tree.id`, sessionID)
 	if err != nil {
 		return nil, err
@@ -337,7 +337,7 @@ func (b *Blackboard) ListAgentSessionSubtree(sessionID string) ([]AgentSession, 
 	var out []AgentSession
 	for rows.Next() {
 		var s AgentSession
-		if err := rows.Scan(&s.ID, &s.Title, &s.ModelProfileID, &s.Status, &s.AgentKey, &s.ParentSessionID, &s.RootSessionID, &s.Depth, &s.CreatedAt, &s.UpdatedAt); err != nil {
+		if err := rows.Scan(&s.ID, &s.Title, &s.ModelProfileID, &s.Status, &s.AgentKey, &s.ParentSessionID, &s.RootSessionID, &s.Depth, &s.PinnedAt, &s.CreatedAt, &s.UpdatedAt); err != nil {
 			return nil, err
 		}
 		out = append(out, s)

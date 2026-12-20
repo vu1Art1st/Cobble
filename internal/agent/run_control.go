@@ -152,3 +152,17 @@ func (p *runProvider) Stream(ctx context.Context, req llm.CompletionRequest) ite
 		}
 	}
 }
+
+// detachActive removes the session's active-run tracking before the terminal
+// DB status becomes visible, so observers that see run.finished/ended_at never
+// also observe a stale activeRun entry.
+func (e *Engine) detachActive(ar *activeRun) {
+	if e == nil || ar == nil {
+		return
+	}
+	e.mu.Lock()
+	if cur, ok := e.active[ar.sessionID]; ok && cur.runID == ar.runID {
+		delete(e.active, ar.sessionID)
+	}
+	e.mu.Unlock()
+}

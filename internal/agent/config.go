@@ -12,37 +12,49 @@ import (
 
 // Config is the resolved runtime configuration for the Cobble agent core.
 type Config struct {
-	Board              *blackboard.Blackboard
-	SessionsDir        string
-	WorkspaceDir       string
-	LibraryDir         string
-	RepoRoot           string
-	WorkerPath         string
-	MaxTurns           int
-	MaxDuration        time.Duration
-	MaxTokens          int
-	MaxOutputChars     int
-	ContextTokens      int
-	ShellTimeout       time.Duration
-	ShellMemMB         int64
-	ShellCPUSec        int64
-	ApprovalTimeout    time.Duration
-	AutoApproveShell   bool
-	EnableFake         bool
-	AllowLocalFetch    bool
-	Proxy              string
-	CACert             string
-	ModelBaseURL       string
-	ModelAPIKey        string
-	Model              string
-	ModelFormat        string
-	ModelMaxRetries    int
-	ReasoningEffort    string
-	ThinkingType       string
-	FakeProviderScript string
+	Board                *blackboard.Blackboard
+	SessionsDir          string
+	WorkspaceDir         string
+	LibraryDir           string
+	RepoRoot             string
+	WorkerPath           string
+	MaxTurns             int
+	MaxDuration          time.Duration
+	MaxTokens            int
+	MaxOutputChars       int
+	ContextTokens        int
+	ShellTimeout         time.Duration
+	ShellMemMB           int64
+	ShellCPUSec          int64
+	ApprovalTimeout      time.Duration
+	AutoApproveShell     bool
+	EnableFake           bool
+	AllowLocalFetch      bool
+	Proxy                string
+	CACert               string
+	ModelBaseURL         string
+	ModelAPIKey          string
+	Model                string
+	ModelFormat          string
+	ModelMaxRetries      int
+	ReasoningEffort      string
+	ThinkingType         string
+	ModelRateLimitPerSec int
+	ModelRateLimitPerMin int
+	RawModelRecords      bool
+	FakeProviderScript   string
 	// CallBudget is the shared logical model-call budget for one root workflow
 	// (root + all delegated descendants). 0 means the safe default (200).
 	CallBudget int
+	// ArchiveDir is core-owned automatic ZIP storage (phase 5).
+	ArchiveDir string
+	// ArchiveThreshold is the root-run duration that triggers automatic ZIP
+	// archiving. Default 4h; tests set a short threshold or use the injectable
+	// clock. 0 disables automatic creation (explicit triggers still work).
+	ArchiveThreshold time.Duration
+	// SideQuestionTimeout bounds one approval side question request. Default
+	// 120s; tests may shorten it.
+	SideQuestionTimeout time.Duration
 	// Now is an injectable clock for deterministic deadline/budget tests. Nil
 	// means time.Now.
 	Now func() time.Time
@@ -139,35 +151,48 @@ func LoadConfig(board *blackboard.Blackboard, workdir string) Config {
 	if abs, err := filepath.Abs(libraryDir); err == nil {
 		libraryDir = abs
 	}
+	archiveDir := envString("COBBLE_AGENT_ARCHIVE_DIR", filepath.Join(workdir, "data", "archives"))
+	if abs, err := filepath.Abs(archiveDir); err == nil {
+		archiveDir = abs
+	}
+	archiveThreshold := envDurationAllowZero("COBBLE_AGENT_ARCHIVE_THRESHOLD", 4*time.Hour)
+	if strings.TrimSpace(os.Getenv("COBBLE_AGENT_ARCHIVE_THRESHOLD")) == "" {
+		archiveThreshold = 4 * time.Hour
+	}
 	return Config{
-		Board:              board,
-		SessionsDir:        sessionsDir,
-		WorkspaceDir:       workspaceDir,
-		LibraryDir:         libraryDir,
-		RepoRoot:           repoRoot,
-		WorkerPath:         envString("COBBLE_WORKER", "worker/main.py"),
-		MaxTurns:           envInt("COBBLE_AGENT_MAX_TURNS", 0),
-		MaxDuration:        envDurationAllowZero("COBBLE_AGENT_MAX_DURATION", 0),
-		MaxTokens:          envInt("COBBLE_AGENT_MAX_OUTPUT_TOKENS", 8192),
-		MaxOutputChars:     envInt("COBBLE_AGENT_MAX_TOOL_OUTPUT_CHARS", 30000),
-		ContextTokens:      envInt("COBBLE_MODEL_CONTEXT_TOKENS", 131072),
-		ShellTimeout:       envDuration("COBBLE_AGENT_SHELL_TIMEOUT", 30*time.Second),
-		ShellMemMB:         envInt64("COBBLE_AGENT_SHELL_MEM_MB", 1024),
-		ShellCPUSec:        envInt64("COBBLE_AGENT_SHELL_CPU_SEC", 60),
-		ApprovalTimeout:    envDuration("COBBLE_AGENT_APPROVAL_TIMEOUT", 10*time.Minute),
-		AutoApproveShell:   envBool("COBBLE_AGENT_AUTO_APPROVE_SHELL", false),
-		EnableFake:         envBool("COBBLE_AGENT_ENABLE_FAKE", false) || strings.EqualFold(strings.TrimSpace(os.Getenv("COBBLE_AGENT_FAKE_PROVIDER")), "1"),
-		AllowLocalFetch:    envBool("COBBLE_AGENT_ALLOW_LOCAL_FETCH", false),
-		Proxy:              proxy,
-		CACert:             envString("COBBLE_AGENT_CA_CERT", ""),
-		ModelBaseURL:       envString("COBBLE_MODEL_BASE_URL", "https://api.deepseek.com"),
-		ModelAPIKey:        os.Getenv("COBBLE_MODEL_API_KEY"),
-		Model:              envString("COBBLE_MODEL", "deepseek-v4.1-flash"),
-		ModelFormat:        strings.ToLower(envString("COBBLE_MODEL_FORMAT", "openai")),
-		ModelMaxRetries:    envInt("COBBLE_MODEL_MAX_RETRIES", 3),
-		ReasoningEffort:    envString("COBBLE_AGENT_REASONING_EFFORT", ""),
-		ThinkingType:       envString("COBBLE_AGENT_THINKING_TYPE", ""),
-		FakeProviderScript: envString("COBBLE_AGENT_FAKE_SCRIPT", ""),
-		CallBudget:         callBudgetFromEnv(),
+		Board:                board,
+		SessionsDir:          sessionsDir,
+		WorkspaceDir:         workspaceDir,
+		LibraryDir:           libraryDir,
+		ArchiveDir:           archiveDir,
+		ArchiveThreshold:     archiveThreshold,
+		RepoRoot:             repoRoot,
+		WorkerPath:           envString("COBBLE_WORKER", "worker/main.py"),
+		MaxTurns:             envInt("COBBLE_AGENT_MAX_TURNS", 0),
+		MaxDuration:          envDurationAllowZero("COBBLE_AGENT_MAX_DURATION", 0),
+		MaxTokens:            envInt("COBBLE_AGENT_MAX_OUTPUT_TOKENS", 8192),
+		MaxOutputChars:       envInt("COBBLE_AGENT_MAX_TOOL_OUTPUT_CHARS", 30000),
+		ContextTokens:        envInt("COBBLE_MODEL_CONTEXT_TOKENS", 131072),
+		ShellTimeout:         envDuration("COBBLE_AGENT_SHELL_TIMEOUT", 30*time.Second),
+		ShellMemMB:           envInt64("COBBLE_AGENT_SHELL_MEM_MB", 1024),
+		ShellCPUSec:          envInt64("COBBLE_AGENT_SHELL_CPU_SEC", 60),
+		ApprovalTimeout:      envDuration("COBBLE_AGENT_APPROVAL_TIMEOUT", 10*time.Minute),
+		AutoApproveShell:     envBool("COBBLE_AGENT_AUTO_APPROVE_SHELL", false),
+		EnableFake:           envBool("COBBLE_AGENT_ENABLE_FAKE", false) || strings.EqualFold(strings.TrimSpace(os.Getenv("COBBLE_AGENT_FAKE_PROVIDER")), "1"),
+		AllowLocalFetch:      envBool("COBBLE_AGENT_ALLOW_LOCAL_FETCH", false),
+		Proxy:                proxy,
+		CACert:               envString("COBBLE_AGENT_CA_CERT", ""),
+		ModelBaseURL:         envString("COBBLE_MODEL_BASE_URL", "https://api.deepseek.com"),
+		ModelAPIKey:          os.Getenv("COBBLE_MODEL_API_KEY"),
+		Model:                envString("COBBLE_MODEL", "deepseek-v4.1-flash"),
+		ModelFormat:          strings.ToLower(envString("COBBLE_MODEL_FORMAT", "openai")),
+		ModelMaxRetries:      envInt("COBBLE_MODEL_MAX_RETRIES", 3),
+		ReasoningEffort:      envString("COBBLE_AGENT_REASONING_EFFORT", ""),
+		ThinkingType:         envString("COBBLE_AGENT_THINKING_TYPE", ""),
+		ModelRateLimitPerSec: envInt("COBBLE_MODEL_RATE_LIMIT_PER_SEC", 0),
+		ModelRateLimitPerMin: envInt("COBBLE_MODEL_RATE_LIMIT_PER_MIN", 0),
+		RawModelRecords:      envBool("COBBLE_AGENT_RAW_MODEL_RECORDS", false),
+		FakeProviderScript:   envString("COBBLE_AGENT_FAKE_SCRIPT", ""),
+		CallBudget:           callBudgetFromEnv(),
 	}
 }

@@ -18,7 +18,7 @@ func TestMigrateV19ToV20RoleVersionsAndLibrary(t *testing.T) {
 	if err := b.db.QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != "20" || currentSchemaVersion != "20" {
+	if version != "21" || currentSchemaVersion != "21" {
 		t.Fatalf("schema version = %q, current = %q", version, currentSchemaVersion)
 	}
 	for _, table := range []string{"agent_role_versions", "agent_library_challenges"} {

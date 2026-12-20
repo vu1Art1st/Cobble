@@ -30,7 +30,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -350,7 +349,7 @@ func (p *trafficProxy) handleConnect(w http.ResponseWriter, r *http.Request, ses
 		if req.URL.Host == "" {
 			req.URL.Host = target
 		}
-		rw := newConnResponseWriter(req)
+		rw := newConnResponseWriter(req, tlsConn)
 		p.handleForward(rw, req, sessionID, rootID)
 		_ = tlsConn.SetWriteDeadline(time.Now().Add(60 * time.Second))
 		if err := rw.finalize(tlsConn); err != nil {
@@ -414,6 +413,7 @@ func (p *trafficProxy) handleForward(w http.ResponseWriter, req *http.Request, s
 	if len(reqBody) > trafficMaxForwardBytes {
 		reqBody = reqBody[:trafficMaxForwardBytes]
 	}
+	actualReqBytes := int64(len(reqBody))
 	outURL := *req.URL
 	outURL.Scheme = scheme
 	outURL.Host = host
@@ -436,32 +436,82 @@ func (p *trafficProxy) handleForward(w http.ResponseWriter, req *http.Request, s
 	if err != nil {
 		msg := "upstream request failed: " + err.Error()
 		http.Error(w, msg, http.StatusBadGateway)
-		p.recordExchange(req, scheme, hostname, port, reqBody, nil, nil, http.StatusBadGateway, msg, start, sessionID, rootID)
+		p.recordExchangeSized(req, scheme, hostname, port, reqBody, actualReqBytes, nil, nil, 0, http.StatusBadGateway, msg, start, sessionID, rootID)
 		return
 	}
 	defer resp.Body.Close()
-	var respBody []byte
-	if req.Method != http.MethodHead {
-		respBody, _ = io.ReadAll(io.LimitReader(resp.Body, trafficMaxForwardBytes+1))
-		if len(respBody) > trafficMaxForwardBytes {
-			respBody = respBody[:trafficMaxForwardBytes]
-		}
+	settings := p.engine.broker.trafficSettings()
+	maxCapture := settings.MaxBodyBytes
+	if maxCapture <= 0 {
+		maxCapture = 256 * 1024
 	}
-	p.recordExchange(req, scheme, hostname, port, reqBody, resp, respBody, resp.StatusCode, "", start, sessionID, rootID)
+	// Tee the response: forward each chunk immediately (critical for SSE/long
+	// responses) while retaining only a bounded capture for the traffic store.
+	// A capture of maxCapture+1 tells InsertAgentTraffic to mark the blob as
+	// truncated while preserving the real byte count in the index row.
+	captureLimit := maxCapture + 1
+	captured := make([]byte, 0, min(captureLimit, 4096))
+	respBytes := int64(0)
+	streamErr := ""
 	for k, vals := range resp.Header {
-		if hopHeaders[http.CanonicalHeaderKey(k)] {
+		if hopHeaders[http.CanonicalHeaderKey(k)] || strings.EqualFold(k, "Content-Length") && resp.ContentLength < 0 {
 			continue
 		}
 		for _, v := range vals {
 			w.Header().Add(k, v)
 		}
 	}
-	w.Header().Del("Content-Length")
-	w.Header().Set("Content-Length", strconv.Itoa(len(respBody)))
-	w.WriteHeader(resp.StatusCode)
-	if req.Method != http.MethodHead && len(respBody) > 0 {
-		_, _ = w.Write(respBody)
+	// Upstream content-length is trustworthy for a non-decoded transport and
+	// lets clients stream without chunked framing. Keep it when present.
+	if cl := resp.Header.Get("Content-Length"); cl != "" {
+		w.Header().Set("Content-Length", cl)
 	}
+	if ct := resp.Header.Get("Content-Type"); ct != "" {
+		w.Header().Set("Content-Type", ct)
+	}
+	w.WriteHeader(resp.StatusCode)
+	flusher, _ := w.(http.Flusher)
+	if flusher != nil {
+		flusher.Flush()
+	}
+	if req.Method != http.MethodHead {
+		buf := make([]byte, 32*1024)
+		for {
+			n, rerr := resp.Body.Read(buf)
+			if n > 0 {
+				chunk := buf[:n]
+				if len(captured) < captureLimit {
+					remaining := captureLimit - len(captured)
+					if len(chunk) > remaining {
+						captured = append(captured, chunk[:remaining]...)
+					} else {
+						captured = append(captured, chunk...)
+					}
+				}
+				respBytes += int64(n)
+				if _, werr := w.Write(chunk); werr != nil {
+					streamErr = "client write failed: " + werr.Error()
+					if cw, ok := w.(*connResponseWriter); ok {
+						cw.aborted = true
+					}
+					break
+				}
+				if flusher != nil {
+					flusher.Flush()
+				}
+			}
+			if rerr != nil {
+				if !errors.Is(rerr, io.EOF) {
+					streamErr = "upstream read failed: " + rerr.Error()
+					if cw, ok := w.(*connResponseWriter); ok {
+						cw.aborted = true
+					}
+				}
+				break
+			}
+		}
+	}
+	p.recordExchangeSized(req, scheme, hostname, port, reqBody[:min(len(reqBody), captureLimit)], actualReqBytes, resp, captured, respBytes, resp.StatusCode, streamErr, start, sessionID, rootID)
 }
 
 func (p *trafficProxy) recordBlocked(method, scheme, host, port, reason, sessionID, rootID string) {
@@ -479,6 +529,10 @@ func (p *trafficProxy) recordBlocked(method, scheme, host, port, reason, session
 }
 
 func (p *trafficProxy) recordExchange(req *http.Request, scheme, hostname, port string, reqBody []byte, resp *http.Response, respBody []byte, status int, errMsg string, start time.Time, sessionID, rootID string) {
+	p.recordExchangeSized(req, scheme, hostname, port, reqBody, int64(len(reqBody)), resp, respBody, int64(len(respBody)), status, errMsg, start, sessionID, rootID)
+}
+
+func (p *trafficProxy) recordExchangeSized(req *http.Request, scheme, hostname, port string, reqBody []byte, actualReqBytes int64, resp *http.Response, respBody []byte, actualRespBytes int64, status int, errMsg string, start time.Time, sessionID, rootID string) {
 	settings := p.engine.broker.trafficSettings()
 	if !settings.Enabled {
 		return
@@ -498,6 +552,12 @@ func (p *trafficProxy) recordExchange(req *http.Request, scheme, hostname, port 
 		respHeaders = resp.Header.Clone()
 		contentType = resp.Header.Get("Content-Type")
 	}
+	// The capture is already bounded by the caller; keep the configured body
+	// limit for blob storage (InsertAgentTraffic truncates and flags).
+	maxBody := settings.MaxBodyBytes
+	if maxBody <= 0 {
+		maxBody = 262144
+	}
 	redact := settings.Redact
 	redactedReq := reqBody
 	redactedResp := respBody
@@ -515,7 +575,7 @@ func (p *trafficProxy) recordExchange(req *http.Request, scheme, hostname, port 
 	reqJSON, _ := json.Marshal(headersToMap(reqHeaders))
 	respJSON, _ := json.Marshal(headersToMap(respHeaders))
 	entry.ReqHeadersJSON, entry.RespHeadersJSON = string(reqJSON), string(respJSON)
-	entry.ReqBytes, entry.RespBytes = int64(len(reqBody)), int64(len(respBody))
+	entry.ReqBytes, entry.RespBytes = actualReqBytes, actualRespBytes
 	entry.ContentType = contentType
 	entry.ReqPreview = truncateText(string(redactedReq), trafficPreviewLimit)
 	entry.RespPreview = truncateText(string(redactedResp), trafficPreviewLimit)
@@ -525,7 +585,7 @@ func (p *trafficProxy) recordExchange(req *http.Request, scheme, hostname, port 
 	if isTextualBody(redactedResp, contentType) {
 		entry.RespBodyText = truncateText(string(redactedResp), trafficBodyTextLimit)
 	}
-	_, _ = p.engine.board.InsertAgentTraffic(entry, redactedReq, redactedResp, settings.MaxBodyBytes)
+	_, _ = p.engine.board.InsertAgentTraffic(entry, redactedReq, redactedResp, maxBody)
 	p.cleanup(settings)
 }
 
@@ -605,51 +665,137 @@ func redactBodyBytes(body []byte, contentType string, redact bool) []byte {
 
 // ---- connResponseWriter ----
 
+// connResponseWriter streams an HTTP/1.1 response directly to the hijacked TLS
+// connection. It writes headers on WriteHeader and body chunks as they arrive
+// (chunked when no Content-Length), so HTTPS SSE/long responses are not
+// buffered. finalize terminates a healthily finished chunked body; an aborted
+// stream leaves the chunk sequence unterminated so the client observes a
+// truncated response instead of a valid-but-short one.
 type connResponseWriter struct {
-	req      *http.Request
-	header   http.Header
-	status   int
-	body     bytes.Buffer
-	finished bool
+	req         *http.Request
+	conn        net.Conn
+	header      http.Header
+	status      int
+	wroteHeader bool
+	chunked     bool
+	bodyAllowed bool
+	aborted     bool
+	finished    bool
+	writeErr    error
 }
 
-func newConnResponseWriter(req *http.Request) *connResponseWriter {
-	return &connResponseWriter{req: req, header: http.Header{}, status: http.StatusOK}
+func newConnResponseWriter(req *http.Request, conn net.Conn) *connResponseWriter {
+	return &connResponseWriter{req: req, conn: conn, header: http.Header{}, status: http.StatusOK}
 }
 
 func (w *connResponseWriter) Header() http.Header { return w.header }
 
+func (w *connResponseWriter) bodyIsAllowed() bool {
+	if w.req.Method == http.MethodHead {
+		return false
+	}
+	if w.status == http.StatusNoContent || w.status == http.StatusNotModified {
+		return false
+	}
+	return !(w.status >= 100 && w.status < 200)
+}
+
+func (w *connResponseWriter) ensureHeader() error {
+	if w.wroteHeader {
+		return w.writeErr
+	}
+	w.wroteHeader = true
+	w.bodyAllowed = w.bodyIsAllowed()
+	h := w.header.Clone()
+	stripHopHeaders(h)
+	if !w.bodyAllowed {
+		h.Del("Transfer-Encoding")
+	} else if h.Get("Content-Length") == "" {
+		w.chunked = true
+		h.Set("Transfer-Encoding", "chunked")
+	}
+	statusText := http.StatusText(w.status)
+	if statusText == "" {
+		statusText = "Status"
+	}
+	if _, err := fmt.Fprintf(w.conn, "HTTP/1.1 %d %s\r\n", w.status, statusText); err != nil {
+		w.writeErr = err
+		return err
+	}
+	if err := h.Write(w.conn); err != nil {
+		w.writeErr = err
+		return err
+	}
+	if _, err := io.WriteString(w.conn, "\r\n"); err != nil {
+		w.writeErr = err
+		return err
+	}
+	return nil
+}
+
 func (w *connResponseWriter) WriteHeader(status int) {
-	if w.finished {
+	if w.wroteHeader || w.finished {
 		return
 	}
 	w.status = status
+	_ = w.ensureHeader()
 }
 
 func (w *connResponseWriter) Write(p []byte) (int, error) {
-	return w.body.Write(p)
+	if !w.wroteHeader {
+		w.WriteHeader(http.StatusOK)
+	}
+	if w.writeErr != nil {
+		return 0, w.writeErr
+	}
+	if !w.bodyAllowed || len(p) == 0 {
+		return len(p), nil
+	}
+	if w.chunked {
+		if _, err := fmt.Fprintf(w.conn, "%x\r\n", len(p)); err != nil {
+			w.writeErr = err
+			return 0, err
+		}
+		if _, err := w.conn.Write(p); err != nil {
+			w.writeErr = err
+			return 0, err
+		}
+		if _, err := io.WriteString(w.conn, "\r\n"); err != nil {
+			w.writeErr = err
+			return 0, err
+		}
+		return len(p), nil
+	}
+	n, err := w.conn.Write(p)
+	if err != nil {
+		w.writeErr = err
+	}
+	return n, err
 }
 
+func (w *connResponseWriter) Flush() {}
+
 func (w *connResponseWriter) finalize(conn net.Conn) error {
+	if w.finished {
+		return w.writeErr
+	}
 	w.finished = true
-	h := w.header.Clone()
-	if h.Get("Content-Length") == "" {
-		h.Set("Content-Length", strconv.Itoa(w.body.Len()))
+	if !w.wroteHeader {
+		_ = w.ensureHeader()
 	}
-	body := w.body.Bytes()
-	if w.req.Method == http.MethodHead {
-		body = nil
+	if w.writeErr != nil {
+		return w.writeErr
 	}
-	resp := &http.Response{
-		StatusCode: w.status,
-		Status:     fmt.Sprintf("%d %s", w.status, http.StatusText(w.status)),
-		ProtoMajor: 1, ProtoMinor: 1,
-		Header:        h,
-		Body:          io.NopCloser(bytes.NewReader(body)),
-		ContentLength: int64(len(body)),
-		Request:       w.req,
+	if w.aborted {
+		return io.ErrUnexpectedEOF
 	}
-	return resp.Write(conn)
+	if w.bodyAllowed && w.chunked {
+		if _, err := io.WriteString(conn, "0\r\n\r\n"); err != nil {
+			w.writeErr = err
+			return err
+		}
+	}
+	return nil
 }
 
 // ---- helpers for traffic_* tools ----

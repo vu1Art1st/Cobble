@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"strings"
 	"time"
+	"unicode"
 )
 
 type AgentTrafficEntry struct {
@@ -150,6 +151,10 @@ func sqlLikePattern(q string) string {
 }
 
 // SearchAgentTraffic returns lightweight index rows plus the total match count.
+// Query searches URL/request-body/response-body/host through the FTS5 index
+// (agent_traffic_fts) with a LIKE fallback for substring/legacy queries and for
+// databases whose FTS index has no matching token. Triggers keep the index in
+// sync with inserts/updates/deletes; migration v21 backfills old rows.
 func (b *Blackboard) SearchAgentTraffic(f AgentTrafficFilter) ([]AgentTrafficEntry, int, error) {
 	if f.Limit <= 0 || f.Limit > 100 {
 		f.Limit = 20
@@ -157,69 +162,122 @@ func (b *Blackboard) SearchAgentTraffic(f AgentTrafficFilter) ([]AgentTrafficEnt
 	if f.Offset < 0 {
 		f.Offset = 0
 	}
-	var where []string
-	var args []any
-	switch f.Scope {
-	case "global":
-	case "root":
-		where = append(where, `root_session_id=?`)
-		args = append(args, f.RootSessionID)
-	default:
-		where = append(where, `session_id=?`)
-		args = append(args, f.SessionID)
-	}
-	if h := strings.ToLower(strings.TrimSpace(f.Host)); h != "" {
-		if strings.Contains(h, "*") {
-			where = append(where, `LOWER(host) LIKE ? ESCAPE '\'`)
-			args = append(args, sqlLikePattern(strings.ReplaceAll(h, "*", "")))
-		} else {
-			where = append(where, `LOWER(host)=?`)
-			args = append(args, h)
+	buildBase := func() ([]string, []any) {
+		var where []string
+		var args []any
+		switch f.Scope {
+		case "global":
+		case "root":
+			where = append(where, `root_session_id=?`)
+			args = append(args, f.RootSessionID)
+		default:
+			where = append(where, `session_id=?`)
+			args = append(args, f.SessionID)
 		}
+		if h := strings.ToLower(strings.TrimSpace(f.Host)); h != "" {
+			if strings.Contains(h, "*") {
+				where = append(where, `LOWER(host) LIKE ? ESCAPE '\'`)
+				args = append(args, sqlLikePattern(strings.ReplaceAll(h, "*", "")))
+			} else {
+				where = append(where, `LOWER(host)=?`)
+				args = append(args, h)
+			}
+		}
+		if m := strings.ToUpper(strings.TrimSpace(f.Method)); m != "" {
+			where = append(where, `method=?`)
+			args = append(args, m)
+		}
+		if f.Status > 0 {
+			where = append(where, `status=?`)
+			args = append(args, f.Status)
+		}
+		if f.Since > 0 {
+			where = append(where, `created_at>=?`)
+			args = append(args, f.Since)
+		}
+		return where, args
 	}
-	if q := strings.TrimSpace(f.Query); q != "" {
-		p := sqlLikePattern(q)
-		where = append(where, `(LOWER(url) LIKE ? ESCAPE '\' OR LOWER(req_body_text) LIKE ? ESCAPE '\' OR LOWER(resp_body_text) LIKE ? ESCAPE '\' OR LOWER(req_preview) LIKE ? ESCAPE '\' OR LOWER(resp_preview) LIKE ? ESCAPE '\')`)
-		args = append(args, p, p, p, p, p)
-	}
-	if m := strings.ToUpper(strings.TrimSpace(f.Method)); m != "" {
-		where = append(where, `method=?`)
-		args = append(args, m)
-	}
-	if f.Status > 0 {
-		where = append(where, `status=?`)
-		args = append(args, f.Status)
-	}
-	if f.Since > 0 {
-		where = append(where, `created_at>=?`)
-		args = append(args, f.Since)
-	}
-	clause := ""
-	if len(where) > 0 {
-		clause = " WHERE " + strings.Join(where, " AND ")
-	}
-	var total int
-	if err := b.db.QueryRow(`SELECT COUNT(*) FROM agent_traffic_entries`+clause, args...).Scan(&total); err != nil {
-		return nil, 0, err
-	}
-	queryArgs := append(append([]any{}, args...), f.Limit, f.Offset)
-	rows, err := b.db.Query(`SELECT `+agentTrafficCols+` FROM agent_traffic_entries`+clause+` ORDER BY id DESC LIMIT ? OFFSET ?`, queryArgs...)
-	if err != nil {
-		return nil, 0, err
-	}
-	defer rows.Close()
-	var out []AgentTrafficEntry
-	for rows.Next() {
-		e, err := scanAgentTrafficEntry(rows)
+	run := func(extraWhere string, extraArgs []any) ([]AgentTrafficEntry, int, error) {
+		where, args := buildBase()
+		if extraWhere != "" {
+			where = append(where, extraWhere)
+			args = append(args, extraArgs...)
+		}
+		clause := ""
+		if len(where) > 0 {
+			clause = " WHERE " + strings.Join(where, " AND ")
+		}
+		var total int
+		if err := b.db.QueryRow(`SELECT COUNT(*) FROM agent_traffic_entries`+clause, args...).Scan(&total); err != nil {
+			return nil, 0, err
+		}
+		queryArgs := append(append([]any{}, args...), f.Limit, f.Offset)
+		rows, err := b.db.Query(`SELECT `+agentTrafficCols+` FROM agent_traffic_entries`+clause+` ORDER BY id DESC LIMIT ? OFFSET ?`, queryArgs...)
 		if err != nil {
 			return nil, 0, err
 		}
-		// Lightweight list: bodies are loaded only by GetAgentTraffic.
-		e.ReqBodyText = ""
-		e.RespBodyText = ""
-		out = append(out, e)
+		defer rows.Close()
+		out := []AgentTrafficEntry{}
+		for rows.Next() {
+			e, err := scanAgentTrafficEntry(rows)
+			if err != nil {
+				return nil, 0, err
+			}
+			// Lightweight list: bodies are loaded only by GetAgentTraffic.
+			e.ReqBodyText = ""
+			e.RespBodyText = ""
+			out = append(out, e)
+		}
+		return out, total, rows.Err()
 	}
-	return out, total, rows.Err()
+	q := strings.TrimSpace(f.Query)
+	if q == "" {
+		return run("", nil)
+	}
+	if fts := agentTrafficFTSQuery(q); fts != "" {
+		entries, total, err := run(`id IN (SELECT rowid FROM agent_traffic_fts WHERE agent_traffic_fts MATCH ?)`, []any{fts})
+		if err == nil && total > 0 {
+			return entries, total, nil
+		}
+		// FTS syntax/version issues or zero token hits fall through to LIKE so
+		// substring searches and old databases stay compatible.
+	}
+	p := sqlLikePattern(q)
+	return run(`(LOWER(url) LIKE ? ESCAPE '\' OR LOWER(req_body_text) LIKE ? ESCAPE '\' OR LOWER(resp_body_text) LIKE ? ESCAPE '\' OR LOWER(req_preview) LIKE ? ESCAPE '\' OR LOWER(resp_preview) LIKE ? ESCAPE '\')`,
+		[]any{p, p, p, p, p})
+}
+
+// agentTrafficFTSQuery turns a user query into a safe quoted FTS5 AND query.
+// Quoting prevents FTS operators/punctuation from causing syntax errors; the
+// token count is capped so an enormous query cannot build a huge MATCH string.
+func agentTrafficFTSQuery(q string) string {
+	var tokens []string
+	var current strings.Builder
+	flush := func() {
+		if current.Len() > 0 {
+			tokens = append(tokens, current.String())
+			current.Reset()
+		}
+	}
+	for _, r := range q {
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || r == '_' {
+			current.WriteRune(r)
+		} else {
+			flush()
+		}
+		if len(tokens) >= 16 {
+			break
+		}
+	}
+	flush()
+	if len(tokens) == 0 {
+		return ""
+	}
+	quoted := make([]string, 0, len(tokens))
+	for _, token := range tokens {
+		quoted = append(quoted, `"`+strings.ReplaceAll(token, `"`, `""`)+`"`)
+	}
+	return strings.Join(quoted, " AND ")
 }
 
 func (b *Blackboard) GetAgentTraffic(id int64) (AgentTrafficEntry, bool, error) {

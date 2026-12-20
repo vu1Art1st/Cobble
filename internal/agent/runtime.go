@@ -102,6 +102,15 @@ type Engine struct {
 	active    map[string]*activeRun
 	subs      map[string]map[chan struct{}]struct{}
 	workflows map[string]*workflow
+
+	modelMu     sync.Mutex
+	limiters    map[string]*modelRateLimiter
+	archiveMu   sync.Mutex
+	lastArchive map[string]int64
+
+	btwMu      sync.Mutex
+	btwActive  map[string]int
+	btwCancels map[string]context.CancelFunc
 }
 
 // NewEngine builds the runtime and recovers runs interrupted by a crash/restart.
@@ -112,13 +121,20 @@ func NewEngine(cfg Config, secrets *secretstore.Store) (*Engine, error) {
 	if cfg.CallBudget <= 0 {
 		cfg.CallBudget = 200
 	}
+	if cfg.ArchiveDir == "" && cfg.SessionsDir != "" {
+		cfg.ArchiveDir = filepath.Join(filepath.Dir(strings.TrimSuffix(cfg.SessionsDir, string(os.PathSeparator))), "archives")
+	}
 	e := &Engine{
 		cfg: cfg, board: cfg.Board, secrets: secrets,
-		owner:     fmt.Sprintf("core-%d-%s", os.Getpid(), newID("o")),
-		active:    map[string]*activeRun{},
-		subs:      map[string]map[chan struct{}]struct{}{},
-		workflows: map[string]*workflow{},
-		now:       time.Now,
+		owner:       fmt.Sprintf("core-%d-%s", os.Getpid(), newID("o")),
+		active:      map[string]*activeRun{},
+		subs:        map[string]map[chan struct{}]struct{}{},
+		workflows:   map[string]*workflow{},
+		limiters:    map[string]*modelRateLimiter{},
+		lastArchive: map[string]int64{},
+		btwActive:   map[string]int{},
+		btwCancels:  map[string]context.CancelFunc{},
+		now:         time.Now,
 	}
 	if cfg.Now != nil {
 		e.now = cfg.Now
@@ -238,10 +254,14 @@ func (e *Engine) validateModelProfile(profileID string) error {
 		}
 		return nil
 	}
-	if _, ok, err := e.board.GetAgentModelProfile(profileID); err != nil {
+	row, ok, err := e.board.GetAgentModelProfile(profileID)
+	if err != nil {
 		return err
 	} else if !ok {
 		return fmt.Errorf("%w: unknown model profile %q", ErrInvalidInput, profileID)
+	}
+	if !row.Enabled {
+		return fmt.Errorf("%w: model profile %q is disabled", ErrInvalidInput, profileID)
 	}
 	return nil
 }
@@ -258,13 +278,21 @@ func (e *Engine) roleFor(session blackboard.AgentSession) blackboard.AgentRole {
 	return role
 }
 
-// EffectiveModelProfileID resolves session override > role default > global default.
+// EffectiveModelProfileID resolves session override > role default >
+// global default (DB profile flagged is_default) > environment default.
 func (e *Engine) EffectiveModelProfileID(sess blackboard.AgentSession, role blackboard.AgentRole) string {
 	if p := strings.TrimSpace(sess.ModelProfileID); p != "" && p != "default" {
 		return p
 	}
 	if p := strings.TrimSpace(role.DefaultModelProfileID); p != "" {
 		return p
+	}
+	if rows, err := e.board.ListAgentModelProfiles(); err == nil {
+		for _, row := range rows {
+			if row.IsDefault && row.Enabled {
+				return row.ID
+			}
+		}
 	}
 	return "default"
 }
@@ -348,24 +376,62 @@ func (e *Engine) UpdateSession(id string, title *string, modelProfileID string) 
 	return s, nil
 }
 
-// DeleteSession removes the session rows and its working directory.
+// DeleteSession removes the session, its delegated descendants and each
+// working directory. Any active run in the subtree refuses the delete. Only
+// the target subtree is touched; shared/global workspace roots are never deleted.
 func (e *Engine) DeleteSession(id string) error {
 	if _, ok, err := e.board.GetAgentSession(id); err != nil {
 		return err
 	} else if !ok {
 		return ErrUnknownSession
 	}
-	e.mu.Lock()
-	_, running := e.active[id]
-	e.mu.Unlock()
-	if running {
-		return ErrSessionBusy
+	subtree, err := e.board.ListAgentSessionSubtree(id)
+	if err != nil {
+		return err
 	}
-	dir := e.sessionDir(id)
+	e.mu.Lock()
+	for _, sess := range subtree {
+		if _, running := e.active[sess.ID]; running {
+			e.mu.Unlock()
+			return ErrSessionBusy
+		}
+	}
+	e.mu.Unlock()
+	for _, sess := range subtree {
+		e.cancelSideQuestions(sess.ID)
+	}
+	// Deepest descendants first so parent rows/delegations never dangle.
+	for i := 0; i < len(subtree); i++ {
+		for j := i + 1; j < len(subtree); j++ {
+			if subtree[j].Depth > subtree[i].Depth {
+				subtree[i], subtree[j] = subtree[j], subtree[i]
+			}
+		}
+	}
+	for _, sess := range subtree {
+		e.deleteSessionFiles(sess.ID)
+		if err := e.board.DeleteAgentSession(sess.ID); err != nil {
+			return err
+		}
+	}
+	_ = e.board.AppendAgentAudit("", "operator", "session.deleted", id, mustJSON(map[string]any{
+		"session_id": id, "deleted_sessions": len(subtree),
+	}))
+	return nil
+}
+
+// deleteSessionFiles removes only the per-session directory (within the
+// configured sessions root) and any archives belonging to the session.
+func (e *Engine) deleteSessionFiles(sessionID string) {
+	dir := e.sessionDir(sessionID)
 	if withinRoot(e.cfg.SessionsDir, dir) {
 		_ = os.RemoveAll(dir)
 	}
-	return e.board.DeleteAgentSession(id)
+	if archives, err := e.board.ListAgentArchives(sessionID); err == nil {
+		for _, archive := range archives {
+			e.removeArchiveFile(archive)
+		}
+	}
 }
 
 // AttachmentRef identifies one uploaded file attached to a user message.
@@ -765,7 +831,7 @@ func (e *Engine) runSession(ctx context.Context, ar *activeRun, sess blackboard.
 		"call_budget": wf.budget.Limit, "chat_only": ar.chatOnly,
 	})
 
-	provider, profile, err := e.ProviderFor(modelProfileID)
+	provider, profile, err := e.ProviderPoolFor(ar.sessionID, ar.runID, ar.turnID, modelProfileID)
 	if err != nil {
 		e.failRun(ar, sess, run, start, "model_not_configured", err.Error())
 		return
@@ -787,7 +853,17 @@ func (e *Engine) runSession(ctx context.Context, ar *activeRun, sess blackboard.
 		ancestorDirs = append(ancestorDirs, e.sessionDir(a.ID))
 	}
 	rolePrompt := role.SystemPrompt
-	systemPrompt := buildRoleSystemPrompt(rolePrompt, role.Key, ar.sessionID, workspaceDir, uploadsDir, researchRoot, ancestorDirs)
+	promptVars := rolePromptVarsFor(sess, role.Key, workspaceDir, e.now())
+	systemPrompt, promptErr := buildRoleSystemPromptWithVars(rolePrompt, role.Key, ar.sessionID, workspaceDir, uploadsDir, researchRoot, ancestorDirs, promptVars)
+	if promptErr != nil {
+		e.emitEvent(ar.sessionID, ar.runID, ar.turnID, "prompt.template_error", map[string]any{
+			"role": role.Key, "error": truncateText(RedactResearchText(promptErr.Error()), 300),
+			"fallback": "default_role_prompt",
+		})
+		_ = e.board.AppendAgentAudit(ar.sessionID, "runtime", "prompt.template_fallback", role.Key, mustJSON(map[string]any{
+			"role": role.Key, "error": truncateText(RedactResearchText(promptErr.Error()), 300),
+		}))
+	}
 	if ar.chatOnly {
 		systemPrompt += "\n注意：研究记忆目录当前不可读，本轮降级为仅文字回复（无工具），不要声称已恢复或保存研究检查点，也不要伪造研究状态。"
 	}
@@ -808,6 +884,7 @@ func (e *Engine) runSession(ctx context.Context, ar *activeRun, sess blackboard.
 	opts := agentcore.Options{
 		Provider:               wrapped,
 		SystemPrompt:           []string{systemPrompt},
+		DynamicBoundary:        1,
 		Tools:                  tools,
 		PermissionMode:         permission.ModeBypass, // ToolBroker is the single governance authority
 		Hooks:                  hooks,
@@ -1046,6 +1123,7 @@ func (e *Engine) runSession(ctx context.Context, ar *activeRun, sess blackboard.
 		e.mu.Unlock()
 	}
 
+	e.detachActive(ar)
 	now := time.Now().Unix()
 	run.Status = status
 	run.TerminalReason = terminalReason
@@ -1087,6 +1165,9 @@ func (e *Engine) runSession(ctx context.Context, ar *activeRun, sess blackboard.
 		"error": runErr, "turns": finalTurns, "usage": json.RawMessage(usageJSON),
 		"duration_ms": time.Since(start).Milliseconds(), "model": profile.Model,
 	})
+	if isRoot {
+		e.maybeAutoArchive(ar.sessionID, status, terminalReason, start, e.now())
+	}
 }
 
 // sessionReadRoots lists read-only ancestor/root session directories for a
@@ -1122,6 +1203,7 @@ func (e *Engine) emitResearchState(ar *activeRun, st CTFResearchState) {
 }
 
 func (e *Engine) failRun(ar *activeRun, sess blackboard.AgentSession, run blackboard.AgentRun, start time.Time, code, msg string) {
+	e.detachActive(ar)
 	now := time.Now().Unix()
 	run.Status = "failed"
 	run.TerminalReason = code

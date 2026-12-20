@@ -52,11 +52,27 @@ func requiresResearchGate(roleKey string) bool {
 }
 
 func buildRoleSystemPrompt(rolePrompt, roleKey, sessionID, workspaceDir, uploadsDir, researchRoot string, ancestors []string) string {
-	var sb strings.Builder
-	if strings.TrimSpace(rolePrompt) == "" {
-		rolePrompt = "你是 Cobble 的原生 CTF 研究 Agent，通过受治理工具完成多步分析。"
+	vars := sampleRolePromptVars(roleKey, workspaceDir)
+	rendered, _ := renderRolePromptTemplate(rolePrompt, vars)
+	return buildRoleSystemPromptRendered(rendered, roleKey, sessionID, workspaceDir, uploadsDir, researchRoot, ancestors)
+}
+
+// buildRoleSystemPromptWithVars renders the editable role prompt with the
+// phase-5 variables and appends the host-owned fixed sections. A template error
+// returns the safe fallback prompt plus the error so the runtime can emit an
+// event without sending a half-rendered prompt to the model.
+func buildRoleSystemPromptWithVars(rolePrompt, roleKey, sessionID, workspaceDir, uploadsDir, researchRoot string, ancestors []string, vars RolePromptVars) (string, error) {
+	rendered, err := renderRolePromptTemplate(rolePrompt, vars)
+	out := buildRoleSystemPromptRendered(rendered, roleKey, sessionID, workspaceDir, uploadsDir, researchRoot, ancestors)
+	return out, err
+}
+
+func buildRoleSystemPromptRendered(rendered, roleKey, sessionID, workspaceDir, uploadsDir, researchRoot string, ancestors []string) string {
+	if strings.TrimSpace(rendered) == "" {
+		rendered = defaultRolePrompt
 	}
-	sb.WriteString(rolePrompt)
+	var sb strings.Builder
+	sb.WriteString(rendered)
 	sb.WriteString("\n\n")
 	if method := ctfRoleMethod(roleKey); method != "" {
 		sb.WriteString(method)

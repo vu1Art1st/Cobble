@@ -541,7 +541,7 @@ func (b *ToolBroker) judgeCall(ctx context.Context, call ToolCall, risk toolRisk
 	if profile == "" {
 		return ""
 	}
-	provider, _, err := b.engine.ProviderFor(profile)
+	provider, _, err := b.engine.ProviderPoolFor(call.SessionID, call.RunID, call.TurnID, profile)
 	if err != nil {
 		return guardJudgeFailure(b, call, settings, "provider unavailable: "+err.Error())
 	}
