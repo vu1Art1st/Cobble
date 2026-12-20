@@ -276,6 +276,8 @@ func (b *ToolBroker) executeTool(ctx context.Context, call ToolCall, run blackbo
 		return b.executeWebFetch(ctx, call, sessionDir)
 	case "research_record", "research_recall", "research_experiment", "research_status", "report_outcome":
 		return b.engine.executeResearchTool(ctx, call, run)
+	case platformAcceptanceTool:
+		return b.engine.executePlatformAcceptance(ctx, call, run)
 	case "delegate_agent", "delegate_agents", "wait_agents", "cancel_agent":
 		return b.engine.executeDelegationTool(ctx, call, run)
 	case "traffic_search", "traffic_get", "traffic_blob":

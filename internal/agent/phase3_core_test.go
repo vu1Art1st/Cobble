@@ -1046,11 +1046,21 @@ func TestPhase3DeviceAdapterContract(t *testing.T) {
 	if dec.Approval || dec.Deny != "" {
 		t.Fatalf("device_info should be allowed: %+v", dec)
 	}
-	// Unsupported managed-Frida actions are reported explicitly, never faked.
+	// Managed Frida actions now run through the core Frida session manager.
+	// They use the real (injectable) adb/frida CLI boundary; the old
+	// "not available in the phase-3 core adapter" placeholder is gone.
+	fridaRunner := newFakeFridaRunner()
+	installFakeFrida(t, e, fridaRunner)
 	addAllowRule(t, e, "allow-frida", "frida_*", "", 100)
 	out := p3Execute(t, e, solver.ID, "frida_spawn", `{"package_name":"com.example.app"}`)
-	if !out.IsError || !strings.Contains(out.Output, "not available") {
+	if out.IsError || !strings.Contains(out.Output, "session_id: fs_") || strings.Contains(out.Output, "not available in the phase-3 core adapter") {
 		t.Fatalf("frida_spawn contract: %+v", out)
+	}
+	if fridaRunner.startCount() != 1 {
+		t.Fatalf("frida_spawn must manage a real Frida CLI process: starts=%d", fridaRunner.startCount())
+	}
+	if stopped := p3Execute(t, e, solver.ID, "frida_stop", fridaJSONSessionID(fridaSessionIDFromOutput(t, out.Output))); stopped.IsError {
+		t.Fatalf("frida_stop contract: %+v", stopped)
 	}
 	// jadx class name / path validation happens before any external command.
 	out = p3Execute(t, e, solver.ID, "reverse_jadx_class", `{"path":"../etc/passwd","class_name":"a.b"}`)

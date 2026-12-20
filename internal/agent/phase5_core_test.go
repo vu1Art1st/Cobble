@@ -847,18 +847,20 @@ func TestPhase5CTFdImportRespectsNetworkPolicy(t *testing.T) {
 
 var _ = bytes.MinRead
 
-func TestPhase5FridaLegacySessionAdapterUnavailableContract(t *testing.T) {
+func TestPhase5FridaCoreSessionAdapterContract(t *testing.T) {
 	e := phase3Engine(t, nil)
 	addAllowRule(t, e, "allow-frida", "frida_*", "", 100)
 	solver, err := e.CreateSessionWithRole("frida contract", "fake", "solver")
 	if err != nil {
 		t.Fatal(err)
 	}
+	runner := newFakeFridaRunner()
+	installFakeFrida(t, e, runner)
 	out := p3Execute(t, e, solver.ID, "frida_start", `{"package_name":"com.example.fixture"}`)
-	if !out.IsError || !strings.Contains(out.Output, "not available in the phase-3 core adapter") {
-		t.Fatalf("frida_start should report an explicit unavailable adapter: %+v", out)
+	if out.IsError || out.ToolRunID == "" || !strings.Contains(out.Output, "server_running: true") {
+		t.Fatalf("frida_start must run through ToolBroker and report the real server state: %+v", out)
 	}
-	// The governed subset remains available through the same ToolBroker path.
+	// The preflight/ps subset remains available through the same ToolBroker path.
 	preflight := p3Execute(t, e, solver.ID, "frida_preflight", `{"package_name":"com.example.fixture"}`)
 	if preflight.ToolRunID == "" {
 		t.Fatalf("frida_preflight did not go through ToolBroker: %+v", preflight)

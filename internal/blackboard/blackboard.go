@@ -1923,6 +1923,54 @@ func (b *Blackboard) ListSubmissions(challengeID string, limit int) ([]Submissio
 	return out, rows.Err()
 }
 
+// LatestAcceptedSubmission returns the newest accepted ledger row for one
+// challenge key. It is used by the host-attested acceptance receipt so the
+// lookup is never truncated by a list limit.
+func (b *Blackboard) LatestAcceptedSubmission(challengeID string) (Submission, bool, error) {
+	var s Submission
+	err := b.db.QueryRow(`SELECT id, challenge_id, flag, status, score, created_at FROM submissions WHERE challenge_id=? AND status='accepted' ORDER BY id DESC LIMIT 1`, challengeID).
+		Scan(&s.ID, &s.ChallengeID, &s.Flag, &s.Status, &s.Score, &s.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Submission{}, false, nil
+	}
+	if err != nil {
+		return Submission{}, false, err
+	}
+	return s, true, nil
+}
+
+// GetSubmission reads one submission ledger row by id.
+func (b *Blackboard) GetSubmission(id int64) (Submission, bool, error) {
+	var s Submission
+	err := b.db.QueryRow(`SELECT id, challenge_id, flag, status, score, created_at FROM submissions WHERE id=?`, id).
+		Scan(&s.ID, &s.ChallengeID, &s.Flag, &s.Status, &s.Score, &s.CreatedAt)
+	if errors.Is(err, sql.ErrNoRows) {
+		return Submission{}, false, nil
+	}
+	if err != nil {
+		return Submission{}, false, err
+	}
+	return s, true, nil
+}
+
+// FindWorkbenchChallengeByExternalID reads the newest workbench challenge that
+// maps to one platform problem id (pid).
+func (b *Blackboard) FindWorkbenchChallengeByExternalID(externalID string) (WorkbenchChallenge, bool, error) {
+	externalID = strings.TrimSpace(externalID)
+	if externalID == "" {
+		return WorkbenchChallenge{}, false, nil
+	}
+	row := b.db.QueryRow(`SELECT `+workbenchChallengeColumns+` FROM workbench_challenges WHERE external_id=? ORDER BY updated_at DESC, id LIMIT 1`, externalID)
+	c, err := scanWorkbenchChallenge(row)
+	if errors.Is(err, sql.ErrNoRows) {
+		return WorkbenchChallenge{}, false, nil
+	}
+	if err != nil {
+		return WorkbenchChallenge{}, false, err
+	}
+	return c, true, nil
+}
+
 // ContextSummary is a persisted, source-linked compression result.
 type ContextSummary struct {
 	ID          int64  `json:"id"`

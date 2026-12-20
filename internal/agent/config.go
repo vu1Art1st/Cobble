@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"cobble/internal/blackboard"
+	"cobble/internal/platform"
 )
 
 // Config is the resolved runtime configuration for the Cobble agent core.
@@ -58,6 +59,10 @@ type Config struct {
 	// Now is an injectable clock for deterministic deadline/budget tests. Nil
 	// means time.Now.
 	Now func() time.Time
+	// Platform configures the read-only host validation used by
+	// platform_acceptance and accepted outcome receipts. Nil means the contest
+	// platform is not configured (accepted verification is unavailable).
+	Platform *platform.Config
 }
 
 func envString(key, def string) string {
@@ -194,5 +199,38 @@ func LoadConfig(board *blackboard.Blackboard, workdir string) Config {
 		RawModelRecords:      envBool("COBBLE_AGENT_RAW_MODEL_RECORDS", false),
 		FakeProviderScript:   envString("COBBLE_AGENT_FAKE_SCRIPT", ""),
 		CallBudget:           callBudgetFromEnv(),
+		Platform:             loadPlatformConfig(workdir),
+	}
+}
+
+// loadPlatformConfig resolves the same COBBLE_PLATFORM_* environment the
+// contest round uses. It returns nil when no platform URL is configured so
+// platform_acceptance reports a clear unavailable state instead of guessing.
+func loadPlatformConfig(workdir string) *platform.Config {
+	base := strings.TrimSpace(os.Getenv("COBBLE_PLATFORM_URL"))
+	if base == "" {
+		return nil
+	}
+	cookie := envString("COBBLE_COOKIE_PATH", filepath.Join(workdir, "data", "cookies.json"))
+	allowHosts := []string{}
+	for _, part := range strings.Split(os.Getenv("COBBLE_ALLOW_HOSTS"), ",") {
+		if part = strings.TrimSpace(part); part != "" {
+			allowHosts = append(allowHosts, part)
+		}
+	}
+	return &platform.Config{
+		BaseURL:              base,
+		UID:                  os.Getenv("COBBLE_UID"),
+		Password:             os.Getenv("COBBLE_PASSWORD"),
+		CookiePath:           cookie,
+		AllowHosts:           allowHosts,
+		AllowPrivateNetworks: envBool("COBBLE_PLATFORM_ALLOW_PRIVATE", false),
+		ProblemType:          os.Getenv("COBBLE_PLATFORM_PROBLEM_TYPE"),
+		Endpoints: platform.Endpoints{
+			Login:  os.Getenv("COBBLE_PLATFORM_LOGIN_PATH"),
+			List:   os.Getenv("COBBLE_PLATFORM_LIST_PATH"),
+			Query:  os.Getenv("COBBLE_PLATFORM_QUERY_PATH"),
+			Submit: os.Getenv("COBBLE_PLATFORM_SUBMIT_PATH"),
+		},
 	}
 }

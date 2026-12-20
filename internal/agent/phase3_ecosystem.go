@@ -30,6 +30,7 @@ type ecosystem struct {
 	traffic  *trafficProxy
 	pty      *ptyManager
 	browser  *browserManager
+	frida    *fridaManager
 	unlocked map[string]map[string]bool
 	gated    map[string]bool
 	gatedAt  int64
@@ -48,6 +49,7 @@ func newEcosystem(e *Engine) *ecosystem {
 	eco.mcp = newMCPManager(e)
 	eco.pty = newPTYManager(e)
 	eco.browser = newBrowserManager(e)
+	eco.frida = newFridaManager(e)
 	manifestPath := strings.TrimSpace(os.Getenv("COBBLE_TOOLS_MANIFEST"))
 	if manifestPath == "" {
 		manifestPath = filepath.Join(e.cfg.RepoRoot, "tools", "manifest.json")
@@ -183,17 +185,21 @@ func (eco *ecosystem) mcpAllowedForSessionID(sessionID, server string) bool {
 	return eco.unlockedMCP(sessionID, server)
 }
 
-// cleanupSession kills PTYs and browser sessions owned by one agent session.
-// It is called when a run ends/cancels and when a session is deleted.
+// cleanupSession kills PTYs, browser sessions and managed Frida CLI sessions
+// owned by one agent session. It is called when a run ends/cancels and when a
+// root turn drains its descendants.
 func (eco *ecosystem) cleanupSession(sessionID string) {
 	eco.mu.Lock()
-	pty, browser := eco.pty, eco.browser
+	pty, browser, frida := eco.pty, eco.browser, eco.frida
 	eco.mu.Unlock()
 	if pty != nil {
 		pty.closeSession(sessionID)
 	}
 	if browser != nil {
 		browser.closeSession(sessionID)
+	}
+	if frida != nil {
+		frida.closeSession(sessionID)
 	}
 	eco.mu.Lock()
 	delete(eco.unlocked, sessionID)
@@ -206,7 +212,7 @@ func (eco *ecosystem) cleanupSession(sessionID string) {
 // Close terminates the proxy and all live sessions (process shutdown).
 func (eco *ecosystem) Close() {
 	eco.mu.Lock()
-	proxy, pty, browser := eco.traffic, eco.pty, eco.browser
+	proxy, pty, browser, frida := eco.traffic, eco.pty, eco.browser, eco.frida
 	eco.mu.Unlock()
 	if proxy != nil {
 		proxy.stop()
@@ -216,6 +222,9 @@ func (eco *ecosystem) Close() {
 	}
 	if browser != nil {
 		browser.closeAll()
+	}
+	if frida != nil {
+		frida.closeAll()
 	}
 	if eco.mcp != nil {
 		eco.mcp.closeAll()

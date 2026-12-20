@@ -192,7 +192,7 @@ func (e *Engine) executeResearchTool(ctx context.Context, call ToolCall, run bla
 		if err := strictResearchJSON(call.Input, &out); err != nil {
 			return fail("invalid outcome: " + err.Error())
 		}
-		if err := e.validateOutcome(call.SessionID, &out); err != nil {
+		if err := e.validateOutcome(ctx, call.SessionID, &out); err != nil {
 			return fail(err.Error())
 		}
 		evidenceJSON, _ := json.Marshal(out.Evidence)
@@ -279,7 +279,7 @@ func (e *Engine) resolveOutcomeArtifact(sessionID, rel string) (string, error) {
 	return "workspace/" + clean, nil
 }
 
-func (e *Engine) validateOutcome(sessionID string, o *outcomeReport) error {
+func (e *Engine) validateOutcome(ctx context.Context, sessionID string, o *outcomeReport) error {
 	if o.VerificationLevel == "" {
 		o.VerificationLevel = "inference"
 		if o.State == "verified" {
@@ -359,7 +359,7 @@ func (e *Engine) validateOutcome(sessionID string, o *outcomeReport) error {
 		return errors.New("verified 需要成功的实际工具观察，不能只引用派发或报告")
 	}
 	if o.VerificationLevel == "reproduced" || o.VerificationLevel == "accepted" {
-		if err := e.validateVerificationLevel(sessionID, o, allowed); err != nil {
+		if err := e.validateVerificationLevel(ctx, sessionID, o, allowed); err != nil {
 			return err
 		}
 	}
@@ -378,14 +378,14 @@ func (e *Engine) validateOutcome(sessionID string, o *outcomeReport) error {
 	return nil
 }
 
-func (e *Engine) validateVerificationLevel(sessionID string, o *outcomeReport, _ map[string]bool) error {
-	refs := []*outcomeEvidenceRef{o.AcceptanceEvidence}
-	if o.VerificationLevel == "reproduced" {
-		refs = []*outcomeEvidenceRef{o.BaselineEvidence, o.ResultEvidence}
+func (e *Engine) validateVerificationLevel(ctx context.Context, sessionID string, o *outcomeReport, allowed map[string]bool) error {
+	if o.VerificationLevel == "accepted" {
+		return e.validateAcceptedOutcome(ctx, sessionID, o, allowed)
 	}
+	refs := []*outcomeEvidenceRef{o.BaselineEvidence, o.ResultEvidence}
 	for _, ref := range refs {
 		if ref == nil || ref.ID == "" {
-			return errors.New("独立复现需要 baseline_evidence/result_evidence；平台接受需要 acceptance_evidence")
+			return errors.New("独立复现需要 baseline_evidence/result_evidence")
 		}
 		if ref.SessionID == "" {
 			ref.SessionID = sessionID

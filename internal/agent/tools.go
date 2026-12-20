@@ -217,8 +217,8 @@ func BuildTools(broker *ToolBroker, sessionID, runID, turnID, leaseID, roleKey s
 			}, "status", "summary"), false))
 	}
 	tools = append(tools, strResult("report_outcome",
-		"Report the goal state (unverified/partial/blocked/verified) and verification level (inference/observed/reproduced/accepted). verified requires verification text and a successful non-report tool observation; artifacts must be real regular files inside this session's workspace. This does not replace Cobble flag grounding or platform submission.",
-		"Evidence may come from this session or delegated descendant sessions (never ancestors/siblings). reproduced needs experiment_id plus distinct baseline_evidence and result_evidence in order; accepted needs acceptance_evidence. May be called multiple times (latest wins).",
+		"Report the goal state (unverified/partial/blocked/verified) and verification level (inference/observed/reproduced/accepted). verified requires verification text and a successful non-report tool observation; artifacts must be real regular files inside this session's workspace. accepted requires a host-attested platform_acceptance receipt and is unavailable when the platform is not configured. This does not replace Cobble flag grounding or platform submission.",
+		"Evidence may come from this session or delegated descendant sessions (never ancestors/siblings). reproduced needs experiment_id plus distinct baseline_evidence and result_evidence in order. accepted needs acceptance_evidence issued by the host platform_acceptance tool, and all evidence for accepted must be host acceptance receipts; ordinary tool evidence, fabricated ids, failed/denied calls and non-accepted records are rejected. May be called multiple times (latest wins).",
 		obj(map[string]any{
 			"state":               map[string]any{"type": "string", "enum": []string{"unverified", "partial", "blocked", "verified"}},
 			"summary":             map[string]any{"type": "string"},
@@ -232,6 +232,14 @@ func BuildTools(broker *ToolBroker, sessionID, runID, turnID, leaseID, roleKey s
 			"result_evidence":     evRef(),
 			"acceptance_evidence": evRef(),
 		}, "state", "summary", "criterion"), false))
+	if broker.engine != nil && broker.engine.platformConfigured() {
+		tools = append(tools, strResult(platformAcceptanceTool,
+			"Ask the host to verify a challenge's real platform acceptance and return a host-attested receipt. Read-only: it never submits a flag and never fabricates an accepted verdict. Requires platform configuration and an accepted record in the core submissions ledger; otherwise it reports a clear unavailable error.",
+			"The returned receipt JSON and its t... evidence_id are the only valid acceptance_evidence for report_outcome(verification_level=accepted). Pass the workbench challenge id or platform pid. A failed or denied call never produces a success receipt; do not cite ordinary tool evidence instead.",
+			obj(map[string]any{
+				"challenge_id": map[string]any{"type": "string", "description": "Workbench challenge id or platform problem id (pid)."},
+			}, "challenge_id"), true))
+	}
 	tools = append(tools, strResult("delegate_agent",
 		"Run one explicit CTF subtask in another role synchronously and return its session id, state, result and outcome. Simple problems should delegate one solver.",
 		"Cannot delegate to the same role; allowed roles are triage/command/solver/writeup. The child inherits the shared model budget/deadline and its own workspace, research memory and approvals.",

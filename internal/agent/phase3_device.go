@@ -3,9 +3,10 @@ package agent
 // Device / Frida / JADX governed adapter (phase 3, ADR-0036). The supported
 // subset runs the real CLI tools (adb, frida-ps, jadx) as governed subprocesses
 // (sanitized env, timeout, process group, output cap) and reports missing
-// dependencies explicitly. Frida session actions (start/spawn/attach/stop/
-// session/java_smoke) require the control-plane Frida session manager and are
-// reported as unavailable here rather than faked; see the phase-3 status report.
+// dependencies explicitly. Managed Frida session actions (start/spawn/
+// spawn_template/attach/stop/session/java_smoke) are implemented in core by
+// phase6_frida.go behind the same ToolBroker; they run real Frida CLI processes
+// and report missing adb/frida dependencies explicitly instead of faking them.
 
 import (
 	"context"
@@ -237,10 +238,7 @@ func (b *ToolBroker) executeDeviceTool(ctx context.Context, call ToolCall, run b
 		return ToolOutcome{Output: sb.String(), Status: "completed"}, nil
 
 	case "frida_start", "frida_spawn", "frida_spawn_template", "frida_attach", "frida_stop", "frida_session", "frida_java_smoke":
-		return ToolOutcome{
-			Output:  "frida action " + call.ToolName + " is not available in the phase-3 core adapter: managed Frida sessions still live in the legacy control-plane tool handlers (device/frida contract tests cover them). Supported governed subset: frida_preflight, frida_ps, device_info, device_install, reverse_jadx_class. This gap is recorded in docs/prtseek-replication/status/phase-3.md.",
-			IsError: true, ExitCode: -1, Status: "failed",
-		}, nil
+		return b.executeFridaTool(ctx, call, run)
 	}
 	return fail("unknown device tool")
 }

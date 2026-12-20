@@ -354,6 +354,8 @@ func researchEvidenceKind(name string) string {
 		return "device"
 	case name == "Skill":
 		return "skill"
+	case name == platformAcceptanceTool:
+		return "platform"
 	}
 	if strings.HasPrefix(name, "Read") || strings.HasPrefix(name, "Write") || name == "Edit" || name == "MultiEdit" ||
 		name == "LS" || name == "Glob" || name == "Grep" {

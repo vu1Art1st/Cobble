@@ -614,9 +614,12 @@ func TestOutcomeVerificationLevels(t *testing.T) {
 	if !out.IsError || !strings.Contains(out.Output, "acceptance_evidence") {
 		t.Fatalf("accepted without acceptance evidence: %+v", out)
 	}
+	// accepted now requires a host platform_acceptance receipt; ordinary
+	// successful tool evidence is rejected (positive coverage lives in
+	// TestPlatformAcceptanceReceiptAcceptedOutcome).
 	out = report(`{"state":"verified","verification_level":"accepted","summary":"s","criterion":"c","verification":"v","evidence":[{"id":"` + baseT + `"}],"acceptance_evidence":{"id":"` + baseT + `"}}`)
-	if out.IsError {
-		t.Fatalf("valid accepted rejected: %+v", out)
+	if !out.IsError || !strings.Contains(out.Output, "platform_acceptance") {
+		t.Fatalf("accepted with ordinary tool evidence must be rejected: %+v", out)
 	}
 	// Remove the isolated experiment dir: reproduced must fail.
 	_ = os.RemoveAll(filepath.Join(e.sessionDir(sess.ID), ".research", "experiments", expRes.ExperimentID))
