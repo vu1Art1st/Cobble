@@ -17,6 +17,7 @@ export interface AgentSession {
   turn_count?: number;
   tokens?: number;
   pinned_at?: number;
+  restored_from?: AgentArchiveRestoredFrom;
 }
 
 export interface AgentRole {
@@ -253,6 +254,77 @@ export interface AgentArchive {
   sha256: string;
   item_count: number;
   created_at: number;
+}
+
+export interface AgentArchiveRestoredFrom {
+  archive_id: string;
+  source_session_id: string;
+  source_root_session_id: string;
+  archive_format: string;
+  archive_sha256: string;
+  archived_at: number;
+  restored_at: number;
+  restored_by: string;
+  restored_session_id: string;
+}
+
+export interface AgentArchiveRestoreResearch {
+  restored: boolean;
+  source: string;
+  objective_restored: boolean;
+  entries_restored: number;
+  entries_skipped: number;
+  observations_archived: number;
+  observations_restored: number;
+  completion_criteria_restored?: number;
+  next_steps_restored?: number;
+  skipped_entries: Array<Record<string, unknown>>;
+  error?: string;
+  note?: string;
+}
+
+export interface AgentArchiveRestoreReport {
+  format: string;
+  archive_format: string;
+  restored_at: number;
+  title: string;
+  agent_key: string;
+  model_profile_id: string;
+  files_restored: number;
+  bytes_restored: number;
+  files: string[];
+  path_mappings: Array<{ from: string; to: string }>;
+  messages_restored: number;
+  messages_skipped: number;
+  events_restored: number;
+  events_synthesized: number;
+  events_skipped: number;
+  runs_closed: number;
+  turns_archived: number;
+  tool_runs_archived: number;
+  usage_archived: Record<string, unknown>;
+  outcome_restored: boolean;
+  research: AgentArchiveRestoreResearch;
+  transcript_available: boolean;
+  transcript_internal_restored: boolean;
+  skipped: Array<{ path: string; reason: string }>;
+  warnings: string[];
+  unavailable: string[];
+  notes: string[];
+  limits: Record<string, number>;
+}
+
+export interface AgentArchiveRestoreResult {
+  session: AgentSession;
+  restored_from: AgentArchiveRestoredFrom;
+  restore: AgentArchiveRestoreReport;
+}
+
+export interface AgentArchiveRestoreInfo {
+  session_id: string;
+  restored: boolean;
+  restored_from?: AgentArchiveRestoredFrom;
+  report?: AgentArchiveRestoreReport;
 }
 
 export interface AgentAttachment {
@@ -512,6 +584,10 @@ export const agentApi = {
   cleanupArchives: (retainSeconds = 0) =>
     agentJson<{ deleted: number }>("/archives/cleanup", { method: "POST", ...jsonBody({ retain_seconds: retainSeconds }) }),
   archiveDownloadUrl: (archiveId: string) => `${baseUrl}/api/v1/agent/archives/${encodeURIComponent(archiveId)}/download`,
+  restoreAgentArchive: (archiveId: string, body: { title?: string; agent_key?: string } = {}, signal?: AbortSignal) =>
+    agentJson<AgentArchiveRestoreResult>(`/archives/${encodeURIComponent(archiveId)}/restore`, { method: "POST", ...jsonBody(body) }, signal),
+  getSessionRestore: (id: string, signal?: AbortSignal) =>
+    agentJson<AgentArchiveRestoreInfo>(`/sessions/${encodeURIComponent(id)}/restore`, {}, signal),
   createModelProfile: (body: AgentModelProfilePayload) =>
     agentJson<{ profile: AgentModelProfile }>("/model-profiles", { method: "POST", ...jsonBody(body) }).then(r => r.profile),
   updateModelProfile: (id: string, body: AgentModelProfilePayload) =>
