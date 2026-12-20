@@ -70,7 +70,7 @@ export function WorkbenchShell({ route, data, navigate, newSession, projects, ac
     </>
   );
   return (
-    <div className="workbench">
+    <div className={cn("workbench", route === "conversations" && "chat-route")}>
       <aside className="sidebar">{sidebar}</aside>
       {drawer && (
         <div className="drawer-layer lg:hidden">

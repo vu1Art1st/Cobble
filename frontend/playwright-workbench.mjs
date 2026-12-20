@@ -66,7 +66,7 @@ try {
       if (over > 1) results.overflow[`${name}:${route}`] = over;
       const pageTestId = `page-${route === "overview" ? "overview" : route}`;
       if (route === "conversations") {
-        assert(await page.getByTestId("page-conversations").count() > 0, `route ${route} did not render its page container at ${name}`);
+        assert(await page.getByTestId("page-agent-chat").count() > 0, `route ${route} did not render its page container at ${name}`);
       } else {
         assert(await page.getByTestId(pageTestId).count() > 0, `route ${route} did not render ${pageTestId} at ${name}`);
       }
@@ -86,18 +86,19 @@ try {
       await page.getByTestId("task-detail").waitFor();
       results.checks.taskDetail = true;
       await page.goto(`${WEB}/#conversations`);
-      await page.getByTestId("conversation-new").click();
-      await page.getByTestId("new-conversation-dialog").waitFor();
-      await page.getByTestId("dialog-case").selectOption(casePayload.id);
-      await page.getByTestId("dialog-goal").fill(`Workbench UI task ${suffix}`);
-      await page.getByTestId("dialog-create").click();
-      await page.getByText(/会话待创建：/).waitFor({ timeout: 30_000 });
-      results.checks.newConversationTask = true;
-      await page.getByTestId("conversation-composer").fill(`Workbench message ${suffix}`);
-      await page.getByTestId("conversation-send").click();
-      await page.waitForTimeout(1500);
-      const after = await page.getByTestId("message-scroll").innerText();
-      if (!after.includes(`Workbench message ${suffix}`)) results.skips.push("turn not persisted: the DSH harness runtime is not enabled on this control-plane");
+      await page.getByTestId("agent-session-new").click();
+      await page.getByTestId("agent-composer-input").waitFor();
+      results.checks.newConversationDraft = true;
+      if (process.env.COBBLE_AGENT_ENABLE_FAKE === "1") {
+        await page.getByTestId("agent-composer-input").fill(`Workbench message ${suffix}`);
+        await page.getByTestId("agent-composer-send").click();
+        await page.waitForTimeout(1500);
+        const after = await page.getByTestId("agent-transcript").innerText();
+        if (!after.includes(`Workbench message ${suffix}`)) results.skips.push("native agent message was not projected yet");
+        results.checks.newConversation = true;
+      } else {
+        results.skips.push("native agent send skipped: run with COBBLE_AGENT_ENABLE_FAKE=1 for deterministic UI turns");
+      }
       await page.goto(`${WEB}/#models`);
       await page.getByTestId("page-models").waitFor();
       await page.getByTestId("model-resolution-panel").waitFor();

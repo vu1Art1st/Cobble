@@ -1,0 +1,1418 @@
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  ChevronRight,
+  Clock,
+  Download,
+  FileCode,
+  FileText,
+  FolderOpen,
+  Loader2,
+  MessageSquare,
+  Paperclip,
+  Pencil,
+  Plus,
+  RefreshCw,
+  RotateCcw,
+  Search,
+  Send,
+  ShieldAlert,
+  Square,
+  Terminal,
+  X,
+  XCircle,
+} from "lucide-react";
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from "react";
+import { ErrorNotice } from "@/components/workbench/ErrorNotice";
+import { Markdown } from "@/components/workbench/Markdown";
+import { Button } from "@/components/ui/Button";
+import { errorMessage, formatElapsed, formatTokens, t, type MessageKey } from "@/i18n";
+import {
+  agentApi,
+  type AgentApproval,
+  type AgentAttachment,
+  type AgentEvent,
+  type AgentFile,
+  type AgentFileContent,
+  type AgentModelProfile,
+  type AgentOverview,
+  type AgentSession,
+  type AgentToolRun,
+} from "@/lib/agent-api";
+import { cn } from "@/lib/utils";
+
+interface Props {
+  sessionId: string;
+  draftRequest: number;
+  selectSession: (id: string) => void;
+}
+
+type ToolStatus = "pending" | "awaiting_approval" | "running" | "completed" | "failed" | "denied" | "cancelled" | string;
+
+interface ToolTranscriptItem {
+  kind: "tool";
+  key: string;
+  runId: string;
+  toolRunId: string;
+  toolUseId: string;
+  toolName: string;
+  input: unknown;
+  status: ToolStatus;
+  isError: boolean;
+  outputPreview: string;
+  artifactId: string;
+  evidenceId: string;
+  approvalId: string;
+  exitCode: number | null;
+  durationMs: number | null;
+  sha256: string;
+  createdAt: number;
+}
+
+interface ApprovalTranscriptItem {
+  kind: "approval";
+  key: string;
+  approvalId: string;
+  toolRunId: string;
+  runId: string;
+  toolName: string;
+  input: unknown;
+  summary: string;
+  status: string;
+  decidedBy: string;
+  decisionNote: string;
+  createdAt: number;
+}
+
+type TranscriptItem =
+  | { kind: "user"; key: string; text: string; attachments: AgentAttachment[]; createdAt: number }
+  | { kind: "thinking"; key: string; text: string }
+  | { kind: "text"; key: string; text: string; runId: string }
+  | ToolTranscriptItem
+  | ApprovalTranscriptItem
+  | { kind: "error"; key: string; status: string; message: string }
+  | { kind: "notice"; key: string; status: string; title: string; detail: string };
+
+const TOOL_LABELS: Record<ToolStatus, MessageKey> = {
+  pending: "agent.transcript.toolPending",
+  awaiting_approval: "agent.transcript.toolAwaiting",
+  running: "agent.transcript.toolRunning",
+  completed: "agent.transcript.toolCompleted",
+  failed: "agent.transcript.toolFailed",
+  denied: "agent.transcript.toolDenied",
+  cancelled: "agent.transcript.toolCancelled",
+};
+
+const APPROVAL_LABELS: Record<string, MessageKey> = {
+  pending: "agent.approval.pending",
+  approved: "agent.approval.approved",
+  rejected: "agent.approval.rejected",
+  expired: "agent.approval.expired",
+};
+
+const FILE_KIND_KEYS: Record<string, MessageKey> = {
+  uploads: "agent.files.kind.uploads",
+  workspace: "agent.files.kind.workspace",
+  artifacts: "agent.files.kind.artifacts",
+  evidence: "agent.files.kind.evidence",
+};
+
+function asRecord(value: unknown): Record<string, any> {
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, any>) : {};
+}
+
+function asString(value: unknown): string {
+  return typeof value === "string" ? value : value === null || value === undefined ? "" : String(value);
+}
+
+function formatBytes(value: number): string {
+  if (!Number.isFinite(value)) return "0 B";
+  if (value < 1024) return `${value} B`;
+  if (value < 1024 * 1024) return `${(value / 1024).toFixed(1)} KiB`;
+  return `${(value / (1024 * 1024)).toFixed(1)} MiB`;
+}
+
+function shortId(value: string): string {
+  const trimmed = value.trim();
+  return trimmed.length > 12 ? trimmed.slice(0, 12) : trimmed;
+}
+
+function toolPreview(input: unknown): string {
+  const obj = asRecord(input);
+  const command = asString(obj.command);
+  if (command) return command;
+  const filePath = asString(obj.file_path) || asString(obj.path);
+  if (filePath) return filePath;
+  const url = asString(obj.url);
+  if (url) return url;
+  const raw = JSON.stringify(obj);
+  return raw.length > 120 ? `${raw.slice(0, 120)}…` : raw;
+}
+
+function statusTone(status: string): "ok" | "warn" | "bad" | "idle" {
+  if (status === "completed" || status === "approved") return "ok";
+  if (status === "failed" || status === "denied" || status === "rejected" || status === "expired" || status === "error") return "bad";
+  if (status === "pending" || status === "awaiting_approval" || status === "running") return "warn";
+  return "idle";
+}
+
+export function buildTranscript(events: AgentEvent[]): TranscriptItem[] {
+  const items: TranscriptItem[] = [];
+  const toolsByRunId = new Map<string, number>();
+  const approvalsById = new Map<string, number>();
+  let lastSegmentKind = "";
+  let lastSegmentRun = "";
+
+  const appendSegment = (kind: "thinking" | "text", runId: string, text: string) => {
+    if (!text) return;
+    if (lastSegmentKind === kind && lastSegmentRun === runId && items.length > 0) {
+      const last = items[items.length - 1];
+      if (last.kind === kind && (last.kind === "thinking" ? true : last.runId === runId)) {
+        last.text += text;
+        return;
+      }
+    }
+    items.push({ kind, key: `${kind}-${events.length}-${items.length}`, text, ...(kind === "text" ? { runId } : {}) } as TranscriptItem);
+    lastSegmentKind = kind;
+    lastSegmentRun = runId;
+  };
+
+  for (const ev of events) {
+    const payload = ev.payload ?? {};
+    switch (ev.type) {
+      case "message.user": {
+        items.push({
+          kind: "user",
+          key: `user-${ev.seq}`,
+          text: asString(payload.text),
+          attachments: Array.isArray(payload.attachments) ? (payload.attachments as AgentAttachment[]) : [],
+          createdAt: ev.created_at,
+        });
+        lastSegmentKind = "";
+        lastSegmentRun = "";
+        break;
+      }
+      case "assistant.thinking_delta":
+        appendSegment("thinking", ev.run_id, asString(payload.text));
+        break;
+      case "assistant.text_delta":
+        appendSegment("text", ev.run_id, asString(payload.text));
+        break;
+      case "tool.requested": {
+        const toolRunId = asString(payload.tool_run_id) || asString(payload.tool_use_id) || `tool-${ev.seq}`;
+        const approvalRequired = payload.approval_required === true;
+        const item: ToolTranscriptItem = {
+          kind: "tool",
+          key: `tool-${toolRunId}`,
+          runId: ev.run_id || asString(payload.run_id),
+          toolRunId,
+          toolUseId: asString(payload.tool_use_id),
+          toolName: asString(payload.tool_name),
+          input: payload.input ?? {},
+          status: approvalRequired ? "awaiting_approval" : "pending",
+          isError: false,
+          outputPreview: "",
+          artifactId: "",
+          evidenceId: "",
+          approvalId: "",
+          exitCode: null,
+          durationMs: null,
+          sha256: "",
+          createdAt: ev.created_at,
+        };
+        toolsByRunId.set(toolRunId, items.length);
+        items.push(item);
+        lastSegmentKind = "";
+        break;
+      }
+      case "approval.requested": {
+        const approvalId = asString(payload.approval_id);
+        const toolRunId = asString(payload.tool_run_id);
+        const approval: ApprovalTranscriptItem = {
+          kind: "approval",
+          key: `approval-${approvalId}`,
+          approvalId,
+          toolRunId,
+          runId: ev.run_id,
+          toolName: asString(payload.tool_name),
+          input: payload.input ?? {},
+          summary: asString(payload.summary),
+          status: "pending",
+          decidedBy: "",
+          decisionNote: "",
+          createdAt: ev.created_at,
+        };
+        if (approvalId) approvalsById.set(approvalId, items.length);
+        items.push(approval);
+        const toolIndex = toolsByRunId.get(toolRunId);
+        if (toolIndex !== undefined && items[toolIndex].kind === "tool") {
+          (items[toolIndex] as ToolTranscriptItem).approvalId = approvalId;
+          (items[toolIndex] as ToolTranscriptItem).status = "awaiting_approval";
+        }
+        break;
+      }
+      case "approval.resolved": {
+        const approvalId = asString(payload.approval_id);
+        const index = approvalsById.get(approvalId);
+        if (index !== undefined && items[index].kind === "approval") {
+          const approval = items[index] as ApprovalTranscriptItem;
+          approval.status = asString(payload.status) || "approved";
+          approval.decidedBy = asString(payload.decided_by);
+          approval.decisionNote = asString(payload.decision_note);
+        }
+        break;
+      }
+      case "tool.started": {
+        const toolRunId = asString(payload.tool_run_id);
+        const index = toolsByRunId.get(toolRunId);
+        if (index !== undefined && items[index].kind === "tool") {
+          (items[index] as ToolTranscriptItem).status = "running";
+        }
+        break;
+      }
+      case "tool.result": {
+        const toolRunId = asString(payload.tool_run_id);
+        let index = toolsByRunId.get(toolRunId);
+        if (index === undefined && payload.tool_use_id) {
+          const useId = asString(payload.tool_use_id);
+          for (let i = items.length - 1; i >= 0; i -= 1) {
+            const item = items[i];
+            if (item.kind === "tool" && (item as ToolTranscriptItem).toolUseId === useId) {
+              index = i;
+              break;
+            }
+          }
+        }
+        if (index === undefined) {
+          const synthetic: ToolTranscriptItem = {
+            kind: "tool",
+            key: `tool-${toolRunId || ev.seq}`,
+            runId: ev.run_id,
+            toolRunId: toolRunId || `tool-${ev.seq}`,
+            toolUseId: asString(payload.tool_use_id),
+            toolName: asString(payload.tool_name),
+            input: {},
+            status: asString(payload.status),
+            isError: payload.is_error === true,
+            outputPreview: asString(payload.output),
+            artifactId: asString(payload.artifact_id),
+            evidenceId: asString(payload.evidence_id),
+            approvalId: "",
+            exitCode: typeof payload.exit_code === "number" ? payload.exit_code : null,
+            durationMs: typeof payload.duration_ms === "number" ? payload.duration_ms : null,
+            sha256: asString(payload.sha256),
+            createdAt: ev.created_at,
+          };
+          toolsByRunId.set(synthetic.toolRunId, items.length);
+          items.push(synthetic);
+        } else if (items[index].kind === "tool") {
+          const tool = items[index] as ToolTranscriptItem;
+          tool.status = asString(payload.status) || (payload.is_error === true ? "failed" : "completed");
+          tool.isError = payload.is_error === true;
+          tool.outputPreview = asString(payload.output);
+          tool.artifactId = asString(payload.artifact_id);
+          tool.evidenceId = asString(payload.evidence_id);
+          tool.exitCode = typeof payload.exit_code === "number" ? payload.exit_code : tool.exitCode;
+          tool.durationMs = typeof payload.duration_ms === "number" ? payload.duration_ms : tool.durationMs;
+          tool.sha256 = asString(payload.sha256);
+        }
+        lastSegmentKind = "";
+        break;
+      }
+      case "run.finished": {
+        const status = asString(payload.status);
+        const error = asString(payload.error);
+        if (status === "cancelled") {
+          items.push({ kind: "notice", key: `notice-${ev.seq}`, status: "cancelled", title: t("agent.transcript.cancelledTitle"), detail: asString(payload.terminal_reason) });
+        } else if (status === "timeout") {
+          items.push({ kind: "notice", key: `notice-${ev.seq}`, status: "timeout", title: t("agent.transcript.runStatusTimeout"), detail: asString(payload.terminal_reason) });
+        } else if (status === "max_turns") {
+          items.push({ kind: "notice", key: `notice-${ev.seq}`, status: "max_turns", title: t("agent.transcript.runStatusMaxTurns"), detail: asString(payload.terminal_reason) });
+        } else if (status === "stopped") {
+          items.push({ kind: "notice", key: `notice-${ev.seq}`, status: "stopped", title: t("agent.transcript.runStatusStopped"), detail: asString(payload.terminal_reason) });
+        } else if (status === "failed" || error) {
+          items.push({ kind: "error", key: `error-${ev.seq}`, status: status || "failed", message: error || asString(payload.terminal_reason) });
+        }
+        lastSegmentKind = "";
+        lastSegmentRun = "";
+        break;
+      }
+      case "run.interrupted":
+        items.push({ kind: "notice", key: `notice-${ev.seq}`, status: "interrupted", title: t("agent.transcript.interruptedTitle"), detail: asString(payload.error) || asString(payload.reason) });
+        lastSegmentKind = "";
+        break;
+      default:
+        break;
+    }
+  }
+  return items;
+}
+
+function runEvents(events: AgentEvent[]): boolean {
+  let active = false;
+  for (const ev of events) {
+    if (ev.type === "run.started") active = true;
+    else if (ev.type === "run.finished" || ev.type === "run.interrupted") active = false;
+  }
+  return active;
+}
+
+export function AgentChatView({ sessionId, draftRequest, selectSession }: Props) {
+  const [sessions, setSessions] = useState<AgentSession[]>([]);
+  const [sessionsLoading, setSessionsLoading] = useState(true);
+  const [sessionsError, setSessionsError] = useState<unknown>(null);
+  const [search, setSearch] = useState("");
+  const [renamingId, setRenamingId] = useState("");
+  const [renameDraft, setRenameDraft] = useState("");
+
+  const [models, setModels] = useState<AgentModelProfile[]>([]);
+  const [modelsError, setModelsError] = useState<unknown>(null);
+  const [draftModel, setDraftModel] = useState("");
+
+  const [events, setEvents] = useState<AgentEvent[]>([]);
+  const [eventsLoading, setEventsLoading] = useState(false);
+  const [eventsError, setEventsError] = useState<unknown>(null);
+  const [loadedSessionId, setLoadedSessionId] = useState("");
+  const lastSeqRef = useRef(0);
+
+  const [overview, setOverview] = useState<AgentOverview | null>(null);
+  const [overviewError, setOverviewError] = useState<unknown>(null);
+
+  const [draft, setDraft] = useState("");
+  const [files, setFiles] = useState<File[]>([]);
+  const [pendingUploads, setPendingUploads] = useState<AgentAttachment[]>([]);
+  const [uploadedForSession, setUploadedForSession] = useState<string | null>(null);
+  const [sending, setSending] = useState(false);
+  const [stopping, setStopping] = useState(false);
+  const [actionError, setActionError] = useState<unknown>(null);
+  const [dragOver, setDragOver] = useState(false);
+
+  const [expandedTools, setExpandedTools] = useState<Set<string>>(new Set());
+  const [toolDetails, setToolDetails] = useState<Record<string, { loading: boolean; error?: unknown; data?: AgentToolRun }>>({});
+  const [deciding, setDeciding] = useState<Record<string, boolean>>({});
+  const [approvalNotes, setApprovalNotes] = useState<Record<string, string>>({});
+
+  const [filesOpen, setFilesOpen] = useState(false);
+  const [filesList, setFilesList] = useState<AgentFile[]>([]);
+  const [filesLoading, setFilesLoading] = useState(false);
+  const [filesError, setFilesError] = useState<unknown>(null);
+  const [previewPath, setPreviewPath] = useState("");
+  const [preview, setPreview] = useState<AgentFileContent | null>(null);
+  const [previewLoading, setPreviewLoading] = useState(false);
+  const [previewError, setPreviewError] = useState<unknown>(null);
+
+  const [clock, setClock] = useState(Date.now());
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const textareaRef = useRef<HTMLTextAreaElement | null>(null);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  const autoSelectDone = useRef(false);
+  const idemRef = useRef("");
+  const nearBottomRef = useRef(true);
+
+  const session = useMemo(() => sessions.find(item => item.id === sessionId) ?? null, [sessions, sessionId]);
+  const defaultModel = useMemo(() => models.find(item => item.is_default) ?? models[0], [models]);
+  const running = useMemo(() => runEvents(events) || overview?.running === true, [events, overview?.running]);
+  const transcript = useMemo(() => buildTranscript(events), [events]);
+  const hasDelegations = useMemo(() => events.some(ev => ev.type.startsWith("delegation.")), [events]);
+
+  const refreshSessions = useCallback(async (signal?: AbortSignal) => {
+    try {
+      const list = await agentApi.listSessions(signal);
+      setSessions(list);
+      setSessionsError(null);
+    } catch (cause) {
+      if (signal?.aborted) return;
+      setSessionsError(cause);
+    } finally {
+      setSessionsLoading(false);
+    }
+  }, []);
+
+  const refreshOverview = useCallback(async (sid: string, signal?: AbortSignal) => {
+    try {
+      const value = await agentApi.getOverview(sid, signal);
+      setOverview(value);
+      setOverviewError(null);
+    } catch (cause) {
+      if (signal?.aborted) return;
+      setOverviewError(cause);
+    }
+  }, []);
+
+  const refreshIncremental = useCallback(async (sid: string, signal?: AbortSignal) => {
+    try {
+      const result = await agentApi.listEvents(sid, lastSeqRef.current, 1000, signal);
+      if (result.events.length > 0) {
+        lastSeqRef.current = Math.max(lastSeqRef.current, result.next_seq);
+        setEvents(prev => {
+          const seen = new Set(prev.map(ev => ev.seq));
+          const fresh = result.events.filter(ev => !seen.has(ev.seq));
+          return fresh.length > 0 ? [...prev, ...fresh] : prev;
+        });
+      }
+      setEventsError(null);
+    } catch (cause) {
+      if (signal?.aborted) return;
+      setEventsError(cause);
+    }
+    await refreshOverview(sid, signal);
+  }, [refreshOverview]);
+
+  // Sessions and models load once; sessions refresh again after mutations.
+  useEffect(() => {
+    const controller = new AbortController();
+    void refreshSessions(controller.signal);
+    void agentApi.listModels(controller.signal).then(list => {
+      setModels(list);
+      setModelsError(null);
+    }).catch(cause => {
+      if (!controller.signal.aborted) setModelsError(cause);
+    });
+    return () => controller.abort();
+  }, [refreshSessions]);
+
+  useEffect(() => {
+    if (draftModel || !defaultModel) return;
+    setDraftModel(defaultModel.id);
+  }, [defaultModel, draftModel]);
+
+  // Restore the latest session on first load unless the operator explicitly
+  // asked for a new draft (draftRequest > 0) or a session is already in the URL.
+  useEffect(() => {
+    if (sessionsLoading || autoSelectDone.current) return;
+    autoSelectDone.current = true;
+    if (!sessionId && draftRequest === 0 && sessions.length > 0) {
+      selectSession(sessions[0].id);
+    }
+  }, [sessions, sessionsLoading, sessionId, draftRequest, selectSession]);
+
+  // Reset per-session state and load the full event history.
+  useEffect(() => {
+    let cancelled = false;
+    const controller = new AbortController();
+    setEvents([]);
+    setOverview(null);
+    setEventsError(null);
+    setOverviewError(null);
+    setToolDetails({});
+    setExpandedTools(new Set());
+    setDeciding({});
+    setApprovalNotes({});
+    lastSeqRef.current = 0;
+    setLoadedSessionId("");
+    if (!sessionId) {
+      setLoadedSessionId("");
+      return () => controller.abort();
+    }
+    setEventsLoading(true);
+    void (async () => {
+      try {
+        let after = 0;
+        const collected: AgentEvent[] = [];
+        for (let page = 0; page < 20; page += 1) {
+          const result = await agentApi.listEvents(sessionId, after, 1000, controller.signal);
+          if (cancelled) return;
+          collected.push(...result.events);
+          if (result.events.length === 0 || result.next_seq <= after) break;
+          after = result.next_seq;
+        }
+        if (cancelled) return;
+        lastSeqRef.current = after;
+        setEvents(collected);
+        setEventsError(null);
+        setLoadedSessionId(sessionId);
+        await refreshOverview(sessionId, controller.signal);
+      } catch (cause) {
+        if (!cancelled) {
+          setEventsError(cause);
+          setLoadedSessionId(sessionId);
+        }
+      } finally {
+        if (!cancelled) setEventsLoading(false);
+      }
+    })();
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [sessionId, refreshOverview]);
+
+  // Incremental polling by seq: fast while a run is active, slow when idle.
+  useEffect(() => {
+    if (!sessionId || loadedSessionId !== sessionId) return undefined;
+    let cancelled = false;
+    let timer: number | undefined;
+    const delay = running ? 650 : 2000;
+    const tick = async () => {
+      if (cancelled) return;
+      try {
+        const result = await agentApi.listEvents(sessionId, lastSeqRef.current, 1000);
+        if (cancelled) return;
+        let newEvents: AgentEvent[] = [];
+        if (result.events.length > 0) {
+          lastSeqRef.current = Math.max(lastSeqRef.current, result.next_seq);
+          newEvents = result.events;
+          setEvents(prev => {
+            const seen = new Set(prev.map(ev => ev.seq));
+            const fresh = newEvents.filter(ev => !seen.has(ev.seq));
+            return fresh.length > 0 ? [...prev, ...fresh] : prev;
+          });
+        }
+        setEventsError(null);
+        await refreshOverview(sessionId);
+        if (newEvents.some(ev => ev.type === "run.finished" || ev.type === "run.interrupted" || ev.type === "session.updated" || ev.type === "message.user")) {
+          void refreshSessions();
+        }
+      } catch (cause) {
+        if (!cancelled) setEventsError(cause);
+      } finally {
+        if (!cancelled) timer = window.setTimeout(tick, delay);
+      }
+    };
+    timer = window.setTimeout(tick, delay);
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) window.clearTimeout(timer);
+    };
+  }, [sessionId, loadedSessionId, running, refreshOverview, refreshSessions]);
+
+  // Live duration clock while running.
+  useEffect(() => {
+    if (!running) return undefined;
+    const timer = window.setInterval(() => setClock(Date.now()), 1000);
+    return () => window.clearInterval(timer);
+  }, [running]);
+
+  // Keep the stop button in sync with the run lifecycle.
+  useEffect(() => {
+    if (!running && stopping) setStopping(false);
+  }, [running, stopping]);
+
+  // Auto-scroll to the newest transcript entry while the operator is near the bottom.
+  useEffect(() => {
+    const element = scrollRef.current;
+    if (!element || !nearBottomRef.current) return;
+    element.scrollTop = element.scrollHeight;
+  }, [transcript, running]);
+
+  // Auto-resize the composer textarea.
+  useEffect(() => {
+    const element = textareaRef.current;
+    if (!element) return;
+    element.style.height = "auto";
+    element.style.height = `${Math.min(element.scrollHeight, 200)}px`;
+  }, [draft]);
+
+  const startDraft = () => {
+    setDraft("");
+    setFiles([]);
+    setPendingUploads([]);
+    setUploadedForSession(null);
+    idemRef.current = "";
+    setActionError(null);
+    setDraftModel(defaultModel?.id ?? "");
+    selectSession("");
+  };
+
+  const addFiles = (incoming: File[]) => {
+    if (incoming.length === 0) return;
+    setFiles(prev => {
+      const seen = new Set(prev.map(file => `${file.name}:${file.size}:${file.lastModified}`));
+      const next = [...prev];
+      for (const file of incoming) {
+        const key = `${file.name}:${file.size}:${file.lastModified}`;
+        if (!seen.has(key)) {
+          seen.add(key);
+          next.push(file);
+        }
+      }
+      return next;
+    });
+    setPendingUploads([]);
+    setUploadedForSession(null);
+    idemRef.current = "";
+  };
+
+  const removeFile = (index: number) => {
+    setFiles(prev => prev.filter((_, i) => i !== index));
+    setPendingUploads([]);
+    setUploadedForSession(null);
+    idemRef.current = "";
+  };
+
+  const onFileInput = (event: ChangeEvent<HTMLInputElement>) => {
+    addFiles(Array.from(event.target.files ?? []));
+    event.target.value = "";
+  };
+
+  const onDrop = (event: DragEvent<HTMLDivElement>) => {
+    event.preventDefault();
+    setDragOver(false);
+    addFiles(Array.from(event.dataTransfer.files ?? []));
+  };
+
+  const send = async () => {
+    const text = draft.trim();
+    if ((!text && files.length === 0) || sending) return;
+    setSending(true);
+    setActionError(null);
+    let sid = sessionId;
+    try {
+      if (!sid) {
+        const created = await agentApi.createSession({
+          model_profile_id: draftModel || defaultModel?.id || "default",
+        });
+        sid = created.id;
+        setSessions(prev => [created, ...prev.filter(item => item.id !== created.id)]);
+        selectSession(created.id);
+      }
+      let attachments: AgentAttachment[] = [];
+      if (files.length > 0) {
+        if (uploadedForSession === sid && pendingUploads.length === files.length) {
+          attachments = pendingUploads;
+        } else {
+          attachments = await agentApi.uploadFiles(sid, files);
+          setPendingUploads(attachments);
+          setUploadedForSession(sid);
+        }
+      }
+      if (!idemRef.current) {
+        idemRef.current = globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(16).slice(2)}`;
+      }
+      await agentApi.sendMessage(sid, {
+        content: text,
+        idempotency_key: idemRef.current,
+        attachments: attachments.map(item => ({ id: item.id, name: item.name })),
+        interrupt: running,
+        ...(session ? {} : { model_profile_id: draftModel || defaultModel?.id || undefined }),
+      });
+      setDraft("");
+      setFiles([]);
+      setPendingUploads([]);
+      setUploadedForSession(null);
+      idemRef.current = "";
+      setOverview(prev => (prev ? { ...prev, running: true } : prev));
+      await refreshIncremental(sid);
+      void refreshSessions();
+    } catch (cause) {
+      setActionError(cause);
+    } finally {
+      setSending(false);
+    }
+  };
+
+  const stop = async () => {
+    if (!sessionId || stopping) return;
+    setStopping(true);
+    setActionError(null);
+    try {
+      await agentApi.stopSession(sessionId);
+      await refreshIncremental(sessionId);
+    } catch (cause) {
+      setActionError(cause);
+    } finally {
+      setStopping(false);
+    }
+  };
+
+  const onComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Enter" && !event.shiftKey) {
+      event.preventDefault();
+      void send();
+    }
+  };
+
+  const startRename = (item: AgentSession) => {
+    setRenamingId(item.id);
+    setRenameDraft(item.title);
+  };
+
+  const commitRename = async () => {
+    const id = renamingId;
+    if (!id) return;
+    const title = renameDraft.trim();
+    setRenamingId("");
+    if (!title) return;
+    setActionError(null);
+    try {
+      const updated = await agentApi.updateSession(id, { title });
+      setSessions(prev => prev.map(item => (item.id === id ? { ...item, ...updated } : item)));
+      if (overview && overview.session.id === id) setOverview({ ...overview, session: { ...overview.session, title: updated.title } });
+    } catch (cause) {
+      setActionError(cause);
+    }
+  };
+
+  const changeModel = async (modelId: string) => {
+    if (!sessionId || !session) {
+      setDraftModel(modelId);
+      return;
+    }
+    setActionError(null);
+    try {
+      const updated = await agentApi.updateSession(sessionId, { model_profile_id: modelId });
+      setSessions(prev => prev.map(item => (item.id === sessionId ? { ...item, ...updated } : item)));
+      if (overview) setOverview({ ...overview, session: { ...overview.session, model_profile_id: updated.model_profile_id } });
+    } catch (cause) {
+      setActionError(cause);
+    }
+  };
+
+  const toggleTool = async (toolRunId: string) => {
+    const wasExpanded = expandedTools.has(toolRunId);
+    setExpandedTools(prev => {
+      const next = new Set(prev);
+      if (next.has(toolRunId)) next.delete(toolRunId);
+      else next.add(toolRunId);
+      return next;
+    });
+    if (wasExpanded || !sessionId || !toolRunId) return;
+    if (toolDetails[toolRunId]?.data || toolDetails[toolRunId]?.loading) return;
+    setToolDetails(prev => ({ ...prev, [toolRunId]: { loading: true } }));
+    try {
+      const data = await agentApi.getToolRun(sessionId, toolRunId);
+      setToolDetails(prev => ({ ...prev, [toolRunId]: { loading: false, data } }));
+    } catch (cause) {
+      setToolDetails(prev => ({ ...prev, [toolRunId]: { loading: false, error: cause } }));
+    }
+  };
+
+  const retryToolDetail = async (toolRunId: string) => {
+    if (!sessionId) return;
+    setToolDetails(prev => ({ ...prev, [toolRunId]: { loading: true } }));
+    try {
+      const data = await agentApi.getToolRun(sessionId, toolRunId);
+      setToolDetails(prev => ({ ...prev, [toolRunId]: { loading: false, data } }));
+    } catch (cause) {
+      setToolDetails(prev => ({ ...prev, [toolRunId]: { loading: false, error: cause } }));
+    }
+  };
+
+  const decideApproval = async (approvalId: string, decision: "approve" | "reject") => {
+    if (!sessionId || !approvalId || deciding[approvalId]) return;
+    setDeciding(prev => ({ ...prev, [approvalId]: true }));
+    setActionError(null);
+    try {
+      await agentApi.decideApproval(approvalId, decision, approvalNotes[approvalId] ?? "");
+      await refreshIncremental(sessionId);
+    } catch (cause) {
+      setActionError(cause);
+    } finally {
+      setDeciding(prev => ({ ...prev, [approvalId]: false }));
+    }
+  };
+
+  const loadFiles = useCallback(async () => {
+    if (!sessionId) return;
+    setFilesLoading(true);
+    setFilesError(null);
+    try {
+      const list = await agentApi.listFiles(sessionId);
+      setFilesList(list);
+    } catch (cause) {
+      setFilesError(cause);
+    } finally {
+      setFilesLoading(false);
+    }
+  }, [sessionId]);
+
+  const openFiles = () => {
+    setFilesOpen(true);
+    setPreviewPath("");
+    setPreview(null);
+    setPreviewError(null);
+    void loadFiles();
+  };
+
+  const previewFile = async (path: string) => {
+    if (!sessionId) return;
+    setPreviewPath(path);
+    setPreview(null);
+    setPreviewError(null);
+    setPreviewLoading(true);
+    try {
+      const content = await agentApi.getFileContent(sessionId, path);
+      setPreview(content);
+    } catch (cause) {
+      setPreviewError(cause);
+    } finally {
+      setPreviewLoading(false);
+    }
+  };
+
+  const filteredSessions = sessions.filter(item => {
+    const term = search.trim().toLowerCase();
+    if (!term) return true;
+    return item.title.toLowerCase().includes(term) || item.id.toLowerCase().includes(term) || (item.model_profile_id ?? "").toLowerCase().includes(term);
+  });
+
+  const modelValue = session ? session.model_profile_id || defaultModel?.id || "" : draftModel || defaultModel?.id || "";
+  const canSend = !sending && (draft.trim().length > 0 || files.length > 0);
+  const durationMs = useMemo(() => {
+    if (overview?.latest_run && overview.running && overview.latest_run.started_at > 0) {
+      return Math.max(0, clock - overview.latest_run.started_at * 1000);
+    }
+    return overview?.duration_ms ?? 0;
+  }, [overview, clock]);
+
+  const statusLabel = running ? t("agent.status.running") : overview?.session.status === "error" ? t("agent.status.error") : t("agent.status.idle");
+  const statusClass = running ? "warn" : overview?.session.status === "error" ? "bad" : "ok";
+
+  return (
+    <div className="agent-chat-shell" data-testid="page-agent-chat">
+      <aside className="agent-session-column">
+        <div className="agent-session-head">
+          <span className="agent-mono-label">{t("agent.session.manage")}</span>
+          <div className="agent-session-actions">
+            <Button variant="ghost" size="icon-sm" aria-label={t("agent.overview.refresh")} title={t("agent.overview.refresh")} onClick={() => void refreshSessions()} data-testid="agent-sessions-refresh">
+              <RefreshCw size={15} />
+            </Button>
+            <Button variant="ghost" size="icon-sm" aria-label={t("agent.session.new")} title={t("agent.session.new")} onClick={startDraft} data-testid="agent-session-new">
+              <Plus size={16} />
+            </Button>
+          </div>
+        </div>
+        <div className="agent-session-new-row">
+          <Button className="agent-new-button" onClick={startDraft} data-testid="agent-session-new-full">
+            <Plus size={15} />
+            {t("agent.session.new")}
+          </Button>
+        </div>
+        <label className="agent-session-search">
+          <Search size={14} />
+          <input
+            data-testid="agent-session-search"
+            aria-label={t("agent.session.searchPlaceholder")}
+            placeholder={t("agent.session.searchPlaceholder")}
+            value={search}
+            onChange={event => setSearch(event.target.value)}
+          />
+        </label>
+        <div className="agent-session-list" data-testid="agent-session-list">
+          {sessionsLoading && <div className="agent-state-line"><Loader2 className="animate-spin" size={14} />{t("agent.loading")}</div>}
+          {sessionsError !== null && <ErrorNotice error={sessionsError} retry={() => void refreshSessions()} testId="agent-sessions-error" />}
+          {!sessionsLoading && sessions.length === 0 && (
+            <div className="agent-empty-block">
+              <strong>{t("agent.session.empty")}</strong>
+              <p>{t("agent.session.emptyDetail")}</p>
+            </div>
+          )}
+          {filteredSessions.map(item => {
+            const active = item.id === sessionId;
+            return (
+              <div
+                key={item.id}
+                role="button"
+                tabIndex={0}
+                className={cn("agent-session-item", active && "selected")}
+                data-testid={`agent-session-${item.id}`}
+                onClick={() => {
+                  if (renamingId !== item.id) selectSession(item.id);
+                }}
+                onKeyDown={event => {
+                  if (event.key === "Enter" || event.key === " ") {
+                    event.preventDefault();
+                    selectSession(item.id);
+                  }
+                }}
+              >
+                {renamingId === item.id ? (
+                  <input
+                    autoFocus
+                    className="agent-session-rename"
+                    data-testid={`agent-session-rename-${item.id}`}
+                    aria-label={t("agent.session.renamePlaceholder")}
+                    placeholder={t("agent.session.renamePlaceholder")}
+                    value={renameDraft}
+                    onClick={event => event.stopPropagation()}
+                    onChange={event => setRenameDraft(event.target.value)}
+                    onBlur={() => void commitRename()}
+                    onKeyDown={event => {
+                      event.stopPropagation();
+                      if (event.key === "Enter") {
+                        event.preventDefault();
+                        void commitRename();
+                      }
+                      if (event.key === "Escape") setRenamingId("");
+                    }}
+                  />
+                ) : (
+                  <>
+                    <div className="agent-session-title-row">
+                      <strong className="agent-session-title">{item.title || t("agent.session.titleFallback")}</strong>
+                      <button
+                        type="button"
+                        className="agent-icon-button"
+                        aria-label={t("agent.session.rename")}
+                        title={t("agent.session.rename")}
+                        data-testid={`agent-session-rename-button-${item.id}`}
+                        onClick={event => {
+                          event.stopPropagation();
+                          startRename(item);
+                        }}
+                      >
+                        <Pencil size={13} />
+                      </button>
+                    </div>
+                    <div className="agent-session-meta">
+                      <span>{item.model_profile_id || t("agent.session.modelFallback")}</span>
+                      {item.id === sessionId && running && <span className="agent-pill warn">{t("agent.session.busy")}</span>}
+                      {typeof item.tokens === "number" && item.tokens > 0 && <span>{formatTokens(item.tokens)}</span>}
+                    </div>
+                  </>
+                )}
+              </div>
+            );
+          })}
+        </div>
+      </aside>
+
+      <section className="agent-main-column">
+        <header className="agent-mission-bar">
+          <div className="agent-mission-title">
+            <span className="agent-mono-label">{t("agent.mission")}</span>
+            <span className="agent-session-label">{session ? t("agent.sessionLabel", { id: shortId(session.id) }) : t("agent.draft.title")}</span>
+          </div>
+          <div className="agent-mission-status">
+            <span className={cn("agent-status-dot", statusClass)} />
+            <span>{statusLabel}</span>
+            {session && <span className="agent-mission-model">{modelValue || t("agent.session.modelFallback")}</span>}
+          </div>
+        </header>
+
+        {session && (
+          <div className="agent-overview-bar" data-testid="agent-overview">
+            <div className="agent-overview-cell">
+              <span className="agent-mono-label">{t("agent.overview.status")}</span>
+              <strong data-testid="agent-overview-status">{statusLabel}</strong>
+            </div>
+            <div className="agent-overview-cell">
+              <span className="agent-mono-label">{t("agent.overview.model")}</span>
+              <strong data-testid="agent-overview-model">{modelValue || t("agent.session.modelFallback")}</strong>
+            </div>
+            <div className="agent-overview-cell">
+              <span className="agent-mono-label">{t("agent.overview.turns")}</span>
+              <strong>{overview?.turns ?? 0}</strong>
+            </div>
+            <div className="agent-overview-cell">
+              <span className="agent-mono-label">{t("agent.overview.tools")}</span>
+              <strong>{overview?.tool_calls ?? 0}</strong>
+            </div>
+            <div className="agent-overview-cell">
+              <span className="agent-mono-label">{t("agent.overview.tokens")}</span>
+              <strong data-testid="agent-overview-tokens">{formatTokens((overview?.usage.input_tokens ?? 0) + (overview?.usage.output_tokens ?? 0))}</strong>
+            </div>
+            <div className="agent-overview-cell">
+              <span className="agent-mono-label">{t("agent.overview.cache")}</span>
+              <strong>{formatTokens(overview?.usage.cache_read_tokens ?? 0)}</strong>
+            </div>
+            <div className="agent-overview-cell">
+              <span className="agent-mono-label">{t("agent.overview.duration")}</span>
+              <strong>{formatElapsed(durationMs)}</strong>
+            </div>
+            <div className="agent-overview-cell">
+              <span className="agent-mono-label">{t("agent.overview.approvals")}</span>
+              <strong>{overview?.pending_approvals ?? 0}</strong>
+            </div>
+            {overview?.latest_run && (
+              <div className="agent-overview-cell">
+                <span className="agent-mono-label">{t("agent.overview.terminal")}</span>
+                <strong>{overview.latest_run.terminal_reason || overview.latest_run.status}</strong>
+              </div>
+            )}
+            <div className="agent-overview-actions">
+              {running && (
+                <Button variant="destructive" size="sm" data-testid="agent-overview-stop" disabled={stopping} onClick={() => void stop()}>
+                  {stopping ? <Loader2 size={13} className="animate-spin" /> : <Square size={13} />}
+                  {stopping ? t("agent.composer.stopping") : t("agent.composer.stop")}
+                </Button>
+              )}
+              <Button variant="outline" size="sm" onClick={openFiles} data-testid="agent-open-files">
+                <FolderOpen size={14} />
+                {t("agent.overview.files")}
+              </Button>
+              <Button variant="ghost" size="icon-sm" aria-label={t("agent.overview.refresh")} title={t("agent.overview.refresh")} onClick={() => void refreshIncremental(sessionId)}>
+                <RefreshCw size={14} />
+              </Button>
+            </div>
+          </div>
+        )}
+        {overviewError !== null && (
+          <div className="agent-inline-error">
+            <ErrorNotice error={overviewError} retry={() => (sessionId ? void refreshOverview(sessionId) : undefined)} testId="agent-overview-error" />
+          </div>
+        )}
+
+        <div
+          className="agent-transcript"
+          ref={scrollRef}
+          data-testid="agent-transcript"
+          onScroll={event => {
+            const element = event.currentTarget;
+            nearBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight <= 80;
+          }}
+        >
+          <div className="agent-transcript-inner">
+            {!session && (
+              <div className="agent-draft-hero">
+                <div className="agent-brand-mark"><span /><span /><span /></div>
+                <h2>{t("agent.draft.title")}</h2>
+                <p>{t("agent.draft.hint")}</p>
+                {defaultModel && <small>{t("agent.draft.modelHint", { model: defaultModel.name || defaultModel.model })}</small>}
+              </div>
+            )}
+            {session && eventsLoading && (
+              <div className="agent-state-line"><Loader2 className="animate-spin" size={14} />{t("agent.events.loading")}</div>
+            )}
+            {session && eventsError !== null && (
+              <ErrorNotice error={eventsError} retry={() => void refreshIncremental(sessionId)} testId="agent-events-error" />
+            )}
+            {session && !eventsLoading && transcript.length === 0 && eventsError === null && (
+              <div className="agent-empty-block"><p>{t("agent.transcript.empty")}</p></div>
+            )}
+            {transcript.map((item, index) => {
+              switch (item.kind) {
+                case "user":
+                  return (
+                    <article key={item.key} className="agent-msg agent-msg-user" data-testid="agent-user-message">
+                      <div className="agent-msg-role">
+                        <span className="agent-mono-label">{t("agent.transcript.user")}</span>
+                        <time>{new Date(item.createdAt * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>
+                      </div>
+                      <div className="agent-msg-body">{item.text}</div>
+                      {item.attachments.length > 0 && (
+                        <div className="agent-attachment-list">
+                          {item.attachments.map(att => (
+                            <span key={`${item.key}-${att.id}`} className="agent-attachment-chip" title={att.path || att.name}>
+                              <Paperclip size={12} />
+                              {t("agent.transcript.attachment", { name: att.name, size: formatBytes(att.size) })}
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                    </article>
+                  );
+                case "thinking":
+                  return (
+                    <details key={item.key} className="agent-thinking" data-testid={`agent-thinking-${index}`}>
+                      <summary>
+                        <ChevronRight size={13} className="agent-summary-chevron" />
+                        <span className="agent-mono-label">{t("agent.transcript.thinking")}</span>
+                        <span className="agent-thinking-summary">{item.text.replace(/\s+/g, " ").slice(0, 80)}</span>
+                      </summary>
+                      <pre>{item.text}</pre>
+                    </details>
+                  );
+                case "text":
+                  return (
+                    <article key={item.key} className="agent-msg agent-msg-assistant" data-testid="agent-assistant-text">
+                      <div className="agent-msg-role">
+                        <span className="agent-mono-label">{t("agent.transcript.assistant")}</span>
+                      </div>
+                      <div className="agent-markdown">
+                        <Markdown text={item.text} />
+                      </div>
+                    </article>
+                  );
+                case "tool": {
+                  const expanded = expandedTools.has(item.toolRunId);
+                  const detail = toolDetails[item.toolRunId];
+                  const labelKey = TOOL_LABELS[item.status] ?? "agent.transcript.toolPending";
+                  const tone = statusTone(item.status);
+                  return (
+                    <div key={item.key} className={cn("agent-tool-card", `tone-${tone}`)} data-testid={`agent-tool-card-${item.toolRunId}`}>
+                      <button type="button" className="agent-tool-head" onClick={() => void toggleTool(item.toolRunId)} aria-expanded={expanded}>
+                        {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
+                        {item.toolName === "Shell" ? <Terminal size={14} /> : item.toolName === "WebFetch" ? <FolderOpen size={14} /> : <FileCode size={14} />}
+                        <span className="agent-tool-name">{item.toolName}</span>
+                        <code className="agent-tool-preview">{toolPreview(item.input)}</code>
+                        <span className={`agent-tool-status ${tone}`} data-testid={`agent-tool-status-${item.toolRunId}`}>
+                          {item.status === "running" || item.status === "pending" || item.status === "awaiting_approval" ? <Loader2 size={12} className="animate-spin" /> : null}
+                          {t(labelKey)}
+                        </span>
+                      </button>
+                      {!expanded && item.outputPreview && (
+                        <div className="agent-tool-preview-line">{item.outputPreview.split("\n")[0].slice(0, 160)}</div>
+                      )}
+                      {expanded && (
+                        <div className="agent-tool-detail" data-testid={`agent-tool-detail-${item.toolRunId}`}>
+                          {detail?.loading && <div className="agent-state-line"><Loader2 size={13} className="animate-spin" />{t("agent.transcript.toolLoading")}</div>}
+                          {detail?.error !== undefined && (
+                            <ErrorNotice error={detail.error} retry={() => void retryToolDetail(item.toolRunId)} testId="agent-tool-detail-error" />
+                          )}
+                          {!detail?.loading && detail?.error === undefined && (
+                            <>
+                              <div className="agent-detail-row">
+                                <span className="agent-mono-label">{t("agent.transcript.tool")}</span>
+                                <code>{item.toolRunId}</code>
+                              </div>
+                              <div className="agent-detail-row">
+                                <span className="agent-mono-label">{t("agent.overview.tools")}</span>
+                                <pre className="agent-code-block">{JSON.stringify(item.input ?? {}, null, 2)}</pre>
+                              </div>
+                              <div className="agent-detail-row">
+                                <span className="agent-mono-label">{t("agent.transcript.toolOutput")}</span>
+                                <pre className="agent-code-block">{detail?.data?.output || item.outputPreview || t("agent.transcript.toolEmptyOutput")}</pre>
+                              </div>
+                              <div className="agent-detail-grid">
+                                {item.exitCode !== null && (
+                                  <span><em>{t("agent.transcript.toolExitCode")}</em><code>{item.exitCode}</code></span>
+                                )}
+                                {item.durationMs !== null && (
+                                  <span><em>{t("agent.transcript.toolDuration")}</em><code>{item.durationMs} ms</code></span>
+                                )}
+                                {item.sha256 && <span><em>{t("agent.transcript.toolSha")}</em><code>{item.sha256.slice(0, 16)}…</code></span>}
+                                {item.artifactId && <span><em>{t("agent.transcript.toolArtifact")}</em><code>{item.artifactId}</code></span>}
+                                {item.evidenceId && <span><em>{t("agent.transcript.toolEvidence")}</em><code>{item.evidenceId}</code></span>}
+                              </div>
+                            </>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+                case "approval": {
+                  const tone = statusTone(item.status);
+                  const pending = item.status === "pending";
+                  const busy = deciding[item.approvalId] === true;
+                  const labelKey = APPROVAL_LABELS[item.status] ?? "agent.approval.pending";
+                  return (
+                    <div key={item.key} className={cn("agent-approval-card", `tone-${tone}`)} data-testid={`agent-approval-${item.approvalId}`}>
+                      <div className="agent-approval-head">
+                        <ShieldAlert size={15} />
+                        <span className="agent-mono-label">{t("agent.approval.title")}</span>
+                        <code>{item.toolName}</code>
+                        <span className="agent-approval-id">#{shortId(item.approvalId)}</span>
+                        <span className={`agent-pill ${tone}`} data-testid={`agent-approval-status-${item.approvalId}`}>{t(labelKey)}</span>
+                      </div>
+                      <p className="agent-approval-summary">{item.summary}</p>
+                      <details className="agent-approval-details">
+                        <summary>{t("agent.approval.input")}</summary>
+                        <pre className="agent-code-block">{JSON.stringify(item.input ?? {}, null, 2)}</pre>
+                      </details>
+                      {pending ? (
+                        <div className="agent-approval-actions">
+                          <input
+                            className="agent-approval-note"
+                            aria-label={t("agent.approval.note")}
+                            placeholder={t("agent.approval.note")}
+                            value={approvalNotes[item.approvalId] ?? ""}
+                            onChange={event => setApprovalNotes(prev => ({ ...prev, [item.approvalId]: event.target.value }))}
+                            disabled={busy}
+                          />
+                          <Button size="sm" data-testid="agent-approval-allow" disabled={busy} onClick={() => void decideApproval(item.approvalId, "approve")}>
+                            <CheckCircle2 size={14} />
+                            {busy ? t("agent.approval.deciding") : t("agent.approval.allow")}
+                          </Button>
+                          <Button size="sm" variant="destructive" data-testid="agent-approval-reject" disabled={busy} onClick={() => void decideApproval(item.approvalId, "reject")}>
+                            <XCircle size={14} />
+                            {t("agent.approval.reject")}
+                          </Button>
+                        </div>
+                      ) : (
+                        <div className="agent-approval-decided">
+                          {item.decidedBy && <span>{t("agent.approval.decidedBy", { actor: item.decidedBy })}</span>}
+                          {item.decisionNote && <span>{item.decisionNote}</span>}
+                        </div>
+                      )}
+                    </div>
+                  );
+                }
+                case "error":
+                  return (
+                    <div key={item.key} className="agent-run-error" role="alert" data-testid="agent-run-error">
+                      <AlertTriangle size={15} />
+                      <div>
+                        <strong>{t("agent.transcript.errorTitle")}</strong>
+                        <span>{item.message || item.status}</span>
+                      </div>
+                    </div>
+                  );
+                case "notice":
+                  return (
+                    <div key={item.key} className="agent-run-notice" data-testid="agent-run-notice">
+                      <Clock size={14} />
+                      <div>
+                        <strong>{item.title}</strong>
+                        {item.detail && <span>{item.detail}</span>}
+                      </div>
+                    </div>
+                  );
+                default:
+                  return null;
+              }
+            })}
+            {running && (
+              <div className="agent-receiving" data-testid="agent-receiving">
+                <span className="agent-status-dot warn" />
+                {t("agent.transcript.receiving")}
+              </div>
+            )}
+          </div>
+        </div>
+
+        {actionError !== null && (
+          <div className="agent-action-error">
+            <ErrorNotice error={actionError} dismiss={() => setActionError(null)} testId="agent-action-error" />
+          </div>
+        )}
+
+        <div className={cn("agent-composer-wrap", dragOver && "drag-over")} onDragOver={event => { event.preventDefault(); setDragOver(true); }} onDragLeave={() => setDragOver(false)} onDrop={onDrop}>
+          <div className="agent-composer" data-testid="agent-composer">
+            {files.length > 0 && (
+              <div className="agent-composer-files">
+                {files.map((file, index) => (
+                  <span key={`${file.name}-${file.size}-${file.lastModified}-${index}`} className="agent-attachment-chip" data-testid={`agent-file-chip-${index}`} title={file.name}>
+                    <Paperclip size={12} />
+                    {t("agent.transcript.attachment", { name: file.name, size: formatBytes(file.size) })}
+                    <button type="button" aria-label={t("agent.composer.removeAttachment")} title={t("agent.composer.removeAttachment")} onClick={() => removeFile(index)}>
+                      <X size={12} />
+                    </button>
+                  </span>
+                ))}
+              </div>
+            )}
+            <textarea
+              ref={textareaRef}
+              data-testid="agent-composer-input"
+              aria-label={t("agent.composer.placeholder")}
+              placeholder={session ? t("agent.composer.placeholder") : t("agent.draft.placeholder")}
+              value={draft}
+              rows={1}
+              onChange={event => {
+                setDraft(event.target.value);
+                if (idemRef.current) idemRef.current = "";
+              }}
+              onKeyDown={onComposerKeyDown}
+            />
+            <div className="agent-composer-toolbar">
+              <div className="agent-composer-left">
+                <input ref={fileInputRef} type="file" multiple hidden data-testid="agent-file-input" onChange={onFileInput} />
+                <Button variant="ghost" size="icon-sm" aria-label={t("agent.composer.attach")} title={t("agent.composer.attach")} disabled={sending} onClick={() => fileInputRef.current?.click()} data-testid="agent-attach-button">
+                  <Paperclip size={16} />
+                </Button>
+                <label className="agent-model-picker">
+                  <MessageSquare size={14} />
+                  <span className="sr-only">{t("agent.composer.model")}</span>
+                  <select
+                    data-testid="agent-model-select"
+                    aria-label={t("agent.composer.model")}
+                    value={modelValue}
+                    disabled={sending || running || models.length === 0}
+                    onChange={event => void changeModel(event.target.value)}
+                  >
+                    {models.length === 0 && <option value="">{t("agent.models.none")}</option>}
+                    {models.map(model => (
+                      <option key={model.id} value={model.id}>
+                        {model.name} · {model.model}{model.configured ? "" : " (" + t("agent.models.unconfigured") + ")"}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+                {modelsError !== null && <span className="agent-inline-warn">{errorMessage("agent.errors.loadModels")}</span>}
+                {files.length > 0 && <span className="agent-composer-hint">{t("agent.composer.filesHint")}</span>}
+              </div>
+              <div className="agent-composer-right">
+                {running && (
+                  <>
+                    <span className="agent-composer-hint">{t("agent.composer.runningHint")}</span>
+                    <Button variant="destructive" size="sm" data-testid="agent-composer-stop" disabled={stopping} onClick={() => void stop()}>
+                      {stopping ? <Loader2 size={14} className="animate-spin" /> : <Square size={14} />}
+                      {stopping ? t("agent.composer.stopping") : t("agent.composer.stop")}
+                    </Button>
+                  </>
+                )}
+                <Button className="agent-send-button" data-testid="agent-composer-send" disabled={!canSend} onClick={() => void send()} title={running ? t("agent.composer.runningHint") : t("agent.composer.send")}>
+                  {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
+                  {sending ? t("agent.composer.sending") : t("agent.composer.send")}
+                </Button>
+              </div>
+            </div>
+          </div>
+          <div className="agent-composer-foot">
+            <span className="agent-mono-label">{t("agent.subtitle")}</span>
+            <span className="agent-composer-hint">{running ? t("agent.stopHint") : t("agent.composer.placeholder")}</span>
+          </div>
+        </div>
+      </section>
+
+      {hasDelegations && (
+        <aside className="agent-subagent-rail" data-testid="agent-subagent-rail" aria-label={t("agent.agentRail.title")}>
+          <span className="agent-mono-label">{t("agent.agentRail.title")}</span>
+        </aside>
+      )}
+
+      {filesOpen && (
+        <div className="agent-modal-layer" role="dialog" aria-modal="true" aria-label={t("agent.files.title")} data-testid="agent-files-dialog">
+          <button type="button" className="agent-modal-scrim" aria-label={t("agent.files.close")} onClick={() => setFilesOpen(false)} />
+          <div className="agent-modal">
+            <header className="agent-modal-head">
+              <div>
+                <span className="agent-mono-label">{t("agent.files.title")}</span>
+                <small>{session?.title}</small>
+              </div>
+              <div className="agent-modal-actions">
+                <Button variant="ghost" size="icon-sm" aria-label={t("agent.files.refresh")} title={t("agent.files.refresh")} onClick={() => void loadFiles()}>
+                  <RefreshCw size={15} />
+                </Button>
+                <Button variant="ghost" size="icon-sm" aria-label={t("agent.files.close")} title={t("agent.files.close")} onClick={() => setFilesOpen(false)} data-testid="agent-files-close">
+                  <X size={16} />
+                </Button>
+              </div>
+            </header>
+            <div className="agent-modal-body">
+              <div className="agent-files-list">
+                {filesLoading && <div className="agent-state-line"><Loader2 size={14} className="animate-spin" />{t("agent.files.previewLoading")}</div>}
+                {filesError !== null && <ErrorNotice error={filesError} retry={() => void loadFiles()} testId="agent-files-error" />}
+                {!filesLoading && filesError === null && filesList.length === 0 && (
+                  <div className="agent-empty-block"><p>{t("agent.files.empty")}</p></div>
+                )}
+                {filesList.map(file => (
+                  <div key={file.path} className={cn("agent-file-row", previewPath === file.path && "selected")} data-testid={`agent-file-${file.path}`}>
+                    <button type="button" className="agent-file-main" onClick={() => void previewFile(file.path)} title={file.path}>
+                      <FileText size={14} />
+                      <span className="agent-file-path">{file.path}</span>
+                      <span className="agent-file-kind">{t(FILE_KIND_KEYS[file.kind] ?? "agent.files.kind.other")}</span>
+                      <span className="agent-file-size">{formatBytes(file.size)}</span>
+                    </button>
+                    <a
+                      className="agent-icon-button"
+                      href={sessionId ? agentApi.fileDownloadUrl(sessionId, file.path) : "#"}
+                      download={file.path.split("/").pop()}
+                      aria-label={t("agent.files.download")}
+                      title={t("agent.files.download")}
+                    >
+                      <Download size={14} />
+                    </a>
+                  </div>
+                ))}
+              </div>
+              <div className="agent-file-preview">
+                <div className="agent-preview-head">
+                  <span className="agent-mono-label">{t("agent.files.previewTitle")}</span>
+                  {previewPath && <code>{previewPath}</code>}
+                </div>
+                {!previewPath && <p className="agent-empty-hint">{t("agent.files.empty")}</p>}
+                {previewLoading && <div className="agent-state-line"><Loader2 size={14} className="animate-spin" />{t("agent.files.previewLoading")}</div>}
+                {previewError !== null && <ErrorNotice error={previewError} retry={() => void previewFile(previewPath)} testId="agent-file-preview-error" />}
+                {preview && (
+                  <>
+                    {preview.truncated && <div className="agent-inline-warn">{t("agent.files.truncated")}</div>}
+                    {preview.binary ? (
+                      <p className="agent-empty-hint">{t("agent.files.binary")}</p>
+                    ) : (
+                      <pre className="agent-code-block agent-preview-content">{preview.content}</pre>
+                    )}
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}

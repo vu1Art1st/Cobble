@@ -721,6 +721,7 @@ export function ModelsView({ data, saveModel, testModel, discoverModels, lifecyc
   return (
     <div className="page">
       <PageHeader testId="page-models" title={t("models.title")} description={t("models.description")} action={<Button data-testid="model-create" onClick={create}><CirclePlus size={15} />{t("models.new")}</Button>} />
+      <Notice testId="models-agent-bridge-note">{t("agent.models.bridgeNote")}</Notice>
       <div className="configuration-layout">
         <aside className="config-list">
           <div className="list-heading">{t("models.profiles")}<Badge>{data.models.length}</Badge></div>

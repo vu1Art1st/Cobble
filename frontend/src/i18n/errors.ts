@@ -451,7 +451,19 @@ const messages: Record<string, string> = {
   "web.url_invalid": "Web URL 无效。",
   "subagent.case_mismatch": "子 Agent 案例不匹配。",
   "subagent.concurrency_limit": "子 Agent 并发超过限制。",
-  "subagent.disabled": "子 Agent 已禁用。"
+  "subagent.disabled": "子 Agent 已禁用。",
+  "agent.invalid_input": "请求参数无效。",
+  "agent.invalid_json": "请求体不是合法 JSON。",
+  "agent.run_not_found": "运行记录不存在。",
+  "agent.tool_run_not_found": "工具运行记录不存在。",
+  "agent.approval_not_found": "审批记录不存在。",
+  "agent.session_busy": "该会话正在运行中，请先停止当前回复。",
+  "agent.approval_resolved": "该审批已被处理，无需重复操作。",
+  "agent.upload_too_large": "上传文件过大（单个文件上限 64MiB）。",
+  "agent.upload_failed": "上传文件失败。",
+  "agent.core_unavailable": "核心 Agent 服务不可用，请确认已通过 ./start.sh workbench 启动核心 Agent API。",
+  "agent.internal_error": "核心 Agent 服务内部错误。",
+  "agent.stream_unsupported": "核心 Agent 服务不支持事件流。",
 };
 
 const prefixes: Array<[string, string]> = [
