@@ -385,3 +385,27 @@ Reporter 必须是独立 AgentProfile：
 - 已知限制：浏览器流量经代理录制受宿主 Chromium 代理策略影响；录制代理不流式转发（MCP HTTP/SSE 走直连受
   治理客户端）；Frida 会话动作子集未接入；详见 `docs/prtseek-replication/status/phase-3.md`。
 - 实现状态、接口/事件/工具矩阵、测试结果与阶段 4 交接见 `docs/prtseek-replication/status/phase-3.md`。
+
+## 阶段 4 更新（2026-12-20，ADR-0037 生效）
+
+- BFF 安全域：本地用户（加盐 scrypt）与服务端可撤销不透明会话 Cookie（HttpOnly/SameSite=Lax/HTTPS 时 Secure）、
+  CSRF/Origin 校验、登录失败限速、改密撤销全部旧会话、可选 HTTP Basic Auth 网关（覆盖静态与 API）；默认启用，
+  `COBBLE_AUTH_DISABLED=1` 仅显式测试/开发。core 仍只绑本机/受信网络，BFF 是唯一认证边界；认证/会话/用户表不写
+  Agent 事实，也不成为工具/证据/权限权威。条款/许可只读 API 读取仓库 `docs/legal/TERMS_OF_USE.md` 等文档。
+- 统一 IA 与视觉：工作（概览/对话/任务/题目/题库/图谱/报告/证据/工作区）、能力（工具/技能/MCP/模型/Agents）、
+  系统（设置/审计）；`tools` 合并 Agent 工具与旧任务兼容分区，`settings` 统一分组，`agent-tools`/`agent-settings`
+  保留深链别名，`agents` 改为 core 四角色编辑器，旧 BFF AgentProfile 降级到 `legacy-agents`（隐藏导航）；
+  graphite/signal-yellow/cyan 浅深令牌、1–2px 圆角、无阴影、64/264/250/896 布局、Cobble 开机动画、更新提示、
+  响应式/可访问性与移动端。
+- core schema v20：`agent_role_versions`（append-only 版本）与 `agent_library_challenges`；角色编辑 API 校验字段、
+  保存即追版本、恢复/默认恢复均追加新版本并入哈希链审计；固定方法卡/证据优先级/协作/研究协议仍由 runtime
+  追加不可覆盖；角色修改下一 run 生效。可见性 API 只更新既有 MCP/技能/自定义工具绑定，不新增权威。
+- Workspace：core 受治理文件 API（会话 workspace 读写、uploads/artifacts 只读、全局 `var/data/workspace` 读写），
+  严格根限制/符号链接拒绝/大小限制/审计；BFF 仅同源代理。题库：core-owned 题面+材料（`var/data/library/<id>/files`），
+  导入/列表/搜索/删除/预览/附加到会话 uploads，Composer 草稿联动且不自动发送；与 Challenges 的 flag/提交账本分离。
+- 旧 BFF MCP/AgentProfile/工具 API 保留兼容并加 Deprecation/Sunset/Warning 响应头；提供一次性幂等迁移命令
+  `cobble.legacy_mcp_migrate`（dry-run/apply/rollback report，不迁移明文，secret 引用映射）。
+- 已知限制与未完成项：legal 签核 pending；prtseek 实机参考截图未生成（环境限制）；`/btw`、会话置顶/删除 UI、
+  提示词变量/收尾/触发器、ModelProfile↔core Agent 桥接等留阶段 5；详见 `docs/prtseek-replication/status/phase-4.md`。
+
+实现状态、测试结果、视觉/移动端证据与阶段 5 交接见 `docs/prtseek-replication/status/phase-4.md`。

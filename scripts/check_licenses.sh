@@ -28,6 +28,7 @@ need_file docs/licensing/provenance.md
 need_file docs/licensing/norma.md
 need_file docs/legal/BRAND_AND_ASSETS.md
 need_file docs/legal/TERMS_OF_USE_DRAFT.md
+need_file docs/legal/TERMS_OF_USE.md
 need_file docs/THIRD_PARTY_NOTICES.md
 
 if [ -f LICENSE ]; then

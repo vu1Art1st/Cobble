@@ -27,7 +27,8 @@
 - `docs/licensing/provenance.md`：AGPL 来源与复用记录（prtseek/ARTEX/norma、版本/commit、复用/排除项、源码提供方式）。
 - `docs/licensing/norma.md`：norma v0.4.3 授权依据、license、vendor 范围与补丁记录。
 - `docs/legal/BRAND_AND_ASSETS.md`：Cobble 品牌/素材规则与内部参考隔离。
-- `docs/legal/TERMS_OF_USE_DRAFT.md`：Cobble 自有使用条款草案（法务审阅用）。
+- `docs/legal/TERMS_OF_USE.md`：Cobble 自有使用条款工程定稿（2026-12-phase4；**法务/负责人签核 pending**）。
+- `docs/legal/TERMS_OF_USE_DRAFT.md`：Cobble 自有使用条款草案历史留档（法务审阅记录）。
 - `docs/THIRD_PARTY_NOTICES.md`：第三方依赖许可清单（Go/npm/Python）。
 - `docs/prtseek-replication/status/phase-1.md`：阶段 1（P0+P1 / M0+M1）实现状态、测试证据、已知限制与阶段 2 交接。
 - `docs/prtseek-replication/status/phase-2.md`：阶段 2（P2 / M2）实现状态：研究协议/四角色/多 Agent/outcome/writeup、schema v18/API/事件/工具、测试结果、偏差与阶段 3 交接。

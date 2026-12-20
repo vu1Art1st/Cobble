@@ -16,7 +16,8 @@
 | Python worker | `worker/` | 单次工具执行的 one-shot 进程 | 不持有跨轮状态、不直连比赛平台、不写库 |
 | control-plane | `control-plane/` | 工作台 BFF / HTTP API（FastAPI） | 不得成为独立的任务、工具、证据或用量权威（ADR-0029） |
 | frontend | `frontend/` | 工作台 UI（React/Vite） | 不得自行合成业务事实，只能读 API |
-| Agent Runtime（阶段 1–3，ADR-0034/0035/0036） | `internal/agent/`、`internal/blackboard/agent*.go` | core 内原生 Agent（in-process norma v0.4.3）+ ToolBroker 统一执行 + 会话/事件/证据/审批/审计 + CTF 研究协议/四角色/委派树/共享预算/outcome（schema v18）+ 工具生态（worker 22/流量/自定义/技能/MCP/浏览器/PTY/设备适配）、安全治理与 Tier 1.5 管理面（schema v19） | 不得绕过 ToolBroker；不得两套写者；不得把 DSH 作为新对话内核；研究记忆 `.research/` 只由 core 写入；新工具/配置不得写入 BFF 形成第二权威 |
+| Agent Runtime（阶段 1–4，ADR-0034/0035/0036/0037） | `internal/agent/`、`internal/blackboard/agent*.go` | core 内原生 Agent（in-process norma v0.4.3）+ ToolBroker 统一执行 + 会话/事件/证据/审批/审计 + CTF 研究协议/四角色/委派树/共享预算/outcome（schema v18）+ 工具生态（worker 22/流量/自定义/技能/MCP/浏览器/PTY/设备适配）、安全治理与 Tier 1.5 管理面（schema v19）+ 角色提示词版本/可见性、受治理 Workspace 文件 API、core-owned 题库（schema v20） | 不得绕过 ToolBroker；不得两套写者；不得把 DSH 作为新对话内核；研究记忆 `.research/` 只由 core 写入；新工具/配置/角色版本/题库/工作区事实不得写入 BFF 形成第二权威 |
+| BFF 安全域（阶段 4，ADR-0037） | `control-plane/src/cobble/auth/`、`control-plane/src/cobble/storage/auth.py`、`control-plane/src/cobble/api/routers/auth.py`、`control-plane/migrations/0032_auth.sql` | 本地账号/加盐 scrypt 密码、服务端可撤销不透明会话 Cookie、CSRF/Origin、登录限速、可选 Basic Auth 网关、条款/许可只读 API；仅门禁 BFF 自身 API 与 core 同源代理 | 不得成为 Agent/工具/证据/权限事实权威；不得写 core 事实；`COBBLE_AUTH_DISABLED=1` 仅显式测试/开发；core 仍只绑本机/受信网络；不得引入 JWT 不可撤销/CORS 通配等缺陷 |
 | harness + DSH | `harness/`、`control-plane/src/cobble/harness/` | 可选的模型 / Agent 运行时适配层（仅旧路径兼容/诊断） | 不得成为独立执行内核、任务事实源或工具旁路；新对话不依赖 DSH |
 | DSH Session 镜像 | `control-plane/src/cobble/harness/` | 只读镜像 DSH 会话事件 | 不得回写 core 事实 |
 
@@ -43,7 +44,7 @@
 | `profiles/` | 配置 | 是 | 打包 profile 定义 |
 | `benchmarks/` | 数据 | 是 | harness 基准用例（缺夹具时显式 skip） |
 | `docs/` | 文档 | 是 | `docs/README.md` 为索引，`docs/decisions/` 为 ADR，`docs/migration/` 为一次性迁移记录 |
-| `LICENSE`、`NOTICE`、`docs/licensing/`、`docs/legal/` | 合规/法律 | 是 | AGPL-3.0、来源与复用记录、品牌规则、条款草案；修改后跑 `scripts/check_licenses.sh` |
+| `LICENSE`、`NOTICE`、`docs/licensing/`、`docs/legal/` | 合规/法律 | 是 | AGPL-3.0、来源与复用记录、品牌规则、使用条款（`TERMS_OF_USE.md` 工程定稿，法务签核 pending；草案留档）；修改后跑 `scripts/check_licenses.sh` |
 | `start.sh`、`tools-install.sh` | 脚本 | 是 | 启动入口 / 工具链重建 |
 | `go.mod`、`go.sum`、`vendor/` | 依赖 | 是 | 离线构建（`GOFLAGS=-mod=vendor`、`GOPROXY=off`） |
 | 根 `pyproject.toml` | 配置 | 是 | **`cobble-worker`** 构建期依赖，与 `control-plane/pyproject.toml` 是两个独立的 Python 项目 |
@@ -84,7 +85,8 @@
 | `var/runs/` | 整轮运行快照（`.tar.gz`） | 归档 |
 | `var/archive/` | 历史归档（`.tar.gz`） | 归档 |
 | `var/backup/` | 迁移与回滚快照 | 运维 |
-| `control-plane/data/` | 控制面数据（`cobble.sqlite3`，旧库 `cairnre.sqlite3` 回退并 WARN；`artifacts/`） | control-plane |
+| `control-plane/data/` | 控制面数据（`cobble.sqlite3`，旧库 `cairnre.sqlite3` 回退并 WARN；`artifacts/`；阶段 4 起另有认证表/会话表） | control-plane |
+| `var/data/sessions/<id>/{workspace,uploads,artifacts}`、`var/data/workspace/`、`var/data/library/<id>/files/` | 会话/全局工作区与题库材料（core 受治理文件 API 根；DB/traffic/secrets 等不在这些根内） | core |
 | `bin/`、`frontend/dist/` | 构建产物 | 构建 |
 | `*node_modules/`、`control-plane/.venv/` | 本地依赖 | 依赖 |
 | `tools/{python,rootfs,opt,static-cli,downloads,.build,logs,run}/` | 工具链内容与缓存 | 工具链 |

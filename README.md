@@ -16,6 +16,8 @@ Cobble 是面向 CTF 与授权安全研究的本地优先分析平台，提供 f
 
 > **阶段 3 更新（2026-12-20，ADR-0036）**：CTF 工具生态与安全治理接入 core（schema v19）：22 个 worker 工具、核心流量录制代理与 `traffic_search/get/blob`、自定义工具（command/script/http/shell）、SKILL.md 技能库（按需加载/MCP 门控/zip 上传/可见性与 usage）、MCP stdio/http/sse、WebSearch、受治理 Chromium 浏览器、交互式 PTY、device/frida/jadx 受治理适配（子集）；统一风险分级/策略规则/审批详情/静态脚本快照/可选 LLM 裁判/SSRF 与网络策略/密钥只写；Tier 1.5 管理面（Agent 工具、技能、MCP、Agent 设置/规则/密钥、只读审计/用量/流量）。实现状态、测试证据、偏差与阶段 4 交接见 [`docs/prtseek-replication/status/phase-3.md`](docs/prtseek-replication/status/phase-3.md)。
 
+> **阶段 4 更新（2026-12-20，ADR-0037）**：BFF 安全域默认启用本地登录（首次 setup → 登录、可撤销服务端会话 Cookie、HttpOnly/SameSite/Secure、CSRF/Origin、登录限速、改密撤销旧会话、可选 HTTP Basic Auth 网关；`COBBLE_AUTH_DISABLED=1` 仅显式测试/开发）。统一 IA 与视觉系统（graphite/signal-yellow/cyan 浅深主题、Cobble 开机动画、更新提示、响应式/可访问性），Agents 页改为 core 四角色深度编辑器（提示词追加式版本/预览/恢复/可见性 + 哈希链审计），新增 Workspace（core 受治理文件 API）与题库/取题（core-owned materials + Composer 草稿联动），工具/设置入口合并、Models 如实区分两套模型配置、旧 BFF AgentProfile/MCP/工具降级到兼容分区并提供旧 MCP → core 的幂等迁移命令。schema v20（`agent_role_versions`、`agent_library_challenges`）。条款工程定稿见 `docs/legal/TERMS_OF_USE.md`（法务签核 pending）。实现状态、测试证据、偏差与阶段 5 交接见 [`docs/prtseek-replication/status/phase-4.md`](docs/prtseek-replication/status/phase-4.md)。
+
 当前功能路线见 [`docs/NEXT_ITERATION_PLAN.md`](docs/NEXT_ITERATION_PLAN.md)，早期设计、harness 演进和 CairnRE 吸收记录已统一整理到 [`docs/PROJECT_HISTORY.md`](docs/PROJECT_HISTORY.md)。
 
 ## 目录
@@ -217,7 +219,7 @@ COBBLE_COOKIE_PATH=var/data/cookies.json
 
 模型配置复用 `cobble.env` 的 `COBBLE_MODEL_BASE_URL` / `COBBLE_MODEL_API_KEY` / `COBBLE_MODEL` / `COBBLE_MODEL_FORMAT`；Agent 运行时相关可选变量：`COBBLE_AGENT_ADDR`（默认 `127.0.0.1:8766`）、`COBBLE_AGENT_MAX_TURNS`、`COBBLE_AGENT_MAX_DURATION`（可选上限；默认使用角色预算：triage/command/solver 4h、writeup 30min）、`COBBLE_AGENT_CALL_BUDGET`（根委派树共享逻辑模型调用预算，默认 200，1–100000）、`COBBLE_AGENT_SHELL_TIMEOUT`、`COBBLE_AGENT_AUTO_APPROVE_SHELL=1`（仅本机测试）、`COBBLE_AGENT_ENABLE_FAKE=1`（确定性伪模型，自动化测试用）、`COBBLE_AGENT_ALLOW_LOCAL_FETCH=1`（仅本地 WebFetch 测试）。API 密钥只从环境/secret store 读取，不写库、不回显、不写日志。
 
-自动化门禁新增：`bash scripts/check_licenses.sh` / `zsh scripts/check_licenses.sh`（AGPL/来源/依赖清单/品牌隔离）与 `bash scripts/check_i18n.sh`。阶段 1 的实现清单、测试结果、已知限制和阶段 2 交接见 [`docs/prtseek-replication/status/phase-1.md`](docs/prtseek-replication/status/phase-1.md)；阶段 2 的状态、测试与阶段 3 交接见 [`docs/prtseek-replication/status/phase-2.md`](docs/prtseek-replication/status/phase-2.md)；阶段 3 的状态、测试与阶段 4 交接见 [`docs/prtseek-replication/status/phase-3.md`](docs/prtseek-replication/status/phase-3.md)。
+自动化门禁新增：`bash scripts/check_licenses.sh` / `zsh scripts/check_licenses.sh`（AGPL/来源/依赖清单/品牌隔离）与 `bash scripts/check_i18n.sh`。阶段 1 的实现清单、测试结果、已知限制和阶段 2 交接见 [`docs/prtseek-replication/status/phase-1.md`](docs/prtseek-replication/status/phase-1.md)；阶段 2 的状态、测试与阶段 3 交接见 [`docs/prtseek-replication/status/phase-2.md`](docs/prtseek-replication/status/phase-2.md)；阶段 3 的状态、测试与阶段 4 交接见 [`docs/prtseek-replication/status/phase-3.md`](docs/prtseek-replication/status/phase-3.md)；阶段 4 的状态、测试与阶段 5 交接见 [`docs/prtseek-replication/status/phase-4.md`](docs/prtseek-replication/status/phase-4.md)。
 - 页面是 hash 路由：`/#overview`、`/#conversations`、`/#tools`、`/#settings` 等；接口在 `/api/v1/`。
 - 端口默认取 `control-plane/config/app.yaml`（`127.0.0.1:8765`），可用 `--port` 或 `COBBLE_CP_PORT` 覆盖；`--dev` 下 `COBBLE_FE_PORT` 覆盖 Vite 端口，代理会自动指向实际控制面端口。
 - PID 与日志同样落在 `var/`：`var/data/control-plane.pid`、`var/data/frontend.pid`、`var/data/logs/{control-plane,frontend}.log`。

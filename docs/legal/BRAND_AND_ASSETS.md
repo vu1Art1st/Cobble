@@ -1,6 +1,6 @@
 # Cobble 品牌与素材规则
 
-> 状态：阶段 1（2026-12-20）。适用于仓库、前端构建产物、文档、发布包与运行期页面。
+> 状态：阶段 4 复核（2026-12-20）。适用于仓库、前端构建产物、文档、发布包与运行期页面。
 
 ## 1. 唯一品牌
 
@@ -15,7 +15,7 @@
 - PRTS、Rhodes Island、Arknights 的名称/字样/徽标/装饰元素；
 - `prtseek` / `PRTSEEK` 字标、`prtseek.ico`、`prtsseek-mark.svg`、`prtsseek.css` 品牌视觉；
 - `PRTS / INITIALIZING` 等开机/状态文案与第三方开机动画素材；
-- prtseek 登录页《使用须知》/免责声明原文（Cobble 自有条款草案见 `docs/legal/TERMS_OF_USE_DRAFT.md`）；
+- prtseek 登录页《使用须知》/免责声明原文（Cobble 自有条款见 `docs/legal/TERMS_OF_USE.md`，草案历史留档于 `TERMS_OF_USE_DRAFT.md`）；
 - 第三方活动/排名截图（如 `prtseek-login.png`、`hhb-2026-ranking.jpg`）、登录背景图、宣传图片；
 - 第三方赛事/组织标识或暗示第三方背书的内容。
 
@@ -38,7 +38,9 @@
 
 ## 5. 法律条款
 
-- 用户条款草案见 `docs/legal/TERMS_OF_USE_DRAFT.md`（法务审阅用，非最终文本）。
+- 用户条款工程定稿见 `docs/legal/TERMS_OF_USE.md`（2026-12-phase4；**法务/负责人签核 pending**，不得宣称已获法务批准）。
+- 历史草案保留在 `docs/legal/TERMS_OF_USE_DRAFT.md`，仅供审阅记录。
+- 阶段 4 复核：登录/初始化/设置/关于页面展示条款、AGPL 源码/许可与第三方声明入口（`/api/v1/legal/terms`、`/api/v1/legal/manifest`）；未引入 PRTS/PRTSEEK 名称、图形、`prtseek.ico`、第三方截图或原《使用须知》。
 - 如需新增法律文本，必须为 Cobble 自写，不得从 prtseek/ARTEX 复制。
 
 ## 6. 检查

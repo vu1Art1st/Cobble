@@ -75,6 +75,27 @@ ScopeSentry）、Python 内层 shell 执行、旧任务归档/个人后台/调�
 `internal/worker/runner.go` 的阶段 3 修改（`python_script` 超时统一、`curl` 返回 body/禁用重定向、写根限制、env/dir 支持）
 为 Cobble 自有代码修改，不来自 prtseek。
 
+### 阶段 4 实际复用情况（2026-12-20，feat/prtseek-phase4）
+
+阶段 4 以 prtseek v2.1.0（commit `5871f19acb6a7a29b98c03dc81fbfaefc58f517c`，AGPL-3.0）的页面信息架构、交互状态与
+设计令牌作为**规格参考**；阶段 4 新增 UI/样式/服务端代码均由 Cobble 自写，未复制 prtseek 图形、品牌、截图、《使用须知》
+原文或现有组件源码。参考文件未进入仓库（仅 `var/ref/prtseek/` 忽略目录）。
+
+| prtseek 参考（v2.1.0） | Cobble 文件 | 方式 | 主要修改 |
+|---|---|---|---|
+| `web/src/styles/prtsseek.css`、`chat-workspace.module.css`、`scripts/check-ui.cjs`（令牌/布局/强断言） | `frontend/src/styles/theme.css`、`frontend/src/styles/agent-chat.css`、`frontend/src/styles/globals.css` | behavior/spec reference（自写） | 自写 graphite/signal-yellow/cyan 浅深令牌、1–2px 圆角、无阴影、64/264/250/896 布局、移动端断点与减少动效；按 Cobble 品牌重排，未复制原始样式文本/PRTS 标记 |
+| `web/src/components/agent-editor.tsx`、`app/(main)/system/agents/page.tsx`（4 角色卡/Sheet/提示词版本/预览） | `frontend/src/views/workbench/RolesView.tsx`、`frontend/src/lib/diff.ts`、`internal/blackboard/agent_v20.go`、`internal/agent/phase4_roles.go`、`internal/agent/phase4_server.go` | adapt/behavior reference（自写） | 适配 Cobble core 四角色与现有 `/api/v1/agent/roles` 契约；新增 core 追加式角色版本表、恢复/预览/可见性 API 与哈希链审计；未搬运 prtseek 变量/收尾/触发表与品牌文案 |
+| `app/(main)/function/workspace/page.tsx`（文件浏览/编辑/上传/删除） | `frontend/src/views/workbench/WorkspaceView.tsx`、`internal/agent/phase4_workspace.go` | behavior reference（自写） | 改为 core 受治理文件 API（会话 workspace 读写、uploads/artifacts 只读、全局 workspace），严格根限制/符号链接拒绝/大小限制/审计；不照搬 prtseek“工作区=数据根”缺陷 |
+| `app/(main)/contest-import/page.tsx`、`lib/contest-library.ts`（题库/取题/草稿联动） | `frontend/src/views/workbench/ContestImportView.tsx`、`frontend/src/lib/chat-draft-bridge.ts`、`internal/agent/phase4_library.go` | behavior reference（自写） | 改为 core 权威题库（导入/列表/搜索/删除/材料预览/attach 到会话 uploads）；不支持书签/CTFd 抓取（阶段 5 边界），未复制 prtseek 题库组件/第三方素材 |
+| `app/(auth)/login/page.tsx`、`setup/page.tsx`（双栏身份卡/初始化/条款） | `frontend/src/views/auth/AuthView.tsx`、`frontend/src/lib/auth.ts`、`frontend/src/components/workbench/LegalDialog.tsx`、`control-plane/src/cobble/auth/*`、`control-plane/src/cobble/api/routers/auth.py` | behavior reference（自写） | Cobble 自有品牌/条款；BFF stdlib scrypt + 服务端可撤销不透明会话 Cookie + CSRF/Origin + 限速 + 可选 Basic Auth（不照搬 JWT/不可撤销/CORS 通配缺陷）；条款文本为 Cobble 自写 |
+| `web/src/navigation/sidebar/sidebar-items.ts`（侧栏分组/路由） | `frontend/src/app/WorkbenchShell.tsx`、`frontend/src/App.tsx`、`frontend/src/lib/workbench-types.ts` | behavior reference（自写） | 最终 IA 统一为工作/能力/系统分组；保留 Cobble 既有页面并合并 tools/settings 入口；无重复/死链 |
+| prtseek 管理面（LLM/Tools/Skills）布局参考 | `frontend/src/views/workbench/SettingsView.tsx`、`ToolsHubView.tsx`、`RolesView.tsx`、`AgentAdminViews.tsx`（阶段 3） | behavior reference（自写） | 统一设置分组与旧任务兼容分区；Models 页如实区分 BFF ModelProfile 与 core Agent 模型（桥接留阶段 5）；未复制品牌/文案 |
+| 旧 BFF MCP 配置（上下文参考，无源文件复制） | `control-plane/src/cobble/legacy_mcp_migrate.py`、`control-plane/tests/test_legacy_mcp_migrate.py` | Cobble 原创 | 读取 control-plane 旧 MCP 配置 -> core `agent_mcp_servers` 的幂等迁移（secret 引用映射、干跑/应用/回滚报告）；不迁移明文 |
+
+阶段 4 未复制 prtseek 任何品牌素材、登录/排名截图、`prtseek.ico`、PRTS 标记、原始《使用须知》或 pentest/ARTEX 域。
+Cobble 自有文件：`docs/legal/TERMS_OF_USE.md`、`frontend/src/styles/theme.css` 中全部视觉规则、
+`scripts/check_ui`/Playwright 视觉断言（`frontend/playwright-agent-phase4.mjs`）与 Go/Python 测试均为原创。
+
 ### 明确不复用（drop）
 
 - 渗透测试 / ARTEX 遗产：tasks 探索图、findings/cases/retests、资产/公司/情报、Repeater、ScopeSentry、
