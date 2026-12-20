@@ -91,7 +91,7 @@ tar -czf "var/backup/<stamp>/files.tgz" var/data/sessions var/data/workspace var
   `control-plane/`（BFF 源码/配置/迁移/`uv.lock`/测试）与 `frontend/`（源码 + 预构建 `frontend/dist/`）；
   **不包含** `control-plane/.venv`、`control-plane/data/`、`frontend/node_modules/`、`var/`、`cobble.env`、cookies、
   数据库、第三方素材；`package_release.sh` 会校验 manifest 并拒绝这些运行期/依赖/密钥状态；提示词资料
-  `docs/prtseek-replication/prompts/phase-{3,4,5}.md`（未跟踪的内部文件）不进入发布包，保证包内容与提交可对应。
+  `docs/prtseek-replication/prompts/phase-{3,4,5}.md`（内部提示词文件）不进入发布包，保证包内容与提交可对应。
 - 解包后直接运行：`./start.sh build && ./start.sh check && ./start.sh workbench --no-build`。控制面通过
   `uv run --locked --no-dev cobble-api` 启动（需安装 `uv` 与 Python 3.14；首次会创建 `control-plane/.venv` 并从
   PyPI/配置镜像装锁定依赖，需网络或 uv 缓存；也可提前在 `control-plane/` 执行 `uv sync --locked --no-dev`）。

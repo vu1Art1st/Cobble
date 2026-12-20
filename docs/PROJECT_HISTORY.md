@@ -2,7 +2,7 @@
 
 > 状态：历史记录
 > 更新：2026-10-29
-> 说明：本文整合已经过期的项目计划、harness 里程碑和 CairnRE 吸收记录。当前实现要求以 `docs/NEXT_ITERATION_PLAN.md`、`docs/PLATFORM_CONTRACT.md` 和现行 ADR 为准。
+> 说明：本文整合已经过期的项目计划、harness 里程碑和 CairnRE 吸收记录。当前实现要求以 `docs/ARCHITECTURE_REALIGNMENT.md`、`docs/WORKBENCH_UX_SPEC.md`、`docs/PLATFORM_CONTRACT.md`、现行 ADR 与 `docs/prtseek-replication/status/phase-5.md` 等现行阶段状态为准。
 
 ## 1. 文档边界
 
@@ -15,7 +15,7 @@ Cobble 曾同时保留多份阶段性计划和已实现里程碑说明，内容�
 这些内容已完成使命，现统一归档到本文。当前有效文档只保留：
 
 - `README.md`：安装、运行和使用说明。
-- `docs/NEXT_ITERATION_PLAN.md`：当前及后续产品功能迭代。
+- `docs/README.md`：文档总索引（产品/架构/ADR/合规/阶段状态/专题分析/迁移记录）。
 - `docs/PLATFORM_CONTRACT.md`：Cobble 与比赛平台的稳定边界。
 - `docs/decisions/`：架构决策记录。
 
@@ -87,7 +87,7 @@ Cobble 曾同时保留多份阶段性计划和已实现里程碑说明，内容�
 - 历史源码归档 SHA256：`422fbccc1023f891d96c97a82059394e15dcc5295d2e99076ae151e929c857e6`。
 - 历史 Git bundle SHA256：`905d831cf3ac2f4d99c6ca58aad80be92e61c01937b645e730aae79a23b18b42`。
 - CairnRE 原工作树、恢复验证工作树和迁移备份已在吸收完成后清理。
-- 后续产品能力属于功能迭代，记录在 `docs/NEXT_ITERATION_PLAN.md`，不重新打开迁移任务。
+- 后续产品能力属于功能迭代，按 `docs/README.md` 索引的现行计划与阶段报告推进（Tier 2 见 `docs/prtseek-replication/07-final-p0-p5-m0-m5-plan.md` §6），不重新打开迁移任务。
 
 ### 4.2 源码覆盖
 
@@ -142,4 +142,4 @@ Cobble 曾同时保留多份阶段性计划和已实现里程碑说明，内容�
 
 CairnRE 源码和备份清理后，不再保留独立 CairnRE 开发入口。所有新功能、修复、发布和迁移记录都进入 Cobble。
 
-当前任务、优先级和验收口径以 `docs/ARCHITECTURE_REALIGNMENT.md`、`docs/WORKBENCH_UX_SPEC.md` 和 `docs/NEXT_ITERATION_PLAN.md` 为准；架构决策历史仍以 `docs/decisions/` 为准。
+当前任务、优先级和验收口径以 `docs/ARCHITECTURE_REALIGNMENT.md`、`docs/WORKBENCH_UX_SPEC.md`、`docs/prtseek-replication/status/phase-5.md` 与 `docs/PHASE5_TIER1_RELEASE_NOTES.md` 为准；架构决策历史仍以 `docs/decisions/` 为准。

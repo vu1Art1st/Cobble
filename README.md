@@ -20,7 +20,7 @@ Cobble 是面向 CTF 与授权安全研究的本地优先分析平台，提供 f
 
 > **阶段 5 更新（2026-12-20，ADR-0038，Tier 1 功能/代码收口 + 条件 RC）**：core 统一 Agent 模型 profile/池/熔断/重试/限速/思考/前缀/Flash/用量（schema v21）、`/btw`、置顶/级联删除、变量、CTFd 取题、自动 ZIP、Traffic FTS5、MCP 池、代理流式、compaction 长程测试、认证加固与旧 BFF 清理、CTF 基准、CI/本地门禁、部署/发布。**P5 后最终复核**：独立复核未发现 P0，P1-1/2/3 已修复（全量工作台发布包 + 解包启动验证 + 严格 `workbench_check` + 由最终提交构建/hash 在 `dist/*.sha256`；Models 保留 `env:` 凭据引用/只读行/`max_retries=0`；`run.finished` 先于终态可见+终态不变量测试）。**真实模型 6 题基准已跑**：5/5 正向、负对照不伪造、0 false completion、98 工具调用/16 失败、1.07M tokens、198.3s；真实模式修复隔离 fixture 审批放行/事件分页/结构性 `evidence_ok`。全量工作台包含 `control-plane/` 与 `frontend/`（预构建 dist），需 `uv`。法务签核仍 pending；4h/多 Agent/取消真实基准、远端 CI、Docker/systemd、Frida、LLM 裁判/accepted、03a 细节等条件项见 [`docs/prtseek-replication/status/phase-5.md`](docs/prtseek-replication/status/phase-5.md) 与 [`phase-5-final-review.md`](docs/prtseek-replication/status/phase-5-final-review.md)。
 
-当前功能路线见 [`docs/NEXT_ITERATION_PLAN.md`](docs/NEXT_ITERATION_PLAN.md)，早期设计、harness 演进和 CairnRE 吸收记录已统一整理到 [`docs/PROJECT_HISTORY.md`](docs/PROJECT_HISTORY.md)。
+当前功能路线与后续计划见 [`docs/prtseek-replication/07-final-p0-p5-m0-m5-plan.md`](docs/prtseek-replication/07-final-p0-p5-m0-m5-plan.md)（Tier 1 已按阶段 1–5 交付；Tier 2 按 Gate 立项）；阶段 5 收口状态见 [`docs/prtseek-replication/status/phase-5.md`](docs/prtseek-replication/status/phase-5.md) 与 [`phase-5-final-review.md`](docs/prtseek-replication/status/phase-5-final-review.md)；文档总索引见 [`docs/README.md`](docs/README.md)；早期设计、harness 演进和 CairnRE 吸收记录已统一整理到 [`docs/PROJECT_HISTORY.md`](docs/PROJECT_HISTORY.md)。
 
 ## 目录
 
@@ -1093,13 +1093,15 @@ tools-install.sh         重建离线工具链
 **运行期（不入库，统一写入 `var/`）**
 
 ```text
-var/data/                核心运行期状态：cobble.db、state.json、sessions、logs、selfheal、model-calls、题目目录
-var/cache/               Go 构建缓存与 GOPATH
+var/data/                核心运行期状态：cobble.db、state.json、sessions、logs、selfheal、model-calls、题目目录、archives/workspace/library
+var/cache/               Go 构建缓存与 GOPATH、uv 缓存等
 var/dsh-home/            DSH 运行时主目录
-var/evidence/            运行证据：截图、前端 Playwright 产物
+var/analysis/            只读复核、调研草稿、临时分析（不入库、不作产品文档引用）
+var/ref/                 只读上游参考 checkout（prtseek/norma 等，可重建）
+var/evidence/            运行证据：screenshots、frontend（Playwright）、gates（门禁日志）、agent-benchmark、archive-verify、prtseek-reference
 var/scenarios/           模拟场景输入
 var/runs/                整轮运行快照（tar.gz）
-var/archive/             历史归档（tar.gz）
+var/archive/             历史归档（tar.gz 与 docs/<yyyy-mm>/ 归档文档）
 var/backup/              迁移与回滚快照
 ```
 
@@ -1112,7 +1114,7 @@ frontend/dist/           Vite 构建产物
 tools/{python,rootfs,opt,downloads,logs,run}     离线工具链内容
 ```
 
-运行期产物只允许写入上述位置；禁止在仓库根新增运行期目录或散落日志、截图与凭据。
+运行期产物只允许写入上述位置；禁止在仓库根新增运行期目录或散落日志、截图、工具留痕（如 `route-audit*.md`）与凭据。`docs/` 只存需入库的产品/架构/ADR/合规/开发文档、阶段提示词、阶段报告与最终状态/复核；临时分析/草稿/截图/日志放 `var/`，详细落点见 [`AGENTS.md`](AGENTS.md) §7。
 
 ## 开发约定
 

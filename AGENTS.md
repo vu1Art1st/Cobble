@@ -44,7 +44,8 @@
 | `deploy/` | 配置 | 是 | native / systemd / Docker |
 | `profiles/` | 配置 | 是 | 打包 profile 定义 |
 | `benchmarks/` | 数据 | 是 | harness 基准与 `agent/` 合成 CTF 基准（`cases.json`/本地 fixture/`run_bench.py`，fake/real 模式；不访问外部目标） |
-| `docs/` | 文档 | 是 | `docs/README.md` 为索引，`docs/decisions/` 为 ADR，`docs/migration/` 为一次性迁移记录 |
+| `var/` | 运行期/临时 | 否 | 运行期与临时产物唯一根（`.gitignore` 已忽略）；子目录见 §3 与 §7；不得作为产品文档引用来源 |
+| `docs/` | 文档 | 是 | 仅存需入库的产品/架构/ADR/合规/开发文档、阶段提示词、阶段报告与最终状态/复核；`docs/README.md` 为索引，`docs/decisions/` 为 ADR，`docs/migration/` 为一次性迁移记录；临时分析/截图/日志/草稿/第三方素材不入 `docs/`（见 §7） |
 | `LICENSE`、`NOTICE`、`docs/licensing/`、`docs/legal/` | 合规/法律 | 是 | AGPL-3.0、来源与复用记录、品牌规则、使用条款（`TERMS_OF_USE.md` 工程定稿，法务签核 pending；草案留档）；修改后跑 `scripts/check_licenses.sh` |
 | `start.sh`、`tools-install.sh` | 脚本 | 是 | 启动入口 / 工具链重建 |
 | `go.mod`、`go.sum`、`vendor/` | 依赖 | 是 | 离线构建（`GOFLAGS=-mod=vendor`、`GOPROXY=off`） |
@@ -80,11 +81,13 @@
 | `var/data/` | `cobble.db`、`state.json`、`sessions/<id>/`（Agent 工作区/上传/产物/证据/transcript/`.research/` 研究记忆与实验目录）、`archives/`（自动/显式 ZIP）、`workspace/`、`library/`、`logs/`、`selfheal/`、`model-calls/`、`*<challenge_id>/`（题目附件） | core |
 | `var/cache/` | `go-build/`（GOCACHE）、`gopath/`（GOPATH/GOMODCACHE） | 工具链 |
 | `var/dsh-home/` | DSH 运行时主目录 | harness |
-| `var/evidence/` | `screenshots/`、`frontend/`（Playwright/门禁日志）、`agent-benchmark/`（基准结果）、`prtseek-reference/`（内部 NOTE，不入库） | 运行证据 |
+| `var/analysis/` | 只读复核、调研草稿、临时分析（含 Agent 只读评审输出；可重建，不作为产品文档引用） | 分析/复核 |
+| `var/ref/` | 只读上游参考 checkout（如 `prtseek/`、`norma/`；可重建，不入库） | 参考 |
+| `var/evidence/` | `screenshots/`、`frontend/`（Playwright/门禁日志）、`gates/`（门禁日志）、`agent-benchmark/`（基准结果）、`archive-verify/`（归档验证）、`prtseek-reference/`（内部参考 NOTE，不入库） | 运行证据 |
 | `var/scenarios/` | 模拟场景输入（与 `var/sim/<同名>` 的产物配对） | 模拟 |
 | `var/sim/` | 模拟运行 scratch 与报告 | 模拟 |
 | `var/runs/` | 整轮运行快照（`.tar.gz`） | 归档 |
-| `var/archive/` | 历史归档（`.tar.gz`） | 归档 |
+| `var/archive/` | 历史归档（`.tar.gz` 与 `docs/<yyyy-mm>/` 归档文档） | 归档 |
 | `var/backup/` | 迁移与回滚快照 | 运维 |
 | `control-plane/data/` | 控制面数据（`cobble.sqlite3`，旧库 `cairnre.sqlite3` 回退并 WARN；`artifacts/`；阶段 4 起另有认证表/会话表） | control-plane |
 | `var/data/sessions/<id>/{workspace,uploads,artifacts}`、`var/data/workspace/`、`var/data/library/<id>/files/` | 会话/全局工作区与题库材料（core 受治理文件 API 根；DB/traffic/secrets 等不在这些根内） | core |
@@ -94,10 +97,10 @@
 
 规则：
 
-1. **禁止在仓库根新增运行期目录**，也禁止把日志、截图、凭据、数据库散落在根目录。
+1. **禁止在仓库根新增运行期目录**，也禁止在仓库根散落日志、截图、凭据、数据库、临时文件或工具留痕（如 `route-audit*.md`）；工具留痕落 `var/analysis/` 或 `var/evidence/`。
 2. 新增任何顶层目录或忽略规则时，**必须同步三处**：`.gitignore`、本文件 §2/§3、`docs/README.md`。
-3. 临时文件用 `mktemp`（`/tmp`），不要落在仓库内然后忘记清理。
-4. 归档遵循：小体积可复用内容（截图、场景）直接落位；大件（整轮快照、历史仓库快照）先 `tar.gz` 到 `var/{runs,archive}/` 再删除原目录；**删除前必须 `gzip -t` 校验并比对条目数**。
+3. 临时文件用 `mktemp`（`/tmp`）；需要保留供复核的分析/证据分别落 `var/analysis/` / `var/evidence/`，不要落在仓库根或 `docs/`。
+4. 归档遵循：小体积可复用内容（截图、场景、旧文档）直接落位；大件（整轮快照、历史仓库快照）先 `tar.gz` 到 `var/{runs,archive}/` 再删除原目录；**删除前必须 `gzip -t` 校验并比对条目数**。清理 `docs/` 根下的旧状态/旧计划/旧发布说明时，先移到 `var/archive/docs/<yyyy-mm>/`，再在 `docs/migration/<yyyy-mm-topic>/README.md` 留一次记录（见 §7）。
 5. 脚本内不要用 `path` 作为变量名（zsh 中 `path` 绑定 `PATH`），也不要用 `status`（zsh 只读）。
 
 ---
@@ -119,6 +122,8 @@
 | `tools/{python,rootfs,opt,static-cli}/` | 大体积运行时包，随发布包单独分发 | `./tools-install.sh` |
 | `tools/{downloads,.build,logs,run/}` | 工具链缓存与生成状态 | `./tools-install.sh` 重建 |
 | `scripts/fixtures/` | 本地测试夹具（题目附件） | 从比赛平台重新下载 |
+| `route-audit*.md` 等工具自动留痕 | 自动生成的运行记录，不是产品文档 | 写入 `var/analysis/` 或 `var/evidence/`；已在 `var/archive/` 的保留 |
+| `docs/` 中的临时分析/截图/日志/草稿/第三方参考素材 | 非产品文档 | 移到 `var/analysis/` 或 `var/evidence/`；不要提交 |
 | `__pycache__/`、`*.pyc` | 字节码 | — |
 
 ---
@@ -206,11 +211,29 @@ fi
 
 ---
 
-## 7. 文档规则
+## 7. 文档规则与 Agent 工作目录约定
 
-- 文档索引与权威顺序见 `docs/README.md`；架构级决策走 `docs/decisions/` 的 ADR。
-- 已完成的阶段性文档并入 `docs/PROJECT_HISTORY.md`，不再保留独立副本。
-- 一次性迁移记录放 `docs/migration/<yyyy-mm-topic>/`，并在 `docs/README.md` 登记。
+**`docs/` 只存需要入库的文档；`var/` 是运行期/临时产物唯一根（已忽略）；仓库根不放临时文件或工具留痕。**
+新增、删除或归档文档后，必须同步 `docs/README.md` 索引。
+
+### 7.1 落点速查
+
+| 内容 | 落点 | 入库 |
+|---|---|---|
+| 产品/架构/ADR/合规/开发文档（`ARCHITECTURE_REALIGNMENT.md`、`decisions/`、`legal/`、`licensing/`、`WORKBENCH_*`、`PLATFORM_CONTRACT.md` 等） | `docs/` | 是 |
+| 阶段提示词、阶段报告、最终状态与复核 | `docs/prtseek-replication/prompts/`、`docs/prtseek-replication/status/` 及 `docs/` 根下对应报告 | 是 |
+| 一次性迁移记录 | `docs/migration/<yyyy-mm-topic>/`（登记到 `docs/README.md`） | 是 |
+| 只读复核、调研草稿、临时分析 | `var/analysis/` | 否 |
+| 截图、Playwright、门禁日志、基准结果、归档验证 | `var/evidence/`（`screenshots/`、`frontend/`、`gates/`、`agent-benchmark/`、`archive-verify/` 等） | 否 |
+| 运行期状态、缓存、备份、归档 | `var/{data,cache,dsh-home,sim,scenarios,runs,backup,archive}/`（见 §3） | 否 |
+| 工具自动留痕（如 `route-audit*.md`） | `var/analysis/` 或 `var/evidence/` | 否 |
+
+### 7.2 规则
+
+- **`docs/`**：只放需入库的产品/架构/ADR/合规/开发文档、阶段提示词、阶段报告与最终状态/复核；不得放临时分析、截图、日志、草稿、第三方参考素材。新增、删除或归档后同步 `docs/README.md`。已经结束且不再指导实现的旧状态、重复发布说明、旧计划不保留在 `docs/` 根下；有历史价值者归档到 `var/archive/docs/<yyyy-mm>/`，并在 `docs/migration/<yyyy-mm-topic>/README.md` 留一次迁移记录（现行阶段的 `status/phase-*`、最终复核与发布说明保留在 `docs/`）。
+- **`var/`**：运行期/临时产物唯一根，被 `.gitignore` 忽略；按 §3 与上表落位，支持后续清理/归档。不得把 `var/` 下的分析、草稿、证据或参考 checkout 引用为产品文档；产品文档必须落在 `docs/`。
+- **其他**：禁止在仓库根新增运行期目录、临时文件或工具留痕；提示词/阶段报告落 `docs/`；一次性迁移记录放 `docs/migration/`；清理无用文档并把删除/移动/引用修正记入迁移记录。提交前用 `git status --porcelain` 核对 tracked/untracked 与秘密，不提交 `cobble.env`、`.env`、`var/`、`dist/`、`node_modules/`、`.venv/` 等（完整清单见 §4）。
+- 文档索引与权威顺序见 `docs/README.md`；架构级决策走 `docs/decisions/` 的 ADR；已接受的 ADR 不改写，用新 ADR 取代。
 - **实现状态与目标状态必须分别标注**，不得把过渡实现写成产品终态。
 - 文档中出现的历史绝对路径（如 `/home/xue/...`）属于当时的记录，不要照抄进新文档或代码。
 
@@ -242,4 +265,4 @@ fi
 3. 实现改动。
 4. 跑 §6 的对应门禁；工具链或脚本改动追加 `tools/cobble-toolcheck`（bash + zsh）。
 5. `git status --porcelain` 核对，确认没有运行期产物、凭据或归档进入暂存区。
-6. 更新文档（§7），把一次性记录放 `docs/migration/`。
+6. 更新文档（§7）并同步 `docs/README.md`；一次性记录放 `docs/migration/`，临时分析/证据只落 `var/`。

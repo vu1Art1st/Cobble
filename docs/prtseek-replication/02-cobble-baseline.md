@@ -1,6 +1,6 @@
 # 02 · Cobble 当前实现基线（HEAD f2c1e3d）
 
-> 对象：`/home/kali/Desktop/Cobble`，分支 `codex/frontend-phase5`，HEAD `f2c1e3d`（2026-12-18 附近）；工作树基线仅 `route-audit.md` 未跟踪。
+> 对象：`/home/kali/Desktop/Cobble`，分支 `codex/frontend-phase5`，HEAD `f2c1e3d`（2026-12-18 附近）；工作树基线仅 `route-audit.md` 未跟踪（该文件已于 2026-12 清理归档，见 `docs/migration/2026-12-docs-cleanup/README.md`）。
 > 方法：只读静态阅读 + 只读统计/只读 SQLite 查询；未运行 `go test`/`pytest`/build/`start.sh`/`m*_test.sh`。证据标签：**[已验证]** 代码/DDL/只读数据；**[推断]** 由调用链推导；**[未验证]** 需运行/外部环境。
 > 详细证据见 `var/analysis/cobble-core.md`（core/worker/工具/技能/测试）、`var/analysis/cobble-workbench.md`（BFF/DSH/前端/图谱）。
 
@@ -153,7 +153,7 @@ control-plane FastAPI (Python 3.14; default 127.0.0.1:8765; serves frontend/dist
 | e2e | m0/m3/m4/m5/m6 | m0 基础；m3 r2 检查可能静默 skip；m4/m5 mock 平台+模型；m6 pcap 夹具缺 skip |
 
 - 当前运行证据：Playwright Phase 5 记录 503 `model.runtime_unavailable`（对话 Markdown/工具卡/图边/资产 skip）；BFF 当前库 4 份报告全 `failed`、46 次 `llm_calls` 的 provider 全为 `cairn-mock`、配置资源 44 条全为 Phase 3/4 测试残留；两库挑战交集 28（`cobble-workbench` §2.3/§5；`var/evidence/frontend/`）。
-- 本轮未复跑 `go test ./...`、`pytest`、`start.sh`、`m*_test.sh`；`docs/PHASE5_STATUS.md` 声称全绿部分未独立验证。
+- 本轮未复跑 `go test ./...`、`pytest`、`start.sh`、`m*_test.sh`；旧 `docs/PHASE5_STATUS.md`（已归档，见 `docs/migration/2026-12-docs-cleanup/README.md`）声称全绿的部分未独立验证。
 
 ---
 
@@ -171,7 +171,7 @@ control-plane FastAPI (Python 3.14; default 127.0.0.1:8765; serves frontend/dist
 | 8 | `scripts/fixtures/` 禁提交（AGENTS §4） | 实际已入库多份 fixtures；`.gitignore` 未忽略 | `git ls-files scripts/fixtures`；`cobble-core` §8 D10 |
 | 9 | 工作台可管理 Project/题目/附件 | 无 Project 创建/编辑/归档 UI；无空题新建；无附件上传；bundle 需已有 project | `cobble-workbench` §5.1/§5.3 |
 | 10 | 报告接地证据 | 前端创建恒传 `evidence_ids=[]`；无证据选择器；当前全 failed | `ReportsView.tsx:126`；`cobble-workbench` §2.2 |
-| 11 | 模型配置由后端管理并生效 | BFF ModelProfile 不注入独立 `cobble run`；DSH 用 harness 配置；core 仅 env | `docs/PHASE5_STATUS.md:71`；`cobble-core` §7 |
+| 11 | 模型配置由后端管理并生效 | BFF ModelProfile 不注入独立 `cobble run`；DSH 用 harness 配置；core 仅 env | 旧 `docs/PHASE5_STATUS.md:71`（已归档）；`cobble-core` §7 |
 | 12 | MCP 支持 HTTP/SSE/stdio 执行 | 配置/发现全传输；执行仅 stdio；UI 只能建 http/sse | `cobble-workbench` §4.2 |
 
 （另：`tools/wrappers/cobble-dispatch` 注释仍写 symlink 而实际硬链接；`tools/toolcheck.json` 为 2026-10-23 过期产物；`scripts/fixtures` 入库与 AGENTS 冲突；详见 `cobble-core` §8。）

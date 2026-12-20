@@ -158,7 +158,7 @@ M0 基础与合规（AGPL/ADR/参考基线/loop spike/规格/基准）（1–2�
 - 本轮只做**静态拆解/对照**：未运行 prtseek/Cobble 的构建、服务、真实模型/真实赛事；未改任何产品代码；仅新增 `docs/prtseek-replication/` 文档（及更新 `docs/README.md` 索引）。
 - 数字来自本地快照的只读统计；行号基于基线 commit；prtseek 战绩仅由 README/截图佐证，无法独立核验赛事原始平台；其“3h 测试”为模拟时钟+协议替身。
 - 未做 prtseek 实机截图（参考视觉来自 CSS/组件静态推导）；P0 建议先实机截图建立视觉基线。
-- 未复核 Cobble 全量测试门禁；`docs/PHASE5_STATUS.md` 的“全绿”声明未独立复跑；当前 live 证据显示 DSH 503、报告 failed、图资产 0。
+- 未复核 Cobble 全量测试门禁；旧 `docs/PHASE5_STATUS.md`（已归档，见 `docs/migration/2026-12-docs-cleanup/README.md`）的“全绿”声明未独立复跑；当前 live 证据显示 DSH 503、报告 failed、图资产 0。
 
 ---
 

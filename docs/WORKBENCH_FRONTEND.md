@@ -68,7 +68,7 @@ Run `grep -rhoE 'data-testid=...' frontend/src` for the full current inventory.
 
 ### 2E · Documentation and gates
 
-- This file and `docs/PHASE5_STATUS.md` were updated; no backend/contract/ADR conclusions changed.
+- This file was updated (the Phase 5 backend status, now archived, was updated in the same delivery); no backend/contract/ADR conclusions changed.
 - Production bundle scan is clean: `grep -i "mock\|fixture\|demo" frontend/dist/assets/*.js` prints nothing (verified exit 1/no output).
 
 ## Verification
@@ -133,7 +133,7 @@ Playwright runs used an isolated control-plane data root under `var/sim/p5-cp` (
 2. **Agent field-level `agent_override` editing** — the resolution API returns an `agent_override` layer if stored, but the AgentProfile API exposes only `model_profile_id` (no `model_overrides` field in create/update/response). The UI displays the layer read-only and edits the profile reference through the Agent editor. Dependency: backend AgentProfile contract extension to read/write `model_overrides` (or an equivalent Agent override route).
 3. **Turn history beyond 200 turns** — `GET /api/v1/sessions/{id}/turns` and `/turns/{id}/messages` are bounded (`limit` max 200) and have no cursor. Conversation load-more currently reveals the persisted turns already returned by the bounded read; older turns beyond that bound are not reachable. Dependency: backend turn/message cursor pagination (e.g. `limit`/`cursor` or before-turn-token) before a true server-side "load older" can exist.
 4. **DSH-runtime-dependent acceptance** — Markdown assistant replies, conversation tool cards, graph edges and graph asset/anchors live data all require a working DSH runtime/tool execution. In this container the harness overlay fails to parse (`cobble-sdk-fake-provider.yml` `!js` tag), so those paths are exercised in code/unit tests but live E2E skips are recorded in the Phase 5 results JSON. Dependency: a working DSH runtime/profile patch compatible with the installed DSH; this is not a frontend blocker.
-5. **Core gateway model injection** — the Models page shows the resolver's `mapping`, but the BFF does not own the independent `cobble run` process; injecting `COBBLE_MODEL_*` remains a backend/orchestration decision recorded in `docs/PHASE5_STATUS.md`. The UI does not pretend to control that process.
+5. **Core gateway model injection** — the Models page shows the resolver's `mapping`, but the BFF does not own the independent `cobble run` process; injecting `COBBLE_MODEL_*` remains a backend/orchestration decision recorded in the Phase 5 backend status (archived per `docs/migration/2026-12-docs-cleanup/README.md`). The UI does not pretend to control that process.
 6. **Graph asset/edge live verification** — blocked by item 4 (no core extraction input without a runtime-produced fact/tool output). Graph merge/pagination, node/finding inspector, filters, hint retry and selected-node preservation are covered by unit/Playwright tests.
 
 ## Phase 4 record (preserved)

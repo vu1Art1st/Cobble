@@ -8,7 +8,7 @@
 |---|---|---|
 | prtseek | commit `5871f19acb6a7a29b98c03dc81fbfaefc58f517c`（2026-12-12），`VERSION=prtseek-v2.1.0` | `var/ref/prtseek`；`git log -1` |
 | prtseek 依赖 `norma` | `github.com/Autumn-27/norma v0.4.3`，commit `320ae32989da97dd91469bb89164cbfe87d83d5d` | `var/ref/prtseek/go.mod`；`var/ref/norma` |
-| Cobble | branch `codex/frontend-phase5`，HEAD `f2c1e3d`（`feat(frontend): close phase 5 frontend items`）；工作树基线仅 `route-audit.md` 未跟踪 | `git log -1`、`git status --porcelain` |
+| Cobble | branch `codex/frontend-phase5`，HEAD `f2c1e3d`（`feat(frontend): close phase 5 frontend items`）；工作树基线仅 `route-audit.md` 未跟踪（该文件已于 2026-12 清理归档，见 `docs/migration/2026-12-docs-cleanup/README.md`） | `git log -1`、`git status --porcelain` |
 | 对照时间 | 2026-12-20（Asia/Shanghai） | 本会话 |
 
 > 说明：`var/ref/prtseek`、`var/ref/norma`、`var/analysis/*.md` 均位于被 `.gitignore` 忽略的 `var/` 下，是可重建的本地参考与原始草稿，不属于提交物。
@@ -117,8 +117,8 @@ find frontend/src -type f -print0 | xargs -0 wc -l | tail -1
 | 设置页仅 retention 可写 | `frontend/src/views/workbench/SettingsView.tsx:9-30` |
 | 平台自动拉题/提交/flag ledger | `internal/platform/*`；`frontend/src/views/workbench/ChallengesView.tsx:78-150,202-270` |
 | selfheal/审计哈希链/密钥库 | `internal/selfheal/*`；`internal/harness/harness.go:20-160`；`internal/secretstore/*` |
-| 测试分布 / e2e skip | `cmd/internal/**/*_test.go`；`control-plane/tests/`；`scripts/m{0,3,4,5,6}_test.sh`；`docs/PHASE5_STATUS.md` |
-| 文档 vs 实现漂移（14 项） | `var/analysis/cobble-core.md` §8；`docs/PHASE5_STATUS.md:70-73` |
+| 测试分布 / e2e skip | `cmd/internal/**/*_test.go`；`control-plane/tests/`；`scripts/m{0,3,4,5,6}_test.sh`；旧 `docs/PHASE5_STATUS.md`（已归档） |
+| 文档 vs 实现漂移（14 项） | `var/analysis/cobble-core.md` §8；旧 `docs/PHASE5_STATUS.md:70-73`（已归档） |
 | BFF/DSH/图谱现状 | `var/analysis/cobble-workbench.md`（403 行，含 143 路由、单写者实测、DSH/前端逐页、差距矩阵） |
 
 ## 5. 证据等级与限制
@@ -126,7 +126,7 @@ find frontend/src -type f -print0 | xargs -0 wc -l | tail -1
 - 本次拆解/对照为**静态代码阅读 + 只读命令**；未运行 prtseek/Cobble 的构建、服务、真实模型调用与真实比赛平台。
 - 标注 `已验证`：有代码/DDL/测试/脚本直接证据；`推断`：由控制流/结构推导；`未验证`：依赖运行期、外部模型、平台或浏览器。
 - 规模数字为当前快照的 `wc -l`/`grep` 统计，会随代码变化；行号以基线 commit 为准。
-- 文档/CHANGELOG/README 只作为线索；例如 Cobble `docs/PHASE5_STATUS.md` 的全绿门禁未在本轮复核，prtseek 的竞赛战绩仅由仓库 README 与截图佐证，无法独立核验赛事原始平台。
+- 文档/CHANGELOG/README 只作为线索；例如 Cobble 旧 `docs/PHASE5_STATUS.md`（已归档）的全绿门禁未在本轮复核，prtseek 的竞赛战绩仅由仓库 README 与截图佐证，无法独立核验赛事原始平台。
 - 未做浏览器实机截图对比（本机未启动 prtseek）；UI 尺寸/视觉结论来自 CSS/组件源码，属于静态推导，后续需以实机截图与 Playwright 视觉回归复核。
 
 ## 6. 待验证 / 开放问题
@@ -134,7 +134,7 @@ find frontend/src -type f -print0 | xargs -0 wc -l | tail -1
 1. **真实模型下的实际战力**：prtseek 的 4h 续研、停滞检测、多 Agent 在真实 DeepSeek v4.1 flash 上的成功率/成本；其测试使用模拟时钟与协议替身，不等于真实比赛表现。
 2. **prtseek 前端实机视觉**：主题预设/响应式/移动端风险（tools Sheet min-width、skills 左树固定宽）仅静态推断；需跑起 prtseek 后截图复核。
 3. **DSH 路线可行性**：若选择“保留 DSH 作为运行时 + ToolBroker 桥接”，需验证 DSH 插件/工具协议、审批/证据/研究协议注入点、流式事件与取消；本阶段未做原型。
-4. **Cobble 当前 HEAD 的可运行性**：未跑 `go test ./...`、`pytest`、`start.sh`、`m*_test.sh`；`docs/PHASE5_STATUS.md` 声称通过，但需独立复跑。
+4. **Cobble 当前 HEAD 的可运行性**：未跑 `go test ./...`、`pytest`、`start.sh`、`m*_test.sh`；旧 `docs/PHASE5_STATUS.md`（已归档）声称通过，但需独立复跑。
 5. **Cobble BFF/DSH 细节**：`cobble-workbench` 草稿仍在收尾；关键结论（DSH model-only、orchestrate 未接 UI、无认证）已由本文件与源码直接核验，细节待其报告合并。
 6. **许可与合规（2026-12-20 最终）**：接受 AGPL-3.0；Cobble 按 AGPL-3.0 合规复用 prtseek 原创代码/提示词/UI 并履行源码义务；`norma v0.4.3` 按用户明确确认可在 AGPL 下使用（M0 归档授权依据/来源/许可）；品牌/PRTS/登录须知/第三方截图按合规替换/重写/隔离；落地见 `07-final-p0-p5-m0-m5-plan.md` §5。
 7. **“全部能力”的边界（2026-12-20 最终）**：首期只做 Tier 1（含 Tier1.5 最小使能页）；Tier 2 改为 **CTF-only** 深化/运维/平台化（通知、审计/归档、Writeup/EXP/基准/导出、多平台/团队/跨平台、更深 CTF 工具），不再包含 findings/cases/retests/资产/公司/情报等渗透测试管理项；旧 ARTEX 不复活。见 `07` §1/§6。

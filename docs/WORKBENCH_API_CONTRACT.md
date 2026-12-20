@@ -738,7 +738,8 @@ semantics were altered.
 ### 13.1 Project and Challenge move to Cobble core (Phase 3A)
 
 Phase 2 left Project/Challenge persistence single-writer in the Python BFF
-(`docs/BACKEND_PHASE2_STATUS.md`, Remaining Risk 1). Phase 3A moves the domain
+(Phase 2 `Remaining Risk 1`; the old Phase 2 status is archived per
+`docs/migration/2026-12-docs-cleanup/README.md`). Phase 3A moves the domain
 into Cobble core and demotes the BFF tables to a replayable projection.
 
 **Fact source.** Cobble core owns the durable records in `var/data/cobble.db`.
@@ -1207,8 +1208,9 @@ routes promise.
 | 13.7 | The flag ledger (candidates, grounding derivations, submissions) is readable |
 | 13.8 | Workspace settings, scoped to the value the backend enforces |
 
-Everything else the workbench screens needed is listed as still unavailable in
-`docs/BACKEND_PHASE3_STATUS.md`, with the reason and the owning interface.
+Everything else the workbench screens needed was listed as still unavailable in
+the Phase 3 backend status (archived per `docs/migration/2026-12-docs-cleanup/README.md`),
+with the reason and the owning interface.
 
 ### 14.2 Compatibility route removal plan
 
@@ -1817,7 +1819,9 @@ that resolved shape:
   process configured through env, not spawned by the BFF. The resolution API
   exposes the `mapping` block for operators/frontends; automatic injection of
   BFF ModelProfile config into an already-running core process is not part of
-  this phase (see `docs/PHASE5_STATUS.md`).
+  this phase (historic Phase 5 backend status, archived per
+  `docs/migration/2026-12-docs-cleanup/README.md`; current status in
+  `docs/prtseek-replication/status/phase-5.md`).
 
 **Layered resolution.** Precedence is
 `session override > task override > Agent > project default > global default`.
