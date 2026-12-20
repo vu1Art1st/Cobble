@@ -120,11 +120,12 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/agent/sessions/{id}/audit", s.handleAudit)
 	m.HandleFunc("GET /api/v1/agent/audit/verify", s.handleAuditVerify)
 	s.phase3Routes()
+	s.phase4Routes()
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status": "ok", "service": "cobble-core", "agent_runtime": "norma-v0.4.3", "schema_version": "19",
+		"status": "ok", "service": "cobble-core", "agent_runtime": "norma-v0.4.3", "schema_version": "20",
 		"tools": append([]string{"Read", "Write", "Edit", "MultiEdit", "LS", "Glob", "Grep", "Shell", "WebFetch",
 			"research_record", "research_recall", "research_experiment", "research_status", "report_outcome",
 			"delegate_agent", "delegate_agents", "wait_agents", "cancel_agent",
@@ -166,16 +167,9 @@ func (s *Server) handleRoles(w http.ResponseWriter, r *http.Request) {
 		apiError(w, err)
 		return
 	}
-	out := make([]map[string]any, 0, len(roles))
-	for _, role := range roles {
-		out = append(out, map[string]any{
-			"key": role.Key, "name": role.Name, "description": role.Description,
-			"run_seconds": role.RunSeconds, "max_turns": role.MaxTurns,
-			"default_model_profile_id": role.DefaultModelProfileID,
-			"enabled":                  role.Enabled, "builtin": role.Builtin,
-		})
-	}
-	writeJSON(w, http.StatusOK, map[string]any{"roles": out})
+	// Phase 4 extends the projection with prompt, version and built-in default
+	// metadata while keeping the phase-2 fields unchanged.
+	s.handleListRolesExtended(w, r, roles)
 }
 
 func (s *Server) handleListSessions(w http.ResponseWriter, r *http.Request) {

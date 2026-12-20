@@ -14,6 +14,8 @@ import (
 type Config struct {
 	Board              *blackboard.Blackboard
 	SessionsDir        string
+	WorkspaceDir       string
+	LibraryDir         string
 	RepoRoot           string
 	WorkerPath         string
 	MaxTurns           int
@@ -129,9 +131,19 @@ func LoadConfig(board *blackboard.Blackboard, workdir string) Config {
 	if proxy == "" {
 		proxy = envString("HTTPS_PROXY", envString("https_proxy", ""))
 	}
+	workspaceDir := envString("COBBLE_AGENT_WORKSPACE_DIR", filepath.Join(workdir, "data", "workspace"))
+	if abs, err := filepath.Abs(workspaceDir); err == nil {
+		workspaceDir = abs
+	}
+	libraryDir := envString("COBBLE_AGENT_LIBRARY_DIR", filepath.Join(workdir, "data", "library"))
+	if abs, err := filepath.Abs(libraryDir); err == nil {
+		libraryDir = abs
+	}
 	return Config{
 		Board:              board,
 		SessionsDir:        sessionsDir,
+		WorkspaceDir:       workspaceDir,
+		LibraryDir:         libraryDir,
 		RepoRoot:           repoRoot,
 		WorkerPath:         envString("COBBLE_WORKER", "worker/main.py"),
 		MaxTurns:           envInt("COBBLE_AGENT_MAX_TURNS", 0),

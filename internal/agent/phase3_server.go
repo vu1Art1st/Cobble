@@ -82,7 +82,7 @@ func (s *Server) handleGetSettings(w http.ResponseWriter, r *http.Request) {
 		values[key] = s.engine.broker.settingValue(key)
 	}
 	caps := map[string]any{
-		"schema_version": "19", "proxy": s.engine.proxyStatus(),
+		"schema_version": "20", "proxy": s.engine.proxyStatus(),
 	}
 	if s.engine.eco != nil {
 		caps["worker_manifest"] = s.engine.eco.workerManifestPath

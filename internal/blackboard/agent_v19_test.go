@@ -17,8 +17,8 @@ func TestMigrateV18ToV19ToolPlatform(t *testing.T) {
 	if err := b.db.QueryRow(`SELECT value FROM meta WHERE key='schema_version'`).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
-	if version != "19" || currentSchemaVersion != "19" {
-		t.Fatalf("schema version = %q, want 19", version)
+	if version != currentSchemaVersion || currentSchemaVersion != "20" {
+		t.Fatalf("schema version = %q, want current %s", version, currentSchemaVersion)
 	}
 	for _, table := range []string{
 		"agent_settings", "agent_policy_rules", "agent_custom_tools", "agent_mcp_servers",
