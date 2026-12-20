@@ -409,3 +409,27 @@ Reporter 必须是独立 AgentProfile：
   提示词变量/收尾/触发器、ModelProfile↔core Agent 桥接等留阶段 5；详见 `docs/prtseek-replication/status/phase-4.md`。
 
 实现状态、测试结果、视觉/移动端证据与阶段 5 交接见 `docs/prtseek-replication/status/phase-4.md`。
+
+
+---
+
+## 阶段 5 更新（2026-12-20，ADR-0038，Tier 1 收口）
+
+本节补记阶段 5 的权威边界与运行语义；阶段 1–4 更新继续有效。
+
+- **模型配置单一权威**：core `agent_model_profiles`（schema v21）是 Agent 模型配置唯一事实源；BFF 不再保存 Agent
+  模型/健康/用量。BFF 旧 ModelProfile 仅供旧任务/报告者读取并已标 deprecated（写接口兼容窗口仍在，计划移除）；
+  `legacy_model_migrate` 一次性迁移到 core。密钥只写 secret store/`secret:`/`env:`，不得明文/回显/日志/事件。
+- **Provider 韧性**：core 统一 pool（default/priority/context filter）+ failure taxonomy + persisted circuit
+  breaker/cooldown + safe-window retries + rolling limiter + per-attempt usage/transfer/health；无可用 profile 显式
+  错误；流后不重放；Flash 协议完整性校验不执行未验证工具。真实模型联调/基准在无凭据环境 pending。
+- **对话与数据长尾**：`/btw` 独立模型调用（无工具/无主 transcript/研究记忆/预算）、会话置顶/级联删除（运行中拒绝、
+  仅目标子树）、提示词变量（Now 固定/NowTurn 动态，host 固定协议仍追加）、CTFd 导入/JSON 导出（统一 EgressPolicy/
+  大小/凭据只写）、安全 ZIP 归档（排除 `.research`/隐藏/凭据/符号链接；数量/大小上限）、Traffic FTS5（v21+触发器+
+  回填+LIKE 回退）、MCP 连接池（复用/TTL/清理）、代理流式 Tee（有界记录）。完整归档恢复/Frida 会话统一/浏览器 CDP
+  拦截等为条件/后续项，不得写成终态。
+- **安全/旧面**：认证默认启用并支持会话撤销其他/全部；BFF 请求体上限、安全头在幂等回放中保留；旧 BFF MCP/
+  AgentProfile/MCP 评审写接口 410；旧工具页兼容分区移除，`legacy-agents` 只读；旧 BFF sessions/turns/DSH 诊断仅
+  兼容残留、新主路径不依赖。core 仍只绑本机/受信网络，BFF 在同源 TLS 代理之后暴露。
+- **工程门禁/发布**：CI/本地门禁、合成 CTF benchmark（fake/real 模式）、发布包/部署/迁移/回滚/合规文档在
+  ADR-0038 与 `phase-5.md` 中逐项关账；条款法务签核仍 pending，真实模型结果/条件项如实标注。

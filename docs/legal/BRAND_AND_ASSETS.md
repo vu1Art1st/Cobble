@@ -1,6 +1,6 @@
 # Cobble 品牌与素材规则
 
-> 状态：阶段 4 复核（2026-12-20）。适用于仓库、前端构建产物、文档、发布包与运行期页面。
+> 状态：阶段 5 复核（2026-12-20）。适用于仓库、前端构建产物、文档、发布包与运行期页面。
 
 ## 1. 唯一品牌
 
@@ -41,6 +41,7 @@
 - 用户条款工程定稿见 `docs/legal/TERMS_OF_USE.md`（2026-12-phase4；**法务/负责人签核 pending**，不得宣称已获法务批准）。
 - 历史草案保留在 `docs/legal/TERMS_OF_USE_DRAFT.md`，仅供审阅记录。
 - 阶段 4 复核：登录/初始化/设置/关于页面展示条款、AGPL 源码/许可与第三方声明入口（`/api/v1/legal/terms`、`/api/v1/legal/manifest`）；未引入 PRTS/PRTSEEK 名称、图形、`prtseek.ico`、第三方截图或原《使用须知》。
+- 阶段 5 复核：未复制 prtseek Flash/Provider/侧问/归档源码或 UI 组件；`provenance.md` 记录改写来源；未新增第三方品牌/图形/截图；条款仍为工程定稿、法务/负责人签核 **pending**；`check_licenses.sh`（bash+zsh）与 `check_i18n.sh` 通过。
 - 如需新增法律文本，必须为 Cobble 自写，不得从 prtseek/ARTEX 复制。
 
 ## 6. 检查

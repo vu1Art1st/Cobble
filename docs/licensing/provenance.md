@@ -96,6 +96,25 @@ ScopeSentry）、Python 内层 shell 执行、旧任务归档/个人后台/调�
 Cobble 自有文件：`docs/legal/TERMS_OF_USE.md`、`frontend/src/styles/theme.css` 中全部视觉规则、
 `scripts/check_ui`/Playwright 视觉断言（`frontend/playwright-agent-phase4.mjs`）与 Go/Python 测试均为原创。
 
+### 阶段 5 实际复用情况（2026-12-20，feat/prtseek-phase5）
+
+阶段 5 以 prtseek v2.1.0（commit `5871f19acb6a7a29b98c03dc81fbfaefc58f517c`，AGPL-3.0）的 Provider/Flash/
+限流/提示词变量/旁路问答/归档实现为参考，改写为 Cobble core 的 Go 实现与自有 UI；未复制品牌素材、截图、
+《使用须知》原文或 prtseek 前端组件源码。改动文件头保留来源/AGPL 与修改说明。
+
+| prtseek 源文件（v2.1.0） | Cobble 目标文件 | 方式 | 主要修改 |
+|---|---|---|---|
+| `llmpool/{pool,health}.go`、`agent/request_limiter.go`、`agent/provider.go`（失败分类/限额/熔断/转移） | `internal/agent/phase5_provider.go`、`provider.go`、`phase5_provider_test.go` | adapt（改写） | 改为 Cobble core 单一模型 profile 权威 + secret 引用；持久化 health/usage/effort probe/原始记录；共享 rolling 限速器；safe-window 流式重试/不重放；无 profile 显式错误；事件/审计脱敏 |
+| `agent/flash_provider*.go`、`agent/flash_responses*.go`（DeepSeek Flash SSE 工具串行化/完整性/推理回放） | `internal/agent/phase5_flash.go`、`phase5_flash_test.go` | adapt（改写） | 适配 Cobble `llm.Config/Provider` 与 provider pool；保留协议完整性/历史修复/思考回放/Responses 签名回放；测试用本地协议替身，无真实凭据 |
+| `agent/prompt.go`（Now/NowTurn 模板变量与固定前缀语义） | `internal/agent/phase5_prompts.go`、`prompts.go`、`phase5_prompts` 测试 | adapt（最小实现） | 仅 4 个变量（Now/NowTurn/AgentKey/Workspace）；模板校验+安全 fallback；host 固定方法卡/研究协议仍不可覆盖；固定/动态 system 分段 |
+| `server/side_questions.go`、`agent/side_questions.go`、`web .../side-question-workspace.tsx`（审批旁路问答） | `internal/agent/phase5_btw.go`、`phase5_btw_llm.go`、`frontend/src/views/workbench/AgentChatView.tsx` 面板 | behavior reference + core 自写 | 无工具独立调用/独立用量/超时/并发/取消/审批快照+有界历史；不写主 transcript/研究记忆/预算；前端为 Cobble 自有可拖拽面板/移动 drawer，未复制 prtseek 组件 |
+| `server/conversation_archive.go`（自动归档概念） | `internal/agent/phase5_archive.go`、`AgentChatView` 归档入口/文件弹窗 | behavior reference + core 自写 | 安全 allowlist zip/排除凭据与隐藏目录/大小数量限制/core 存储/下载/清理；完整恢复未做；未复制 prtseek 归档组件 |
+| `traffic/`、`server/ctf_execution.go`、`server/conversation_archive.go` 等（阶段 3/5 参考） | `phase3_traffic.go`、`phase5_proxy_test.go` 等 | Cobble 自写/改写 | 流式 Tee、HTTPS 流式 writer、FTS5 与隔离为本轮 Cobble 自写；不复制品牌/缺陷 |
+
+阶段 5 Cobble 原创：`legacy_model_migrate.py`、CTFd 导入/JSON 导出、MCP 连接池、Traffic FTS5、CI/门禁、
+合成 CTF benchmark/fixtures、CoreModelsView、认证 revoke-*、旧 BFF 410 清理/测试、发布/部署文档；
+均未复制第三方素材/品牌/法律文本。无真实 prtseek 截图进入仓库；参考截图仍未生成（环境限制）。
+
 ### 明确不复用（drop）
 
 - 渗透测试 / ARTEX 遗产：tasks 探索图、findings/cases/retests、资产/公司/情报、Repeater、ScopeSentry、

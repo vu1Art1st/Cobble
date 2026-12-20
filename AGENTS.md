@@ -16,7 +16,8 @@
 | Python worker | `worker/` | 单次工具执行的 one-shot 进程 | 不持有跨轮状态、不直连比赛平台、不写库 |
 | control-plane | `control-plane/` | 工作台 BFF / HTTP API（FastAPI） | 不得成为独立的任务、工具、证据或用量权威（ADR-0029） |
 | frontend | `frontend/` | 工作台 UI（React/Vite） | 不得自行合成业务事实，只能读 API |
-| Agent Runtime（阶段 1–4，ADR-0034/0035/0036/0037） | `internal/agent/`、`internal/blackboard/agent*.go` | core 内原生 Agent（in-process norma v0.4.3）+ ToolBroker 统一执行 + 会话/事件/证据/审批/审计 + CTF 研究协议/四角色/委派树/共享预算/outcome（schema v18）+ 工具生态（worker 22/流量/自定义/技能/MCP/浏览器/PTY/设备适配）、安全治理与 Tier 1.5 管理面（schema v19）+ 角色提示词版本/可见性、受治理 Workspace 文件 API、core-owned 题库（schema v20） | 不得绕过 ToolBroker；不得两套写者；不得把 DSH 作为新对话内核；研究记忆 `.research/` 只由 core 写入；新工具/配置/角色版本/题库/工作区事实不得写入 BFF 形成第二权威 |
+| CI | `.github/workflows/` | GitHub Actions 门禁（Go/worker/control-plane/frontend/合规；Playwright 需 self-hosted runner 变量） | 不得在 CI 中内嵌生产凭据或运行真实外部目标；远端 CI 未运行不得声称通过 |
+| Agent Runtime（阶段 1–5，ADR-0034/0035/0036/0037/0038） | `internal/agent/`、`internal/blackboard/agent*.go` | core 内原生 Agent（in-process norma v0.4.3）+ ToolBroker 统一执行 + 会话/事件/证据/审批/审计 + CTF 研究协议/四角色/委派树/共享预算/outcome（schema v18）+ 工具生态（worker 22/流量/自定义/技能/MCP/浏览器/PTY/设备适配）、安全治理与 Tier 1.5 管理面（schema v19）+ 角色提示词版本/可见性、受治理 Workspace 文件 API、core-owned 题库（schema v20）+ 模型 profile/池/熔断/重试/限流/健康/用量/思考/前缀/Flash、`/btw`、会话置顶删除、提示词变量、CTFd 取题/导出、自动 ZIP、Traffic FTS5、MCP 池、代理流式（schema v21） | 不得绕过 ToolBroker；不得两套写者；不得把 DSH 作为新对话内核；研究记忆 `.research/` 只由 core 写入；模型 profile/健康/用量/归档/题库/工作区事实不得写入 BFF 形成第二权威；密钥不得明文落库/日志/事件；旧 BFF 写面不得写入 core 事实 |
 | BFF 安全域（阶段 4，ADR-0037） | `control-plane/src/cobble/auth/`、`control-plane/src/cobble/storage/auth.py`、`control-plane/src/cobble/api/routers/auth.py`、`control-plane/migrations/0032_auth.sql` | 本地账号/加盐 scrypt 密码、服务端可撤销不透明会话 Cookie、CSRF/Origin、登录限速、可选 Basic Auth 网关、条款/许可只读 API；仅门禁 BFF 自身 API 与 core 同源代理 | 不得成为 Agent/工具/证据/权限事实权威；不得写 core 事实；`COBBLE_AUTH_DISABLED=1` 仅显式测试/开发；core 仍只绑本机/受信网络；不得引入 JWT 不可撤销/CORS 通配等缺陷 |
 | harness + DSH | `harness/`、`control-plane/src/cobble/harness/` | 可选的模型 / Agent 运行时适配层（仅旧路径兼容/诊断） | 不得成为独立执行内核、任务事实源或工具旁路；新对话不依赖 DSH |
 | DSH Session 镜像 | `control-plane/src/cobble/harness/` | 只读镜像 DSH 会话事件 | 不得回写 core 事实 |
@@ -42,7 +43,7 @@
 | `testing/` | 源码 | 是 | 模拟比赛平台 `testing.mockplatform`（**是被测对象，不是测试集合**） |
 | `deploy/` | 配置 | 是 | native / systemd / Docker |
 | `profiles/` | 配置 | 是 | 打包 profile 定义 |
-| `benchmarks/` | 数据 | 是 | harness 基准用例（缺夹具时显式 skip） |
+| `benchmarks/` | 数据 | 是 | harness 基准与 `agent/` 合成 CTF 基准（`cases.json`/本地 fixture/`run_bench.py`，fake/real 模式；不访问外部目标） |
 | `docs/` | 文档 | 是 | `docs/README.md` 为索引，`docs/decisions/` 为 ADR，`docs/migration/` 为一次性迁移记录 |
 | `LICENSE`、`NOTICE`、`docs/licensing/`、`docs/legal/` | 合规/法律 | 是 | AGPL-3.0、来源与复用记录、品牌规则、使用条款（`TERMS_OF_USE.md` 工程定稿，法务签核 pending；草案留档）；修改后跑 `scripts/check_licenses.sh` |
 | `start.sh`、`tools-install.sh` | 脚本 | 是 | 启动入口 / 工具链重建 |
@@ -76,10 +77,10 @@
 
 | 位置 | 内容 | 归属 |
 |---|---|---|
-| `var/data/` | `cobble.db`、`state.json`、`sessions/<id>/`（Agent 工作区/上传/产物/证据/transcript/`.research/` 研究记忆与实验目录）、`logs/`、`selfheal/`、`model-calls/`、`*<challenge_id>/`（题目附件） | core |
+| `var/data/` | `cobble.db`、`state.json`、`sessions/<id>/`（Agent 工作区/上传/产物/证据/transcript/`.research/` 研究记忆与实验目录）、`archives/`（自动/显式 ZIP）、`workspace/`、`library/`、`logs/`、`selfheal/`、`model-calls/`、`*<challenge_id>/`（题目附件） | core |
 | `var/cache/` | `go-build/`（GOCACHE）、`gopath/`（GOPATH/GOMODCACHE） | 工具链 |
 | `var/dsh-home/` | DSH 运行时主目录 | harness |
-| `var/evidence/` | `screenshots/`、`frontend/`（Playwright 产物） | 运行证据 |
+| `var/evidence/` | `screenshots/`、`frontend/`（Playwright/门禁日志）、`agent-benchmark/`（基准结果）、`prtseek-reference/`（内部 NOTE，不入库） | 运行证据 |
 | `var/scenarios/` | 模拟场景输入（与 `var/sim/<同名>` 的产物配对） | 模拟 |
 | `var/sim/` | 模拟运行 scratch 与报告 | 模拟 |
 | `var/runs/` | 整轮运行快照（`.tar.gz`） | 归档 |
@@ -197,6 +198,8 @@ fi
 | 15 | `./start.sh workbench --no-build`（bash 与 zsh 各一次）后 `curl -s http://127.0.0.1:8765/`，再 `./start.sh stop` | 页面 `HTTP=200`（控制面托管 `frontend/dist`）；`stop` 后端口释放且无残留 PID 文件 |
 | 16 | `bash scripts/check_licenses.sh` / `zsh scripts/check_licenses.sh` | `license gate: OK`（AGPL/NOTICE/来源/依赖清单/品牌隔离） |
 | 17 | `bash scripts/check_i18n.sh` | `i18n gate: OK`（前端中文只在 i18n 目录） |
+| 18 | `bash scripts/ci_gate.sh` | `CI_GATE_OK`（本地全量；`COBBLE_CI_PLAYWRIGHT=1` 需 Chromium） |
+| 19 | `python3 benchmarks/agent/run_bench.py --mode fake` | exit 0；报告中 fake 正向解出、负对照 false completion 被识别（不访问外部目标；真实模型需凭据） |
 
 注意：`cd frontend` 后 `pnpm` 依 `packageManager` 解析为 11.6.0；在 `frontend/` 之外调用裸 `pnpm` 会落到
 10.33.0 legacy，`pnpm install` 需 `CI=true pnpm install --frozen-lockfile`。
@@ -220,6 +223,7 @@ fi
 | **P0：`cobble run` 无法启动（已修复，2026-11-28）** | 原缺陷：`profiles/*.yaml` 的 `tools` 是能力命名空间（`case`/`reverse`/`network`/`evidence`…），而 `manifest.Filter` 按**工具名**（`file`/`tshark`/`rabin2`…）匹配，交集恒为空 → `profile exposes no tools`。`dd160c3` 引入时即如此，导致 `m4`/`m5` 从未通过 | **已按"namespace→工具名映射"方案修复**：`tools/manifest.json` 每个工具新增 `namespace` 字段（22 工具，取值见下），`Filter` 改按 `Tool.Namespace` 展开并**返回未匹配命名空间**；`cobble profile-check` + `start.sh check` 预检；回归测试 `internal/profiles/profile_wiring_test.go`。**profile 语义未改**（仍表达能力命名空间） |
 | 命名空间契约（不可回退） | `profiles` 的 `tools` 是**能力命名空间**（`control-plane/src/cobble/tools/contracts.py` 的 `ToolName` 枚举，`internal/profiles/profile.go:Namespaces()` 为权威），`tools/manifest.json` 的 `namespace` 是**该工具所属能力**，二者必须同一词表；`Filter` **只按 `Namespace` 匹配，绝不按 `Name`** | 新增工具必须补 `namespace`（`LoadManifest` 会拒绝缺失）；新增命名空间须同时改 `allowedTools`/`Namespaces()` 与 manifest。无 worker 工具的命名空间（`device`/`frida`/`shell`/`subagent`）在 `full` 中只产生 WARN，不得静默吞掉 |
 | selfheal 快速失败（2026-11-28） | 子进程**未写心跳即退出**且发生在 `COBBLE_SELFHEAL_STARTUP_GRACE`（默认 5s）内 → 判为 `startup_failure`，打印子进程日志尾部并立即终止，不再退避重启；同签名连续 `COBBLE_SELFHEAL_SIGNATURE_REPEAT_LIMIT`（默认 3）次 → 终止。`COBBLE_SELFHEAL_FAIL_FAST=0` 可回退旧行为 | 旧行为会把一条 0.1 秒的配置错误拖成 62 秒崩溃循环，最后只报 `incident budget exhausted`；**不要把这两条改回"重试到预算耗尽"** |
+| 发布包验证（阶段 5 修复） | `scripts/package_release.sh` 需包含 `profiles/`；`tools/cobble-toolcheck` 现在同时支持 `tools/` 与 `tools/bin/` 根解析；Ghidra headless 将 XDG 配置/缓存写入临时项目目录以适配只读 HOME | 不要回退这些修复，否则发布包解包/工具检查会失败 |
 | 题目附件不入库 | `scripts/fixtures/`、`var/data/<challenge_id>/` 均被忽略 | 相关验收脚本与 benchmark 必须显式 skip，缺失时打印原因 |
 | `m6_harness_test.sh` 的 Modbus 用例 | 原夹具 `task/…/02.pcapng` 已随迁移归档 | 找到候选才执行，否则 `pcap fixture not present; skipped` |
 | `deploy/ghidra-headless-capped` | 与 `scripts/ghidra-headless-capped` 逻辑相同但面向镜像（`GHIDRA_INSTALL_DIR`，默认 `/opt/ghidra`） | 刻意保留两份；`tools/wrappers/ghidra-headless-capped` 已委派给 `scripts/` 版 |

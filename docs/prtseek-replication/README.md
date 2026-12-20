@@ -134,12 +134,19 @@ M0 基础与合规（AGPL/ADR/参考基线/loop spike/规格/基准）（1–2�
 | [`04-replication-plan.md`](04-replication-plan.md) | 先决决策（许可/架构/单写者/安全/IA）、目标架构、P0–P5、验收/评测、风险、30/60/90 天、待拍板问题 | 决策者/负责人/架构师 |
 | [`06-tier1-followup-plan.md`](06-tier1-followup-plan.md) | Tier1-only 初版、AGPL 合规清单、Tier1 后 Gate/原 Tier2 表（Tier2 以 07 的 CTF-only 版为准） | 决策者/负责人/项目管理 |
 | [`07-final-p0-p5-m0-m5-plan.md`](07-final-p0-p5-m0-m5-plan.md) | **最终完整版**：AGPL+norma 复用策略、品牌/条款/截图合规处理、Tier1/Tier1.5/CTF-only Tier2、**P0–P5**、**M0–M5 WBS/依赖/Gate**、CTF-only P6a–P6d、验收与启动 | 决策者/负责人/架构/研发/QA |
-| [`prompts/README.md`](prompts/README.md) | 五阶段开发提示词索引（阶段 1=P0+P1/M0+M1；阶段 2–5 待阶段完成后生成） | 研发/项目管理 |
+| [`prompts/README.md`](prompts/README.md) | 五阶段开发提示词索引（阶段 1–5 均已归档；阶段 5 已完成） | 研发/项目管理 |
 | [`prompts/phase-1.md`](prompts/phase-1.md) | 阶段 1 / 共 5 阶段（已完成；报告 `status/phase-1.md`）：基础合规 + 原生 Agent Runtime MVP + 对话工作台 | 参考/留档 |
 | [`prompts/phase-2.md`](prompts/phase-2.md) | 阶段 2 / 共 5 阶段（已完成；报告 `status/phase-2.md`）：CTF 研究协议 + 四角色 + 多 Agent + outcome/writeup | 参考/留档 |
+| [`prompts/phase-3.md`](prompts/phase-3.md) | 阶段 3 / 共 5 阶段（已完成；报告 `status/phase-3.md`）：CTF 工具生态 + 安全治理 + Tier1.5 使能页 | 参考/留档 |
+| [`prompts/phase-4.md`](prompts/phase-4.md) | 阶段 4 / 共 5 阶段（已完成；报告 `status/phase-4.md`）：像素级 UX + 管理面 + 认证 + 品牌/条款合规 | 参考/留档 |
+| [`prompts/phase-5.md`](prompts/phase-5.md) | 阶段 5 / 共 5 阶段（已完成；报告 `status/phase-5.md`）：Tier 1 收口 + 模型/运维长尾 + CTF 基准 + 安全/CI/发布 | 参考/留档 |
 | [`05-evidence-index.md`](05-evidence-index.md) | 基线/统计口径/关键证据入口/复现命令/限制/开放问题 | 复核者/后来者 |
 | [`status/phase-1.md`](status/phase-1.md) | **阶段 1（P0+P1 / M0+M1）完成报告**：实现清单、adopt/adapt/drop 复用审计、schema v17/API/事件、测试命令与真实结果、安全/合规检查、已知限制/偏差、阶段 2 交接 | 研发/QA/决策者 |
 | [`status/phase-2.md`](status/phase-2.md) | **阶段 2（P2 / M2）完成报告**：研究协议/四角色/多 Agent/outcome/writeup 实现清单、schema v18/API/事件/工具、测试命令与真实结果、安全/合规、已知限制/偏差、阶段 3 交接 | 研发/QA/决策者 |
+| [`status/phase-3.md`](status/phase-3.md) | **阶段 3（P3 / M3）完成报告**：工具生态/流量/自定义/技能/MCP/浏览器/PTY/设备适配、安全治理、schema v19/Tier1.5 管理页/测试与阶段 4 交接 | 研发/QA/决策者 |
+| [`status/phase-4.md`](status/phase-4.md) | **阶段 4（P4 / M4）完成报告**：像素 IA/视觉、BFF 认证/会话/Basic Auth、角色版本/Workspace/题库、schema v20、旧 MCP 迁移与阶段 5 交接 | 研发/QA/决策者 |
+| [`status/phase-5.md`](status/phase-5.md) | **阶段 5（P5 / M5）完成报告 / Tier 1 收口逐项关账**：模型统一与 provider 韧性、Flash、`/btw`/置顶删除/变量/CTFd/ZIP、Traffic FTS5/MCP 池/代理流式/compaction、认证与旧 BFF 清理、基准/CI/发布/合规、未完成/条件项与 Tier 2 建议 | 研发/QA/决策者 |
+| [`status/phase-5-benchmark.md`](status/phase-5-benchmark.md) | 阶段 5 可复现 CTF Agent 基准（6 个合成/本地 fixture；fake 已跑，真实模型 pending） | QA/基准 |
 
 原始证据草稿（不参与提交，位于 `var/analysis/`）：`prtseek-kernel.md`（896 行）、`prtseek-tools.md`（928 行）、`prtseek-platform.md`（894 行）、`prtseek-web.md`（>950 行）、`norma-core.md`（727 行）、`cobble-core.md`（419 行）、`cobble-workbench.md`（403 行）。
 

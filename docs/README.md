@@ -36,7 +36,9 @@
 - `README.md`：项目安装、运行和使用说明。
 - `docs/NEXT_ITERATION_PLAN.md`：当前功能基线、后续任务和验收标准。
 - `docs/PLATFORM_CONTRACT.md`：Cobble 与比赛平台之间的稳定契约。
-- `docs/decisions/README.md`：架构决策记录索引。
+- `docs/decisions/README.md`：架构决策记录索引（含 ADR-0038 阶段 5）。
+- `.github/workflows/ci.yml`：GitHub Actions 门禁（Go/worker/control-plane/frontend/license/i18n；Playwright 为需 runner 变量启用的 self-hosted job）。
+- `deploy/README.md`：部署/HTTPS 反代/认证初始化/备份恢复/升级回滚/旧 BFF 迁移/发布包说明。
 
 ## 专题分析
 
@@ -46,6 +48,7 @@
 
 - `docs/migration/2026-11-build-restore/`：2026-11-28 构建恢复与目录治理的实施方案与验收报告（一次性记录，不再指导实现）。
 - `docs/migration/2026-12-phase5-naming/`：第五阶段 Cairn→Cobble 命名迁移记录、兼容别名与验证结果（一次性记录）。
+- 阶段 5 的旧 BFF ModelProfile/MCP 数据迁移不是数据库迁移目录内容，使用 `control-plane/src/cobble/legacy_*_migrate.py` 一次性命令（见 `deploy/README.md`）。
 
 ## 历史文档
 
