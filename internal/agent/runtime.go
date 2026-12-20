@@ -96,6 +96,7 @@ type Engine struct {
 	secrets *secretstore.Store
 	owner   string
 	now     func() time.Time
+	eco     *ecosystem
 
 	mu        sync.Mutex
 	active    map[string]*activeRun
@@ -123,6 +124,7 @@ func NewEngine(cfg Config, secrets *secretstore.Store) (*Engine, error) {
 		e.now = cfg.Now
 	}
 	e.broker = &ToolBroker{board: cfg.Board, cfg: cfg, emit: e.emitEvent, engine: e}
+	e.eco = newEcosystem(e)
 	if err := e.recoverStale(); err != nil {
 		return nil, err
 	}
@@ -131,6 +133,14 @@ func NewEngine(cfg Config, secrets *secretstore.Store) (*Engine, error) {
 
 // Config exposes the resolved configuration (read-only use).
 func (e *Engine) Config() Config { return e.cfg }
+
+// Close stops the core egress/traffic proxy and kills PTY/browser/MCP helper
+// processes owned by this engine.
+func (e *Engine) Close() {
+	if e.eco != nil {
+		e.eco.Close()
+	}
+}
 
 // Board exposes the blackboard for API read helpers.
 func (e *Engine) Board() *blackboard.Blackboard { return e.board }
@@ -647,6 +657,11 @@ func (e *Engine) runSession(ctx context.Context, ar *activeRun, sess blackboard.
 			delete(e.active, ar.sessionID)
 		}
 		e.mu.Unlock()
+		// Kill PTY/browser/MCP helper processes owned by this run. The traffic
+		// proxy is a long-lived core service and stays up.
+		if e.eco != nil {
+			e.eco.cleanupSession(ar.sessionID)
+		}
 	}()
 	start := time.Now()
 	run, _, _ := e.board.GetAgentRun(ar.runID)
@@ -807,7 +822,7 @@ func (e *Engine) runSession(ctx context.Context, ar *activeRun, sess blackboard.
 		Transcript:             trStore,
 		SessionID:              ar.sessionID,
 		DisableBackgroundTasks: true,
-		BashEnv:                shellEnv(e.cfg, researchRoot),
+		BashEnv:                e.broker.shellEnvFor(ar.sessionID, researchRoot),
 	}
 	if ar.chatOnly {
 		opts.MaxTurns = 1

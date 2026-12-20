@@ -107,6 +107,23 @@ def _workdir() -> Path:
     return root.resolve()
 
 
+def _write_root() -> Path:
+    """Writable root for model-visible tool output (the agent workspace).
+
+    The agent runtime sets COBBLE_WORKDIR to the session directory so uploads and
+    workspace remain readable with the same relative paths as the other file
+    tools, and COBBLE_WRITE_ROOT to the session workspace so extraction/unpack
+    writes cannot escape it.
+    """
+    env = os.environ.get("COBBLE_WRITE_ROOT")
+    if env:
+        root = Path(env)
+        if not root.is_absolute():
+            root = _repo_root() / root
+        return root.resolve()
+    return _workdir()
+
+
 def _anchor_manifest_commands(manifest: dict) -> None:
     """Resolve distribution-relative executables without changing manifest files."""
     root = _repo_root()
@@ -132,7 +149,7 @@ def load_manifest(path: Path | None = None) -> dict:
 
 
 def _safe_path(raw: str) -> Path:
-    """Resolve a user-supplied path and force it inside the workdir."""
+    """Resolve a user-supplied read path and force it inside the workdir."""
     root = _workdir()
     p = Path(raw)
     if not p.is_absolute():
@@ -143,6 +160,21 @@ def _safe_path(raw: str) -> Path:
         resolved.relative_to(root_resolved)
     except ValueError:
         raise ValueError(f"path escapes workdir: {raw!r}") from None
+    return resolved
+
+
+def _safe_write_path(raw: str) -> Path:
+    """Resolve a user-supplied write path and force it inside the write root."""
+    root = _workdir()
+    p = Path(raw)
+    if not p.is_absolute():
+        p = root / p
+    resolved = p.resolve()
+    write_root = _write_root()
+    try:
+        resolved.relative_to(write_root)
+    except ValueError:
+        raise ValueError(f"write path escapes workspace: {raw!r}") from None
     return resolved
 
 
@@ -556,7 +588,7 @@ def _argv_tshark(params: dict) -> list[str]:
             argv += ["-c", str(max(1, min(int(params["limit"]), 5000)))]
         return argv
     if mode == "objects":
-        dest = _safe_path(params.get("dest") or "tshark-objects")
+        dest = _safe_write_path(params.get("dest") or "workspace/tshark-objects")
         dest.mkdir(parents=True, exist_ok=True)
         argv = ["-r", path]
         flt = combined_filter()
@@ -622,7 +654,8 @@ def _run_python_script(params: dict, tool: dict, run_id: str) -> dict:
         candidate = _repo_root() / executable
         if candidate.exists():
             executable = str(candidate)
-    timeout_s = min(int(params.get("timeout_s") or tool.get("timeout_s", 20)), 20)
+    tool_timeout_s = int(tool.get("timeout_s", 300))
+    timeout_s = max(1, min(int(params.get("timeout_s") or tool_timeout_s), tool_timeout_s))
     output_limit = _output_limit(tool)
 
     before = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
@@ -677,8 +710,9 @@ def _argv_upx(params: dict) -> list[str]:
     if not flag:
         raise ValueError(f"upx action must be test/list/unpack, got {action!r}")
     argv = [flag]
-    if action == "unpack" and params.get("dest"):
-        argv += ["-o", str(_safe_path(str(params["dest"])))]
+    if action == "unpack":
+        dest = params.get("dest") or f"workspace/data/upx/{Path(str(params['path'])).name or 'binary'}"
+        argv += ["-o", str(_safe_write_path(str(dest)))]
     argv.append(str(_safe_path(params["path"])))
     return argv
 
@@ -704,11 +738,11 @@ def _archive_action(params: dict) -> str:
 def _default_extract_dir(archive_path: str) -> Path:
     stem = Path(archive_path).stem or "archive"
     safe_stem = re.sub(r"[^A-Za-z0-9._-]+", "_", stem).strip("._-") or "archive"
-    return _safe_path(f"data/extracted/{safe_stem}")
+    return _safe_write_path(f"workspace/data/extracted/{safe_stem}")
 
 
 def _extract_dest(params: dict, archive_path: str) -> Path:
-    dest = _safe_path(params.get("dest") or str(_default_extract_dir(archive_path).relative_to(_workdir())))
+    dest = _safe_write_path(params.get("dest") or f"workspace/data/extracted/{re.sub(r'[^A-Za-z0-9._-]+', '_', Path(archive_path).stem or 'archive').strip('._-') or 'archive'}")
     dest.mkdir(parents=True, exist_ok=True)
     return dest
 
@@ -754,8 +788,8 @@ def _argv_binwalk(params: dict) -> list[str]:
     if mode == "scan":
         return [path]
     if mode == "extract":
-        dest_raw = params.get("dest") or f"data/extracted/binwalk-{Path(path).stem}"
-        dest = _safe_path(str(dest_raw))
+        dest_raw = params.get("dest") or f"workspace/data/extracted/binwalk-{Path(path).stem}"
+        dest = _safe_write_path(str(dest_raw))
         dest.mkdir(parents=True, exist_ok=True)
         return ["-e", "-C", str(dest), path]
     raise ValueError(f"binwalk mode not allowed: {mode!r}")
@@ -776,7 +810,10 @@ def _argv_curl(params: dict) -> list[str]:
     method = str(params.get("method", "GET")).upper()
     if method not in {"GET", "POST", "HEAD"}:
         raise ValueError(f"curl method not allowed: {method!r}")
-    argv = ["-sS", "--max-time", "20", "-o", "/dev/null", "-w", "%{http_code} %{size_download}"]
+    # Return the response headers and body to the model instead of discarding
+    # the body. Redirects are disabled so every hop is re-checked by core policy
+    # (the worker never follows a redirect into a blocked destination).
+    argv = ["-sS", "--max-time", "25", "--max-redirs", "0", "-i"]
     if method == "HEAD":
         argv.append("-I")
     else:
@@ -1059,6 +1096,8 @@ def run(tool_name: str, params: dict, manifest_path: str | None = None) -> dict:
     validate_params(tool, params)
     if params.get("path"):
         params["path"] = str(_safe_path(str(params["path"])))
+    if params.get("dest"):
+        params["dest"] = str(_safe_write_path(str(params["dest"])))
     if tool_name == "strings" and params.get("max_bytes") is not None:
         requested = int(params["max_bytes"])
         if requested < 1 or requested > 8 * 1024 * 1024:

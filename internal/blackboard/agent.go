@@ -303,6 +303,9 @@ type AgentApproval struct {
 	CreatedAt    int64  `json:"created_at"`
 	DecidedAt    int64  `json:"decided_at"`
 	ExpiresAt    int64  `json:"expires_at"`
+	Risk         string `json:"risk"`
+	Rule         string `json:"rule"`
+	DetailJSON   string `json:"detail_json"`
 }
 
 type AgentLease struct {
@@ -827,17 +830,17 @@ func (b *Blackboard) CreateAgentApproval(a AgentApproval) error {
 	if a.Status == "" {
 		a.Status = "pending"
 	}
-	_, err := b.db.Exec(`INSERT INTO agent_approvals(id, session_id, run_id, tool_run_id, tool_name, input_json, input_sha256, summary, status, decided_by, decision_note, created_at, decided_at, expires_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
-		a.ID, a.SessionID, a.RunID, a.ToolRunID, a.ToolName, a.InputJSON, a.InputSHA256, a.Summary, a.Status, a.DecidedBy, a.DecisionNote, a.CreatedAt, a.DecidedAt, a.ExpiresAt)
+	_, err := b.db.Exec(`INSERT INTO agent_approvals(id, session_id, run_id, tool_run_id, tool_name, input_json, input_sha256, summary, status, decided_by, decision_note, created_at, decided_at, expires_at, risk, rule, detail_json)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+		a.ID, a.SessionID, a.RunID, a.ToolRunID, a.ToolName, a.InputJSON, a.InputSHA256, a.Summary, a.Status, a.DecidedBy, a.DecisionNote, a.CreatedAt, a.DecidedAt, a.ExpiresAt, a.Risk, a.Rule, a.DetailJSON)
 	return err
 }
 
 func (b *Blackboard) GetAgentApproval(id string) (AgentApproval, bool, error) {
 	var a AgentApproval
-	err := b.db.QueryRow(`SELECT id, session_id, run_id, tool_run_id, tool_name, input_json, input_sha256, summary, status, decided_by, decision_note, created_at, decided_at, expires_at
+	err := b.db.QueryRow(`SELECT id, session_id, run_id, tool_run_id, tool_name, input_json, input_sha256, summary, status, decided_by, decision_note, created_at, decided_at, expires_at, risk, rule, detail_json
 		FROM agent_approvals WHERE id=?`, id).
-		Scan(&a.ID, &a.SessionID, &a.RunID, &a.ToolRunID, &a.ToolName, &a.InputJSON, &a.InputSHA256, &a.Summary, &a.Status, &a.DecidedBy, &a.DecisionNote, &a.CreatedAt, &a.DecidedAt, &a.ExpiresAt)
+		Scan(&a.ID, &a.SessionID, &a.RunID, &a.ToolRunID, &a.ToolName, &a.InputJSON, &a.InputSHA256, &a.Summary, &a.Status, &a.DecidedBy, &a.DecisionNote, &a.CreatedAt, &a.DecidedAt, &a.ExpiresAt, &a.Risk, &a.Rule, &a.DetailJSON)
 	if errors.Is(err, sql.ErrNoRows) {
 		return AgentApproval{}, false, nil
 	}
@@ -851,7 +854,7 @@ func (b *Blackboard) ListAgentApprovals(sessionID string, limit int) ([]AgentApp
 	if limit <= 0 || limit > 500 {
 		limit = 200
 	}
-	rows, err := b.db.Query(`SELECT id, session_id, run_id, tool_run_id, tool_name, input_json, input_sha256, summary, status, decided_by, decision_note, created_at, decided_at, expires_at
+	rows, err := b.db.Query(`SELECT id, session_id, run_id, tool_run_id, tool_name, input_json, input_sha256, summary, status, decided_by, decision_note, created_at, decided_at, expires_at, risk, rule, detail_json
 		FROM agent_approvals WHERE session_id=? ORDER BY created_at ASC, id ASC LIMIT ?`, sessionID, limit)
 	if err != nil {
 		return nil, err
@@ -860,7 +863,7 @@ func (b *Blackboard) ListAgentApprovals(sessionID string, limit int) ([]AgentApp
 	var out []AgentApproval
 	for rows.Next() {
 		var a AgentApproval
-		if err := rows.Scan(&a.ID, &a.SessionID, &a.RunID, &a.ToolRunID, &a.ToolName, &a.InputJSON, &a.InputSHA256, &a.Summary, &a.Status, &a.DecidedBy, &a.DecisionNote, &a.CreatedAt, &a.DecidedAt, &a.ExpiresAt); err != nil {
+		if err := rows.Scan(&a.ID, &a.SessionID, &a.RunID, &a.ToolRunID, &a.ToolName, &a.InputJSON, &a.InputSHA256, &a.Summary, &a.Status, &a.DecidedBy, &a.DecisionNote, &a.CreatedAt, &a.DecidedAt, &a.ExpiresAt, &a.Risk, &a.Rule, &a.DetailJSON); err != nil {
 			return nil, err
 		}
 		out = append(out, a)

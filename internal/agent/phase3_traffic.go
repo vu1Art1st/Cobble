@@ -1,0 +1,681 @@
+package agent
+
+// Core-owned egress proxy and traffic recorder (phase 3, ADR-0036). One local
+// proxy serves every agent session: it enforces the unified network policy,
+// optionally records HTTP/HTTPS exchanges into the core traffic store (only when
+// traffic.enabled=true), and injects a CA so Shell/WebFetch/custom HTTP/MCP
+// HTTP/browser traffic is observable. Portions of the interception approach are
+// adapted from prtseek v2.1.0 traffic/ (AGPL-3.0); see docs/licensing/provenance.md.
+
+import (
+	"bufio"
+	"bytes"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"time"
+
+	"cobble/internal/blackboard"
+)
+
+const (
+	trafficMaxForwardBytes = 32 << 20
+	trafficBodyTextLimit   = 16384
+	trafficPreviewLimit    = 512
+)
+
+// ---- CA ----
+
+type caAuthority struct {
+	cert    *x509.Certificate
+	certDER []byte
+	key     *ecdsa.PrivateKey
+	mu      sync.Mutex
+	leaves  map[string]*tls.Certificate
+}
+
+func loadOrCreateCA(dir string) (*caAuthority, error) {
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return nil, err
+	}
+	certPath := filepath.Join(dir, "ca.crt")
+	keyPath := filepath.Join(dir, "ca.key")
+	if certPEM, err := os.ReadFile(certPath); err == nil {
+		if keyPEM, kerr := os.ReadFile(keyPath); kerr == nil {
+			tlsCert, perr := tls.X509KeyPair(certPEM, keyPEM)
+			if perr == nil {
+				if parsed, err := x509.ParseCertificate(tlsCert.Certificate[0]); err == nil {
+					if key, ok := tlsCert.PrivateKey.(*ecdsa.PrivateKey); ok {
+						return &caAuthority{cert: parsed, certDER: tlsCert.Certificate[0], key: key, leaves: map[string]*tls.Certificate{}}, nil
+					}
+				}
+			}
+		}
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 120))
+	tpl := &x509.Certificate{
+		SerialNumber:          serial,
+		Subject:               pkix.Name{CommonName: "Cobble Agent Traffic CA", Organization: []string{"Cobble CTF Agent"}},
+		NotBefore:             time.Now().Add(-time.Hour),
+		NotAfter:              time.Now().AddDate(10, 0, 0),
+		KeyUsage:              x509.KeyUsageCertSign | x509.KeyUsageCRLSign | x509.KeyUsageDigitalSignature,
+		BasicConstraintsValid: true,
+		IsCA:                  true,
+		MaxPathLen:            0,
+		MaxPathLenZero:        true,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := x509.ParseCertificate(der)
+	if err != nil {
+		return nil, err
+	}
+	keyDER, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		return nil, err
+	}
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
+	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: keyDER})
+	if err := os.WriteFile(certPath, certPEM, 0o644); err != nil {
+		return nil, err
+	}
+	if err := os.WriteFile(keyPath, keyPEM, 0o600); err != nil {
+		return nil, err
+	}
+	return &caAuthority{cert: parsed, certDER: der, key: key, leaves: map[string]*tls.Certificate{}}, nil
+}
+
+func (ca *caAuthority) leaf(host string) (*tls.Certificate, error) {
+	ca.mu.Lock()
+	defer ca.mu.Unlock()
+	if c, ok := ca.leaves[host]; ok {
+		return c, nil
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return nil, err
+	}
+	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 120))
+	tpl := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: host},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().AddDate(0, 0, 7),
+		KeyUsage:     x509.KeyUsageDigitalSignature | x509.KeyUsageKeyEncipherment,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	if ip := net.ParseIP(strings.Trim(host, "[]")); ip != nil {
+		tpl.IPAddresses = []net.IP{ip}
+	} else {
+		tpl.DNSNames = []string{host}
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, ca.cert, &key.PublicKey, ca.key)
+	if err != nil {
+		return nil, err
+	}
+	cert := &tls.Certificate{Certificate: [][]byte{der, ca.certDER}, PrivateKey: key}
+	ca.leaves[host] = cert
+	return cert, nil
+}
+
+// ---- proxy ----
+
+type trafficProxy struct {
+	engine     *Engine
+	dataDir    string
+	ca         *caAuthority
+	caCertPath string
+	caKeyPath  string
+
+	mu         sync.Mutex
+	srv        *http.Server
+	ln         net.Listener
+	addr       string
+	transport  *http.Transport
+	running    atomic.Bool
+	lastErrStr atomic.Value
+}
+
+var nopTrafficProxy = &trafficProxy{}
+
+func newTrafficProxy(e *Engine, dataDir string) *trafficProxy {
+	dir := filepath.Join(dataDir, "traffic")
+	return &trafficProxy{engine: e, dataDir: dir, caCertPath: filepath.Join(dir, "ca.crt"), caKeyPath: filepath.Join(dir, "ca.key")}
+}
+
+func (p *trafficProxy) isRunning() bool { return p != nil && p.running.Load() }
+
+func (p *trafficProxy) listenAddr() string {
+	if p == nil {
+		return ""
+	}
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.addr
+}
+
+func (p *trafficProxy) lastError() string {
+	if p == nil {
+		return ""
+	}
+	if v, ok := p.lastErrStr.Load().(string); ok {
+		return v
+	}
+	return ""
+}
+
+func (p *trafficProxy) sessionURL(sessionID string) string {
+	user := sessionID
+	if user == "" {
+		user = "anonymous"
+	}
+	return "http://" + user + ":cobble@" + p.listenAddr()
+}
+
+func (p *trafficProxy) start() error {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.running.Load() {
+		return nil
+	}
+	ca, err := loadOrCreateCA(p.dataDir)
+	if err != nil {
+		p.lastErrStr.Store("CA generation failed: " + err.Error())
+		return err
+	}
+	p.ca = ca
+	settings := p.engine.broker.trafficSettings()
+	listen := settings.Listen
+	ln, err := net.Listen("tcp", listen)
+	if err != nil && listen != "127.0.0.1:0" {
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+	}
+	if err != nil {
+		p.lastErrStr.Store(err.Error())
+		return err
+	}
+	policy := p.engine.broker.egressPolicy()
+	tr := &http.Transport{
+		DialContext:           policy.DialContext,
+		TLSClientConfig:       &tls.Config{InsecureSkipVerify: true, MinVersion: tls.VersionTLS12}, // intercepting proxy; target trust is not enforced upstream
+		DisableCompression:    true,
+		MaxIdleConns:          32,
+		IdleConnTimeout:       30 * time.Second,
+		TLSHandshakeTimeout:   10 * time.Second,
+		ResponseHeaderTimeout: 0,
+	}
+	p.transport = tr
+	p.addr = ln.Addr().String()
+	p.ln = ln
+	p.srv = &http.Server{Handler: http.HandlerFunc(p.serve), ReadHeaderTimeout: 15 * time.Second}
+	p.running.Store(true)
+	p.lastErrStr.Store("")
+	go func() {
+		_ = p.srv.Serve(ln)
+		p.running.Store(false)
+	}()
+	return nil
+}
+
+func (p *trafficProxy) stop() {
+	if p == nil {
+		return
+	}
+	p.mu.Lock()
+	srv, tr := p.srv, p.transport
+	p.mu.Unlock()
+	if srv != nil {
+		_ = srv.Close()
+	}
+	if tr != nil {
+		tr.CloseIdleConnections()
+	}
+	p.running.Store(false)
+}
+
+func (p *trafficProxy) serve(w http.ResponseWriter, r *http.Request) {
+	sessionID, rootID := p.identify(r)
+	if r.Method == http.MethodConnect {
+		p.handleConnect(w, r, sessionID, rootID)
+		return
+	}
+	p.handleForward(w, r, sessionID, rootID)
+}
+
+func (p *trafficProxy) identify(r *http.Request) (string, string) {
+	auth := r.Header.Get("Proxy-Authorization")
+	user := ""
+	if strings.HasPrefix(strings.ToLower(auth), "basic ") {
+		if decoded, err := base64.StdEncoding.DecodeString(strings.TrimSpace(auth[6:])); err == nil {
+			if idx := bytes.IndexByte(decoded, ':'); idx >= 0 {
+				user = string(decoded[:idx])
+			}
+		}
+	}
+	if user == "anonymous" {
+		user = ""
+	}
+	root := user
+	if user != "" && p.engine != nil && p.engine.board != nil {
+		if sess, ok, err := p.engine.board.GetAgentSession(user); err == nil && ok {
+			if sess.RootSessionID != "" {
+				root = sess.RootSessionID
+			}
+		}
+	}
+	return user, root
+}
+
+func (p *trafficProxy) handleConnect(w http.ResponseWriter, r *http.Request, sessionID, rootID string) {
+	target := r.Host
+	host, _, err := net.SplitHostPort(target)
+	if err != nil {
+		host = target
+	}
+	policy := p.engine.broker.egressPolicy()
+	if err := policy.checkHostLiteral(host); err != nil {
+		http.Error(w, "blocked by Cobble network policy: "+err.Error(), http.StatusForbidden)
+		p.recordBlocked("CONNECT", "https", host, "", err.Error(), sessionID, rootID)
+		return
+	}
+	hj, ok := w.(http.Hijacker)
+	if !ok {
+		http.Error(w, "hijack unsupported", http.StatusInternalServerError)
+		return
+	}
+	conn, _, err := hj.Hijack()
+	if err != nil {
+		return
+	}
+	if _, err := conn.Write([]byte("HTTP/1.1 200 Connection Established\r\n\r\n")); err != nil {
+		_ = conn.Close()
+		return
+	}
+	tlsConn := tls.Server(conn, &tls.Config{
+		MinVersion: tls.VersionTLS12,
+		GetCertificate: func(chi *tls.ClientHelloInfo) (*tls.Certificate, error) {
+			name := chi.ServerName
+			if name == "" {
+				name = host
+			}
+			return p.ca.leaf(name)
+		},
+	})
+	_ = tlsConn.SetDeadline(time.Now().Add(15 * time.Second))
+	if err := tlsConn.Handshake(); err != nil {
+		_ = tlsConn.Close()
+		return
+	}
+	_ = tlsConn.SetDeadline(time.Time{})
+	defer tlsConn.Close()
+	br := bufio.NewReader(tlsConn)
+	for {
+		_ = tlsConn.SetReadDeadline(time.Now().Add(120 * time.Second))
+		req, err := http.ReadRequest(br)
+		if err != nil {
+			return
+		}
+		_ = tlsConn.SetReadDeadline(time.Time{})
+		req.RequestURI = ""
+		if req.URL.Scheme == "" {
+			req.URL.Scheme = "https"
+		}
+		if req.URL.Host == "" {
+			req.URL.Host = target
+		}
+		rw := newConnResponseWriter(req)
+		p.handleForward(rw, req, sessionID, rootID)
+		_ = tlsConn.SetWriteDeadline(time.Now().Add(60 * time.Second))
+		if err := rw.finalize(tlsConn); err != nil {
+			return
+		}
+		_ = tlsConn.SetWriteDeadline(time.Time{})
+		if req.Close {
+			return
+		}
+	}
+}
+
+var hopHeaders = map[string]bool{
+	"Connection": true, "Proxy-Connection": true, "Keep-Alive": true, "Proxy-Authenticate": true,
+	"Proxy-Authorization": true, "Te": true, "Trailer": true, "Transfer-Encoding": true, "Upgrade": true,
+}
+
+func stripHopHeaders(h http.Header) {
+	for _, conn := range h.Values("Connection") {
+		for _, f := range strings.Split(conn, ",") {
+			if name := strings.TrimSpace(f); name != "" {
+				h.Del(name)
+			}
+		}
+	}
+	for k := range hopHeaders {
+		h.Del(k)
+	}
+}
+
+func (p *trafficProxy) handleForward(w http.ResponseWriter, req *http.Request, sessionID, rootID string) {
+	start := time.Now()
+	scheme := req.URL.Scheme
+	if scheme == "" {
+		scheme = "http"
+	}
+	host := req.URL.Host
+	if host == "" {
+		host = req.Host
+	}
+	hostname, port, err := net.SplitHostPort(host)
+	if err != nil {
+		hostname = host
+		if scheme == "https" {
+			port = "443"
+		} else {
+			port = "80"
+		}
+	}
+	policy := p.engine.broker.egressPolicy()
+	if err := policy.checkHostLiteral(hostname); err != nil {
+		http.Error(w, "blocked by Cobble network policy: "+err.Error(), http.StatusForbidden)
+		p.recordBlocked(req.Method, scheme, hostname, port, err.Error(), sessionID, rootID)
+		return
+	}
+	var reqBody []byte
+	if req.Body != nil {
+		reqBody, _ = io.ReadAll(io.LimitReader(req.Body, trafficMaxForwardBytes+1))
+		_ = req.Body.Close()
+	}
+	if len(reqBody) > trafficMaxForwardBytes {
+		reqBody = reqBody[:trafficMaxForwardBytes]
+	}
+	outURL := *req.URL
+	outURL.Scheme = scheme
+	outURL.Host = host
+	outReq, err := http.NewRequestWithContext(req.Context(), req.Method, outURL.String(), bytes.NewReader(reqBody))
+	if err != nil {
+		http.Error(w, "proxy request error: "+err.Error(), http.StatusBadRequest)
+		return
+	}
+	for k, vals := range req.Header {
+		for _, v := range vals {
+			outReq.Header.Add(k, v)
+		}
+	}
+	stripHopHeaders(outReq.Header)
+	outReq.Host = req.Host
+	if outReq.Host == "" {
+		outReq.Host = host
+	}
+	resp, err := p.transport.RoundTrip(outReq)
+	if err != nil {
+		msg := "upstream request failed: " + err.Error()
+		http.Error(w, msg, http.StatusBadGateway)
+		p.recordExchange(req, scheme, hostname, port, reqBody, nil, nil, http.StatusBadGateway, msg, start, sessionID, rootID)
+		return
+	}
+	defer resp.Body.Close()
+	var respBody []byte
+	if req.Method != http.MethodHead {
+		respBody, _ = io.ReadAll(io.LimitReader(resp.Body, trafficMaxForwardBytes+1))
+		if len(respBody) > trafficMaxForwardBytes {
+			respBody = respBody[:trafficMaxForwardBytes]
+		}
+	}
+	p.recordExchange(req, scheme, hostname, port, reqBody, resp, respBody, resp.StatusCode, "", start, sessionID, rootID)
+	for k, vals := range resp.Header {
+		if hopHeaders[http.CanonicalHeaderKey(k)] {
+			continue
+		}
+		for _, v := range vals {
+			w.Header().Add(k, v)
+		}
+	}
+	w.Header().Del("Content-Length")
+	w.Header().Set("Content-Length", strconv.Itoa(len(respBody)))
+	w.WriteHeader(resp.StatusCode)
+	if req.Method != http.MethodHead && len(respBody) > 0 {
+		_, _ = w.Write(respBody)
+	}
+}
+
+func (p *trafficProxy) recordBlocked(method, scheme, host, port, reason, sessionID, rootID string) {
+	settings := p.engine.broker.trafficSettings()
+	if !settings.Enabled {
+		return
+	}
+	entry := blackboard.AgentTrafficEntry{
+		SessionID: sessionID, RootSessionID: rootID, Method: method, Scheme: scheme, Host: host, Port: port,
+		URL: scheme + "://" + host + "/", Status: http.StatusForbidden, Error: reason,
+		ReqHeadersJSON: "{}", RespHeadersJSON: "{}", ContentType: "text/plain", Redacted: true,
+	}
+	_, _ = p.engine.board.InsertAgentTraffic(entry, nil, nil, settings.MaxBodyBytes)
+	p.cleanup(settings)
+}
+
+func (p *trafficProxy) recordExchange(req *http.Request, scheme, hostname, port string, reqBody []byte, resp *http.Response, respBody []byte, status int, errMsg string, start time.Time, sessionID, rootID string) {
+	settings := p.engine.broker.trafficSettings()
+	if !settings.Enabled {
+		return
+	}
+	entry := blackboard.AgentTrafficEntry{
+		SessionID: sessionID, RootSessionID: rootID, Method: req.Method, Scheme: scheme, Host: hostname, Port: port,
+		Path: req.URL.RequestURI(), URL: scheme + "://" + hostname + req.URL.RequestURI(), Status: status,
+		DurationMS: time.Since(start).Milliseconds(), Error: errMsg,
+	}
+	reqHeaders := req.Header.Clone()
+	if reqHeaders == nil {
+		reqHeaders = http.Header{}
+	}
+	respHeaders := http.Header{}
+	contentType := ""
+	if resp != nil {
+		respHeaders = resp.Header.Clone()
+		contentType = resp.Header.Get("Content-Type")
+	}
+	redact := settings.Redact
+	redactedReq := reqBody
+	redactedResp := respBody
+	if redact {
+		redactHeaderSet(reqHeaders, settings.RedactHeaders)
+		redactHeaderSet(respHeaders, settings.RedactHeaders)
+		entry.Redacted = true
+		redactedReq = redactBodyBytes(reqBody, reqHeaders.Get("Content-Type"), redact)
+		redactedResp = redactBodyBytes(respBody, contentType, redact)
+	}
+	if req.URL.RawQuery != "" {
+		entry.Path = redactQuery(entry.Path, redact)
+		entry.URL = redactQuery(entry.URL, redact)
+	}
+	reqJSON, _ := json.Marshal(headersToMap(reqHeaders))
+	respJSON, _ := json.Marshal(headersToMap(respHeaders))
+	entry.ReqHeadersJSON, entry.RespHeadersJSON = string(reqJSON), string(respJSON)
+	entry.ReqBytes, entry.RespBytes = int64(len(reqBody)), int64(len(respBody))
+	entry.ContentType = contentType
+	entry.ReqPreview = truncateText(string(redactedReq), trafficPreviewLimit)
+	entry.RespPreview = truncateText(string(redactedResp), trafficPreviewLimit)
+	if isTextualBody(redactedReq, reqHeaders.Get("Content-Type")) {
+		entry.ReqBodyText = truncateText(string(redactedReq), trafficBodyTextLimit)
+	}
+	if isTextualBody(redactedResp, contentType) {
+		entry.RespBodyText = truncateText(string(redactedResp), trafficBodyTextLimit)
+	}
+	_, _ = p.engine.board.InsertAgentTraffic(entry, redactedReq, redactedResp, settings.MaxBodyBytes)
+	p.cleanup(settings)
+}
+
+func (p *trafficProxy) cleanup(settings TrafficSettings) {
+	_, _, _ = p.engine.board.CleanupAgentTraffic(settings.RetainSeconds, settings.MaxEntries, settings.QuotaBytes)
+}
+
+func headersToMap(h http.Header) map[string][]string {
+	out := make(map[string][]string, len(h))
+	for k, v := range h {
+		out[k] = append([]string(nil), v...)
+	}
+	return out
+}
+
+func redactHeaderSet(h http.Header, names []string) {
+	want := map[string]bool{}
+	for _, n := range names {
+		want[strings.ToLower(strings.TrimSpace(n))] = true
+	}
+	for k := range h {
+		if want[strings.ToLower(k)] {
+			h[k] = []string{"[REDACTED]"}
+		}
+	}
+}
+
+func redactQuery(raw string, redact bool) string {
+	if !redact {
+		return raw
+	}
+	idx := strings.Index(raw, "?")
+	if idx < 0 {
+		return raw
+	}
+	u, err := url.Parse(raw)
+	if err != nil {
+		return raw
+	}
+	q := u.Query()
+	changed := false
+	for k := range q {
+		lk := strings.ToLower(k)
+		if strings.Contains(lk, "token") || strings.Contains(lk, "key") || strings.Contains(lk, "pass") || strings.Contains(lk, "secret") || lk == "auth" {
+			q.Set(k, "[REDACTED]")
+			changed = true
+		}
+	}
+	if !changed {
+		return raw
+	}
+	u.RawQuery = q.Encode()
+	return u.String()
+}
+
+func isTextualBody(body []byte, contentType string) bool {
+	if len(body) == 0 {
+		return false
+	}
+	ct := strings.ToLower(contentType)
+	if strings.Contains(ct, "text/") || strings.Contains(ct, "json") || strings.Contains(ct, "xml") ||
+		strings.Contains(ct, "javascript") || strings.Contains(ct, "x-www-form-urlencoded") {
+		return true
+	}
+	if bytes.IndexByte(body, 0) >= 0 {
+		return false
+	}
+	return true
+}
+
+func redactBodyBytes(body []byte, contentType string, redact bool) []byte {
+	if !redact || !isTextualBody(body, contentType) {
+		return body
+	}
+	return []byte(RedactResearchText(string(body)))
+}
+
+// ---- connResponseWriter ----
+
+type connResponseWriter struct {
+	req      *http.Request
+	header   http.Header
+	status   int
+	body     bytes.Buffer
+	finished bool
+}
+
+func newConnResponseWriter(req *http.Request) *connResponseWriter {
+	return &connResponseWriter{req: req, header: http.Header{}, status: http.StatusOK}
+}
+
+func (w *connResponseWriter) Header() http.Header { return w.header }
+
+func (w *connResponseWriter) WriteHeader(status int) {
+	if w.finished {
+		return
+	}
+	w.status = status
+}
+
+func (w *connResponseWriter) Write(p []byte) (int, error) {
+	return w.body.Write(p)
+}
+
+func (w *connResponseWriter) finalize(conn net.Conn) error {
+	w.finished = true
+	h := w.header.Clone()
+	if h.Get("Content-Length") == "" {
+		h.Set("Content-Length", strconv.Itoa(w.body.Len()))
+	}
+	body := w.body.Bytes()
+	if w.req.Method == http.MethodHead {
+		body = nil
+	}
+	resp := &http.Response{
+		StatusCode: w.status,
+		Status:     fmt.Sprintf("%d %s", w.status, http.StatusText(w.status)),
+		ProtoMajor: 1, ProtoMinor: 1,
+		Header:        h,
+		Body:          io.NopCloser(bytes.NewReader(body)),
+		ContentLength: int64(len(body)),
+		Request:       w.req,
+	}
+	return resp.Write(conn)
+}
+
+// ---- helpers for traffic_* tools ----
+
+func parseTrafficScope(scope, sessionID, rootID string) (string, string, string) {
+	switch strings.ToLower(strings.TrimSpace(scope)) {
+	case "", "session":
+		return "session", sessionID, rootID
+	case "root":
+		return "root", sessionID, rootID
+	case "global":
+		return "global", sessionID, rootID
+	default:
+		return "", sessionID, rootID
+	}
+}
+
+func trafficSHA(body []byte) string {
+	if len(body) == 0 {
+		return ""
+	}
+	sum := sha256.Sum256(body)
+	return hex.EncodeToString(sum[:])
+}
+
+var errTrafficProxyStopped = errors.New("traffic proxy is not running")
+
+// ensure imports stay referenced.
+var _ = pem.EncodeToMemory

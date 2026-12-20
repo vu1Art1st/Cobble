@@ -25,6 +25,18 @@ type ToolCall struct {
 	ToolName  string
 	Input     json.RawMessage
 	Workdir   string
+	// OperatorApproved marks an operator-initiated test run from the tools
+	// management API: the human pressing "test" is the approver, but the call
+	// still goes through policy, role checks, the safety floor, ToolRun, audit
+	// and evidence like any other call.
+	OperatorApproved bool
+	// CustomSpec lets the management API test an unsaved custom tool through
+	// the same policy/executor path without persisting it.
+	CustomSpec *blackboard.AgentCustomTool
+	// TestRun marks an operator-initiated tool test: ToolRun/artifact/evidence
+	// and audit are still written, but no research t... observation is created so
+	// a test can never be cited as solving evidence.
+	TestRun bool
 }
 
 // ToolOutcome is the broker's normalized result.
@@ -64,7 +76,8 @@ func (b *ToolBroker) sessionDir(sessionID string) string {
 
 // Execute runs one tool through the governance pipeline.
 func (b *ToolBroker) Execute(ctx context.Context, call ToolCall) (ToolOutcome, error) {
-	if _, ok, err := b.board.GetAgentSession(call.SessionID); err != nil {
+	sess, ok, err := b.board.GetAgentSession(call.SessionID)
+	if err != nil {
 		return ToolOutcome{}, err
 	} else if !ok {
 		return ToolOutcome{}, fmt.Errorf("agent: unknown session %s", call.SessionID)
@@ -101,7 +114,8 @@ func (b *ToolBroker) Execute(ctx context.Context, call ToolCall) (ToolOutcome, e
 		}
 	}
 
-	policy, approvalRequired, denyReason := b.policy(call)
+	decision := b.policy(ctx, call, sess)
+	policy, approvalRequired, denyReason := decision.Policy, decision.Approval, decision.Deny
 	if denyReason == "" && b.engine != nil {
 		if ar := b.engine.activeRunByRunID(call.RunID); ar != nil && ar.research != nil {
 			if block := ar.research.preToolBlock(call.ToolName, call.Input); block != "" {
@@ -137,7 +151,8 @@ func (b *ToolBroker) Execute(ctx context.Context, call ToolCall) (ToolOutcome, e
 	}
 	b.event(call, "tool.requested", map[string]any{
 		"tool_run_id": run.ID, "tool_use_id": call.ToolUseID, "tool_name": call.ToolName,
-		"input": json.RawMessage(call.Input), "policy": policy,
+		"input": redactJSONInput(call.Input), "policy": policy, "risk": decision.Risk,
+		"rule": decision.Rule, "source": decision.Source, "judge": decision.Judge,
 		"approval_required": approvalRequired && denyReason == "",
 	})
 	if denyReason != "" {
@@ -146,7 +161,7 @@ func (b *ToolBroker) Execute(ctx context.Context, call ToolCall) (ToolOutcome, e
 	}
 
 	if approvalRequired {
-		approval, err := b.createApproval(call, run)
+		approval, err := b.createApproval(ctx, call, run, decision)
 		if err != nil {
 			return ToolOutcome{}, err
 		}
@@ -155,10 +170,13 @@ func (b *ToolBroker) Execute(ctx context.Context, call ToolCall) (ToolOutcome, e
 		if err := b.board.UpdateAgentToolRun(run); err != nil {
 			return ToolOutcome{}, err
 		}
+		var detail any = map[string]any{}
+		_ = json.Unmarshal([]byte(approval.DetailJSON), &detail)
 		b.event(call, "approval.requested", map[string]any{
 			"approval_id": approval.ID, "tool_run_id": run.ID, "tool_use_id": call.ToolUseID,
-			"tool_name": call.ToolName, "input": json.RawMessage(call.Input),
+			"tool_name": call.ToolName, "input": redactJSONInput(call.Input),
 			"summary": approval.Summary, "input_sha256": approval.InputSHA256,
+			"risk": approval.Risk, "rule": approval.Rule, "detail": detail,
 			"expires_at": approval.ExpiresAt,
 		})
 		approved, err := b.waitForApproval(ctx, approval.ID)
@@ -200,6 +218,9 @@ func (b *ToolBroker) Execute(ctx context.Context, call ToolCall) (ToolOutcome, e
 	final, err := b.finalize(ctx, call, run, outcome, nil)
 	if err != nil {
 		return final, err
+	}
+	if call.TestRun {
+		return final, nil
 	}
 	return b.observeResearch(call, final), nil
 }
@@ -257,57 +278,43 @@ func (b *ToolBroker) executeTool(ctx context.Context, call ToolCall, run blackbo
 		return b.engine.executeResearchTool(ctx, call, run)
 	case "delegate_agent", "delegate_agents", "wait_agents", "cancel_agent":
 		return b.engine.executeDelegationTool(ctx, call, run)
+	case "traffic_search", "traffic_get", "traffic_blob":
+		return b.executeTrafficTool(ctx, call, run)
+	case "Skill":
+		return b.executeSkillTool(ctx, call, run)
+	case "tool_search":
+		return b.executeToolSearch(ctx, call, run)
+	case "web_search":
+		return b.executeWebSearch(ctx, call, run)
+	case "browser":
+		return b.executeBrowser(ctx, call, run)
+	case "shell_open", "shell_send", "shell_read", "shell_close", "shell_list":
+		return b.executePTYTool(ctx, call, run)
+	case "mcp_discover":
+		return b.executeMCPDiscover(ctx, call, run)
 	default:
-		return ToolOutcome{Output: "denied: tool " + call.ToolName + " is not enabled in phase 1", IsError: true, ExitCode: -1, Status: "denied"}, nil
+		if isWorkerToolName(call.ToolName) {
+			return b.executeWorkerTool(ctx, call, run)
+		}
+		if strings.HasPrefix(call.ToolName, "custom__") {
+			return b.executeCustomTool(ctx, call, run)
+		}
+		if strings.HasPrefix(call.ToolName, "mcp__") {
+			return b.executeMCPTool(ctx, call, run)
+		}
+		if isDeviceTool(call.ToolName) {
+			return b.executeDeviceTool(ctx, call, run)
+		}
+		return ToolOutcome{Output: "denied: tool " + call.ToolName + " is not governed/enabled", IsError: true, ExitCode: -1, Status: "denied"}, nil
 	}
 }
 
-func (b *ToolBroker) policy(call ToolCall) (name string, approval bool, deny string) {
-	switch call.ToolName {
-	case "Read", "LS", "Glob", "Grep", "WebFetch", "research_record", "research_recall", "research_experiment",
-		"research_status", "report_outcome", "delegate_agent", "delegate_agents", "wait_agents", "cancel_agent":
-		return "allow", false, ""
-	case "Write", "Edit", "MultiEdit":
-		return "allow_workspace_write", false, ""
-	case "Shell":
-		var in struct {
-			Command string `json:"command"`
-		}
-		_ = json.Unmarshal(call.Input, &in)
-		for _, re := range dangerousShellPatterns {
-			if re.MatchString(in.Command) {
-				return "deny_dangerous", false, "denied by Cobble safety floor: command appears irreversibly destructive"
-			}
-		}
-		if b.cfg.AutoApproveShell {
-			return "allow_shell_auto", false, ""
-		}
-		return "approval_shell", true, ""
-	default:
-		return "deny_unknown_tool", false, "denied: tool " + call.ToolName + " is not governed/enabled"
-	}
-}
-
-func (b *ToolBroker) createApproval(call ToolCall, run blackboard.AgentToolRun) (blackboard.AgentApproval, error) {
+func (b *ToolBroker) createApproval(ctx context.Context, call ToolCall, run blackboard.AgentToolRun, dec policyDecision) (blackboard.AgentApproval, error) {
 	sum := sha256.Sum256(call.Input)
-	summary := ""
-	switch call.ToolName {
-	case "Shell":
-		var in struct {
-			Command string `json:"command"`
-		}
-		_ = json.Unmarshal(call.Input, &in)
-		summary = "执行 Shell 命令: " + in.Command
-	default:
-		summary = "执行工具 " + call.ToolName
-	}
-	if len(summary) > 240 {
-		summary = summary[:240] + "…"
-	}
-	ttl := b.cfg.ApprovalTimeout
-	if ttl <= 0 {
-		ttl = 10 * time.Minute
-	}
+	risk := b.classifyTool(call)
+	detail, summary := b.buildApprovalDetail(call, dec, risk)
+	detailJSON, _ := json.Marshal(detail)
+	ttl := b.approvalTimeout(dec)
 	a := blackboard.AgentApproval{
 		ID:          newID("ap"),
 		SessionID:   call.SessionID,
@@ -320,10 +327,17 @@ func (b *ToolBroker) createApproval(call ToolCall, run blackboard.AgentToolRun) 
 		Status:      "pending",
 		CreatedAt:   time.Now().Unix(),
 		ExpiresAt:   time.Now().Add(ttl).Unix(),
+		Risk:        dec.Risk,
+		Rule:        dec.Rule,
+		DetailJSON:  string(detailJSON),
 	}
 	if err := b.board.CreateAgentApproval(a); err != nil {
 		return blackboard.AgentApproval{}, err
 	}
+	_ = b.board.AppendAgentAudit(call.SessionID, "toolbroker", "approval.requested", a.ID, mustJSON(map[string]any{
+		"tool": call.ToolName, "risk": dec.Risk, "rule": dec.Rule, "input_sha256": a.InputSHA256,
+		"detail": detail,
+	}))
 	return a, nil
 }
 

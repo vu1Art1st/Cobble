@@ -261,5 +261,6 @@ func BuildTools(broker *ToolBroker, sessionID, runID, turnID, leaseID, roleKey s
 		"Stop one direct child task and its descendants; then use wait_agents to collect the final state.",
 		"Only a direct child of this session may be cancelled.",
 		obj(map[string]any{"id": map[string]any{"type": "string"}}, "id"), false))
+	tools = appendPhase3Tools(tools, broker, sessionID, runID, turnID, leaseID, roleKey)
 	return tools
 }

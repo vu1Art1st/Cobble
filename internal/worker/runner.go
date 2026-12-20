@@ -28,6 +28,11 @@ type Options struct {
 	CPULimitSec    int64         // RLIMIT_CPU for the worker process tree
 	Timeout        time.Duration // wall-clock timeout
 	MaxOutputBytes int64         // captured stdout/stderr cap per stream
+	// Dir is the working directory for the worker process; empty inherits the
+	// current directory. Env, when non-nil, replaces the process environment
+	// (used by agent tools to pass a sanitized environment and session dirs).
+	Dir string
+	Env []string
 }
 
 // RunResult is the outcome of one worker execution.
@@ -84,6 +89,12 @@ func Run(ctx context.Context, o Options, intent blackboard.Intent) RunResult {
 		"--", o.Interpreter, o.Script,
 	)
 	cmd.Stdin = bytes.NewReader(append(req, '\n'))
+	if o.Dir != "" {
+		cmd.Dir = o.Dir
+	}
+	if o.Env != nil {
+		cmd.Env = o.Env
+	}
 	outputCap := o.MaxOutputBytes
 	if outputCap <= 0 {
 		outputCap = defaultMaxOutputBytes

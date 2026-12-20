@@ -629,6 +629,7 @@ func runAgentServer(logger *slog.Logger, bb *blackboard.Blackboard, workdir, add
 	if err != nil {
 		return err
 	}
+	defer engine.Close()
 	handler := agent.NewServer(engine).Handler()
 	srv := &http.Server{Addr: addr, Handler: handler, ReadHeaderTimeout: 10 * time.Second}
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

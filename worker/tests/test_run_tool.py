@@ -97,6 +97,74 @@ class ToolContractTests(unittest.TestCase):
         self.assertEqual(len(stdout), 128)
         self.assertEqual(len(stderr), 128)
 
+    def test_curl_returns_body_and_disables_redirects(self):
+        argv = run_tool._argv_curl({"url": "http://127.0.0.1:1/x", "method": "GET"})
+        self.assertIn("-i", argv)
+        self.assertNotIn("-o", argv)
+        self.assertNotIn("/dev/null", argv)
+        self.assertIn("--max-redirs", argv)
+        self.assertEqual(argv[argv.index("--max-redirs") + 1], "0")
+        self.assertEqual(argv[-1], "http://127.0.0.1:1/x")
+        post = run_tool._argv_curl({"url": "http://127.0.0.1:1/x", "method": "POST", "data": "a=1"})
+        self.assertIn("POST", post)
+        self.assertIn("--data-binary", post)
+
+    def test_python_script_timeout_matches_manifest_and_override(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            workdir = Path(tmp)
+            old_workdir = os.environ.get("COBBLE_WORKDIR")
+            os.environ["COBBLE_WORKDIR"] = str(workdir)
+            original = run_tool._run_capture
+            seen = {}
+
+            def fake_capture(argv, timeout_s, max_bytes, **kwargs):
+                seen["timeout_s"] = timeout_s
+                return 0, b"ok", b"", False, False, False
+
+            run_tool._run_capture = fake_capture
+            tool = {
+                "name": "python_script", "command": [sys.executable],
+                "timeout_s": 300, "max_memory_mb": 200, "max_output_bytes": 4096,
+            }
+            try:
+                run_tool._run_python_script({"code": "print(1)"}, tool, "t-default")
+                self.assertEqual(seen["timeout_s"], 300)
+                run_tool._run_python_script({"code": "print(1)", "timeout_s": 5}, tool, "t-small")
+                self.assertEqual(seen["timeout_s"], 5)
+                run_tool._run_python_script({"code": "print(1)", "timeout_s": 9999}, tool, "t-large")
+                self.assertEqual(seen["timeout_s"], 300)
+            finally:
+                run_tool._run_capture = original
+                if old_workdir is None:
+                    os.environ.pop("COBBLE_WORKDIR", None)
+                else:
+                    os.environ["COBBLE_WORKDIR"] = old_workdir
+
+    def test_worker_write_root_confines_extraction_destinations(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            session = Path(tmp)
+            (session / "workspace").mkdir()
+            (session / "uploads").mkdir()
+            old_workdir = os.environ.get("COBBLE_WORKDIR")
+            old_write = os.environ.get("COBBLE_WRITE_ROOT")
+            os.environ["COBBLE_WORKDIR"] = str(session)
+            os.environ["COBBLE_WRITE_ROOT"] = str(session / "workspace")
+            try:
+                self.assertTrue(str(run_tool._safe_write_path("workspace/out.txt")).startswith(str((session / "workspace").resolve())))
+                with self.assertRaisesRegex(ValueError, "escapes workspace"):
+                    run_tool._safe_write_path("uploads/evil.txt")
+                with self.assertRaisesRegex(ValueError, "escapes workspace"):
+                    run_tool._safe_write_path("../outside.txt")
+                # Reads remain allowed inside the workdir (uploads + workspace).
+                self.assertTrue(str(run_tool._safe_path("uploads/read-me.txt")).startswith(str((session / "uploads").resolve())))
+            finally:
+                for key, value in (("COBBLE_WORKDIR", old_workdir), ("COBBLE_WRITE_ROOT", old_write)):
+                    if value is None:
+                        os.environ.pop(key, None)
+                    else:
+                        os.environ[key] = value
+
 
 if __name__ == "__main__":
+
     unittest.main()

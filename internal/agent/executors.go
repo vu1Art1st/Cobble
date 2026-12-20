@@ -566,6 +566,17 @@ func (l *limitedBuffer) Write(p []byte) (int, error) {
 func (l *limitedBuffer) String() string { return string(l.buf) }
 
 func shellEnv(cfg Config, sessionDir string) []string {
+	return shellEnvWith(cfg, sessionDir, cfg.Proxy, cfg.CACert)
+}
+
+// shellEnvFor resolves the effective proxy/CA (core egress/traffic proxy when
+// running) for one agent session.
+func (b *ToolBroker) shellEnvFor(sessionID, sessionDir string) []string {
+	proxy, ca := b.effectiveProxyCA(sessionID)
+	return shellEnvWith(b.cfg, sessionDir, proxy, ca)
+}
+
+func shellEnvWith(cfg Config, sessionDir, proxy, caCert string) []string {
 	keep := map[string]bool{"PATH": true, "LANG": true, "LC_ALL": true, "TERM": true, "USER": true, "LOGNAME": true, "SHELL": true}
 	envMap := map[string]string{}
 	for _, entry := range os.Environ() {
@@ -592,18 +603,20 @@ func shellEnv(cfg Config, sessionDir string) []string {
 	envMap["TMPDIR"] = tmp
 	envMap["COBBLE_SESSION_DIR"] = sessionDir
 	envMap["COBBLE_WORKSPACE"] = filepath.Join(sessionDir, "workspace")
-	if cfg.Proxy != "" {
-		envMap["HTTP_PROXY"] = cfg.Proxy
-		envMap["HTTPS_PROXY"] = cfg.Proxy
-		envMap["http_proxy"] = cfg.Proxy
-		envMap["https_proxy"] = cfg.Proxy
-		envMap["NO_PROXY"] = "127.0.0.1,localhost"
+	if proxy != "" {
+		envMap["HTTP_PROXY"] = proxy
+		envMap["HTTPS_PROXY"] = proxy
+		envMap["http_proxy"] = proxy
+		envMap["https_proxy"] = proxy
+		envMap["ALL_PROXY"] = proxy
+		envMap["all_proxy"] = proxy
 	}
-	if cfg.CACert != "" {
-		envMap["SSL_CERT_FILE"] = cfg.CACert
-		envMap["REQUESTS_CA_BUNDLE"] = cfg.CACert
-		envMap["CURL_CA_BUNDLE"] = cfg.CACert
-		envMap["NODE_EXTRA_CA_CERTS"] = cfg.CACert
+	if caCert != "" {
+		envMap["SSL_CERT_FILE"] = caCert
+		envMap["REQUESTS_CA_BUNDLE"] = caCert
+		envMap["CURL_CA_BUNDLE"] = caCert
+		envMap["NODE_EXTRA_CA_CERTS"] = caCert
+		envMap["GIT_SSL_CAINFO"] = caCert
 	}
 	keys := make([]string, 0, len(envMap))
 	for k := range envMap {
@@ -664,7 +677,7 @@ func (b *ToolBroker) executeShell(ctx context.Context, call ToolCall, sessionDir
 	prefix := fmt.Sprintf("ulimit -t %d 2>/dev/null; ulimit -v %d 2>/dev/null; exec bash -c \"$1\"", cpu, memKB)
 	cmd := exec.CommandContext(actx, "bash", "-c", prefix, "_", command)
 	cmd.Dir = workdir
-	cmd.Env = shellEnv(b.cfg, sessionDir)
+	cmd.Env = b.shellEnvFor(call.SessionID, sessionDir)
 	outBuf := &limitedBuffer{limit: 64 * 1024}
 	errBuf := &limitedBuffer{limit: 64 * 1024}
 	cmd.Stdout = outBuf

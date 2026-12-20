@@ -11,6 +11,7 @@ import (
 	"os/exec"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 )
 
@@ -68,6 +69,7 @@ type Tool struct {
 	Name        string          `json:"name"`
 	Description string          `json:"description,omitempty"`
 	InputSchema json.RawMessage `json:"inputSchema,omitempty"`
+	Annotations json.RawMessage `json:"annotations,omitempty"`
 }
 
 // ContentBlock is one entry of a tool call result.
@@ -95,15 +97,26 @@ type Client struct {
 	timeout time.Duration
 }
 
-// Start launches an MCP server command.
-func Start(ctx context.Context, command []string, timeout time.Duration) (*Client, error) {
-	if len(command) == 0 || command[0] == "" {
+// LaunchOptions configure a stdio MCP server process.
+type LaunchOptions struct {
+	Command []string
+	Env     []string // nil inherits the current environment
+	Dir     string
+	Timeout time.Duration
+}
+
+// StartConfigured launches an MCP server command with an explicit sanitized
+// environment/working directory. The child runs in its own process group so
+// Close/context cancellation can kill it and any children it spawned.
+func StartConfigured(ctx context.Context, opts LaunchOptions) (*Client, error) {
+	if len(opts.Command) == 0 || opts.Command[0] == "" {
 		return nil, fmt.Errorf("%w: empty command", ErrUnreachable)
 	}
+	timeout := opts.Timeout
 	if timeout <= 0 {
 		timeout = 10 * time.Second
 	}
-	cmd := exec.CommandContext(ctx, command[0], command[1:]...)
+	cmd := exec.CommandContext(ctx, opts.Command[0], opts.Command[1:]...)
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
@@ -113,12 +126,24 @@ func Start(ctx context.Context, command []string, timeout time.Duration) (*Clien
 		return nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
 	}
 	cmd.Stderr = io.Discard
+	if opts.Env != nil {
+		cmd.Env = opts.Env
+	}
+	if opts.Dir != "" {
+		cmd.Dir = opts.Dir
+	}
+	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	if err := cmd.Start(); err != nil {
 		return nil, fmt.Errorf("%w: %v", ErrUnreachable, err)
 	}
 	sc := bufio.NewScanner(stdout)
 	sc.Buffer(make([]byte, 0, 64*1024), MaxResponseBytes)
 	return &Client{cmd: cmd, stdin: stdin, scanner: sc, timeout: timeout}, nil
+}
+
+// Start launches an MCP server command.
+func Start(ctx context.Context, command []string, timeout time.Duration) (*Client, error) {
+	return StartConfigured(ctx, LaunchOptions{Command: command, Timeout: timeout})
 }
 
 // Close terminates the server process.
@@ -128,6 +153,8 @@ func (c *Client) Close() error {
 	}
 	_ = c.stdin.Close()
 	if c.cmd != nil && c.cmd.Process != nil {
+		// Kill the whole process group so MCP server children cannot linger.
+		_ = syscall.Kill(-c.cmd.Process.Pid, syscall.SIGKILL)
 		_ = c.cmd.Process.Kill()
 		_ = c.cmd.Wait()
 	}

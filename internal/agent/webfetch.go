@@ -30,11 +30,11 @@ const (
 // blockedHostnames are cloud metadata / local names that must never be fetched
 // from an agent tool unless the test-only loopback switch is enabled.
 var blockedHostnames = map[string]bool{
-	"metadata":                   true,
-	"metadata.google.internal":   true,
-	"instance-data":              true,
-	"localhost.localdomain":      true,
-	"kubernetes.default.svc":     true,
+	"metadata":                 true,
+	"metadata.google.internal": true,
+	"instance-data":            true,
+	"localhost.localdomain":    true,
+	"kubernetes.default.svc":   true,
 }
 
 func validateFetchURL(raw string, allowLocal bool) (*url.URL, error) {
@@ -167,33 +167,39 @@ func (b *ToolBroker) executeWebFetch(ctx context.Context, call ToolCall, session
 		return ToolOutcome{Output: msg, IsError: true, ExitCode: -1}, nil
 	}
 	var in struct {
-		URL     string `json:"url"`
-		TimeoutMS int  `json:"timeout_ms"`
+		URL       string `json:"url"`
+		TimeoutMS int    `json:"timeout_ms"`
 	}
 	if err := json.Unmarshal(call.Input, &in); err != nil {
 		return fail("invalid WebFetch input: " + err.Error())
 	}
-	u, err := validateFetchURL(in.URL, b.cfg.AllowLocalFetch)
+	u, err := validateFetchURL(in.URL, b.egressPolicy().allowsLocal(hostOfURL(in.URL)))
 	if err != nil {
 		return fail("blocked: " + err.Error())
 	}
-	client, err := b.fetchClient()
-	if err != nil {
-		return fail("fetch client error: " + err.Error())
+	policy := b.egressPolicy()
+	if err := policy.CheckURL(u); err != nil {
+		return fail("blocked: " + err.Error())
 	}
+	fetchTimeout := 25 * time.Second
 	if in.TimeoutMS > 0 {
 		t := time.Duration(in.TimeoutMS) * time.Millisecond
 		if t > 60*time.Second {
 			t = 60 * time.Second
 		}
-		client.Timeout = t
+		fetchTimeout = t
 	}
+	client, err := b.governedHTTPClient(call.SessionID, fetchTimeout, b.cfg.CACert)
+	if err != nil {
+		return fail("fetch client error: " + err.Error())
+	}
+	client.Timeout = fetchTimeout
 	var chain []string
 	client.CheckRedirect = func(req *http.Request, via []*http.Request) error {
 		if len(via) >= maxFetchRedirects {
 			return fmt.Errorf("too many redirects (max %d)", maxFetchRedirects)
 		}
-		if _, err := validateFetchURL(req.URL.String(), b.cfg.AllowLocalFetch); err != nil {
+		if err := policy.CheckURL(req.URL); err != nil {
 			return fmt.Errorf("redirect blocked: %w", err)
 		}
 		chain = append(chain, req.URL.String())

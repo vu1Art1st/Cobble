@@ -89,6 +89,7 @@ type ResearchMemoryEntry struct {
 type ResearchToolEvidence struct {
 	ID           string `json:"id"`
 	Tool         string `json:"tool"`
+	Kind         string `json:"kind,omitempty"`
 	IsError      bool   `json:"is_error"`
 	CreatedAt    string `json:"created_at"`
 	Summary      string `json:"summary"`
@@ -756,7 +757,7 @@ func (m *ResearchMemory) ObserveToolRecord(ctx context.Context, name string, inp
 		_ = os.Remove(p)
 		return "", errors.New("cannot persist research evidence")
 	}
-	ev := ResearchToolEvidence{ID: id, Tool: name, IsError: isError, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Summary: researchClip(strings.Join(strings.Fields(cleanResult), " "), 600), Path: rel, SHA256: researchHash(b), ResultSHA256: researchHash([]byte(cleanResult)), Bytes: int64(len(b)), Truncated: payload.Truncated, ToolRunID: meta.ToolRunID, EvidenceID: meta.EvidenceID, ArtifactID: meta.ArtifactID}
+	ev := ResearchToolEvidence{ID: id, Tool: name, Kind: researchEvidenceKind(name), IsError: isError, CreatedAt: time.Now().UTC().Format(time.RFC3339Nano), Summary: researchClip(strings.Join(strings.Fields(cleanResult), " "), 600), Path: rel, SHA256: researchHash(b), ResultSHA256: researchHash([]byte(cleanResult)), Bytes: int64(len(b)), Truncated: payload.Truncated, ToolRunID: meta.ToolRunID, EvidenceID: meta.EvidenceID, ArtifactID: meta.ArtifactID}
 	s.Observations = append(s.Observations, ev)
 	s.Revision++
 	s.UpdatedAt = ev.CreatedAt

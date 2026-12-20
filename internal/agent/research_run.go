@@ -318,10 +318,48 @@ func researchOrDelegationTool(name string) bool {
 		return true
 	}
 	switch name {
-	case "report_outcome", "wait_agents", "cancel_agent":
+	case "report_outcome", "wait_agents", "cancel_agent",
+		// Phase 3 control/discovery/management tools never count as success
+		// evidence and do not create t... observations.
+		"Skill", "tool_search", "mcp_discover",
+		"shell_read", "shell_list", "shell_close":
 		return true
 	}
 	return false
+}
+
+// researchEvidenceKind maps a real tool to the evidence kind recorded in the
+// research observation (traffic/browser/mcp/custom/worker/pty/websearch).
+func researchEvidenceKind(name string) string {
+	switch {
+	case strings.HasPrefix(name, "traffic_"):
+		return "traffic"
+	case strings.HasPrefix(name, "mcp__"), name == "mcp_discover":
+		return "mcp"
+	case strings.HasPrefix(name, "custom__"):
+		return "custom"
+	case strings.HasPrefix(name, "shell_"):
+		return "pty"
+	case name == "browser":
+		return "browser"
+	case name == "web_search":
+		return "websearch"
+	case name == "Shell":
+		return "shell"
+	case name == "WebFetch":
+		return "webfetch"
+	case isWorkerToolName(name):
+		return "worker"
+	case isDeviceTool(name):
+		return "device"
+	case name == "Skill":
+		return "skill"
+	}
+	if strings.HasPrefix(name, "Read") || strings.HasPrefix(name, "Write") || name == "Edit" || name == "MultiEdit" ||
+		name == "LS" || name == "Glob" || name == "Grep" {
+		return "file"
+	}
+	return ""
 }
 
 func researchFingerprint(name string, input []byte) string {
@@ -340,7 +378,8 @@ func researchPollingTool(name string) bool {
 	n := strings.ToLower(name)
 	switch n {
 	case "sleep", "taskoutput", "monitor", "status", "get_status", "wait_agents", "wait", "cancel_agent",
-		"delegate_agent", "delegate_agents", "report_outcome":
+		"delegate_agent", "delegate_agents", "report_outcome",
+		"skill", "tool_search", "mcp_discover", "shell_read", "shell_list", "shell_close":
 		return true
 	}
 	return strings.HasPrefix(n, "research_")

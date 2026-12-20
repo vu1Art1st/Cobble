@@ -119,14 +119,19 @@ func (s *Server) routes() {
 	m.HandleFunc("GET /api/v1/agent/sessions/{id}/research", s.handleGetResearch)
 	m.HandleFunc("GET /api/v1/agent/sessions/{id}/audit", s.handleAudit)
 	m.HandleFunc("GET /api/v1/agent/audit/verify", s.handleAuditVerify)
+	s.phase3Routes()
 }
 
 func (s *Server) handleHealth(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
-		"status": "ok", "service": "cobble-core", "agent_runtime": "norma-v0.4.3",
-		"tools": []string{"Read", "Write", "Edit", "MultiEdit", "LS", "Glob", "Grep", "Shell", "WebFetch",
+		"status": "ok", "service": "cobble-core", "agent_runtime": "norma-v0.4.3", "schema_version": "19",
+		"tools": append([]string{"Read", "Write", "Edit", "MultiEdit", "LS", "Glob", "Grep", "Shell", "WebFetch",
 			"research_record", "research_recall", "research_experiment", "research_status", "report_outcome",
-			"delegate_agent", "delegate_agents", "wait_agents", "cancel_agent"},
+			"delegate_agent", "delegate_agents", "wait_agents", "cancel_agent",
+			"traffic_search", "traffic_get", "traffic_blob", "web_search", "Skill", "tool_search", "mcp_discover",
+			"browser", "shell_open", "shell_send", "shell_read", "shell_close", "shell_list"},
+			workerToolNamesSorted()...),
+		"proxy": s.engine.proxyStatus(),
 	})
 }
 
@@ -543,11 +548,16 @@ func (s *Server) handleGetToolRun(w http.ResponseWriter, r *http.Request) {
 
 func approvalResponse(a blackboard.AgentApproval) map[string]any {
 	var input any = map[string]any{}
-	_ = json.Unmarshal([]byte(a.InputJSON), &input)
+	_ = json.Unmarshal([]byte(redactJSONInput(json.RawMessage(a.InputJSON))), &input)
+	var detail any = map[string]any{}
+	if strings.TrimSpace(a.DetailJSON) != "" {
+		_ = json.Unmarshal([]byte(a.DetailJSON), &detail)
+	}
 	return map[string]any{
 		"id": a.ID, "session_id": a.SessionID, "run_id": a.RunID, "tool_run_id": a.ToolRunID,
 		"tool_name": a.ToolName, "input": input, "input_sha256": a.InputSHA256, "summary": a.Summary,
 		"status": a.Status, "decided_by": a.DecidedBy, "decision_note": a.DecisionNote,
+		"risk": a.Risk, "rule": a.Rule, "detail": detail,
 		"created_at": a.CreatedAt, "decided_at": a.DecidedAt, "expires_at": a.ExpiresAt,
 	}
 }
