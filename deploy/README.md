@@ -86,11 +86,28 @@ tar -czf "var/backup/<stamp>/files.tgz" var/data/sessions var/data/workspace var
 
 ## 6. 发布包与自检
 
-- 发布包：`scripts/package_release.sh`（需要已安装离线工具链 `tools/bin` 与 `tools/opt/static-cli`；产出 `dist/Cobble-<rev>-linux-<arch>.tar.gz` 与 `.sha256`）。
-- 发布前禁止提交 `var/`、`bin/`、`control-plane/data/`、`*.db`、`cobble.env`、`cookies.json`、`node_modules/`、
-  `tools/python` 等运行期/大件资产；`package_release.sh` 会校验并拒绝 `task/` 等。
+- **全量工作台发布包**：`scripts/package_release.sh`（需要已安装离线工具链 `tools/bin` 与 `tools/opt/static-cli`；产出
+  `dist/Cobble-<rev>-linux-<arch>.tar.gz` 与同目录 `.sha256`）。包内包含 core/Contest Auto、worker 22 工具链、
+  `control-plane/`（BFF 源码/配置/迁移/`uv.lock`/测试）与 `frontend/`（源码 + 预构建 `frontend/dist/`）；
+  **不包含** `control-plane/.venv`、`control-plane/data/`、`frontend/node_modules/`、`var/`、`cobble.env`、cookies、
+  数据库、第三方素材；`package_release.sh` 会校验 manifest 并拒绝这些运行期/依赖/密钥状态；提示词资料
+  `docs/prtseek-replication/prompts/phase-{3,4,5}.md`（未跟踪的内部文件）不进入发布包，保证包内容与提交可对应。
+- 解包后直接运行：`./start.sh build && ./start.sh check && ./start.sh workbench --no-build`。控制面通过
+  `uv run --locked --no-dev cobble-api` 启动（需安装 `uv` 与 Python 3.14；首次会创建 `control-plane/.venv` 并从
+  PyPI/配置镜像装锁定依赖，需网络或 uv 缓存；也可提前在 `control-plane/` 执行 `uv sync --locked --no-dev`）。
+  前端已含预构建 `dist/`；若要改前端再执行 `cd frontend && pnpm install && pnpm run build`。core Agent/Contest Auto
+  不依赖 `uv`/node，仍可单独运行；`./start.sh check` 现在在工作台前置缺失时返回非 0（不再把缺失当通过）。
+- 发布脚本验证（从解包产物实际运行）：core 构建、`tools/cobble-toolcheck`、mock 平台连通与 `./start.sh check`、
+  worker 测试、**全量工作台**（`start.sh workbench --no-build` → `/api/v1/health`、页面 HTTP 200、未认证
+  `/api/v1/agent/*` 401、`/api/v1/auth/status` 可读、`start.sh stop` 清理）。
+- 构建提交/哈希：发布归档名含 `git rev-parse --short=12 HEAD`；由**最终提交**构建后 `sha256` 写入同目录
+  `.sha256`（发布附件，不写入 Git，避免产生构建后 docs-only 提交导致 hash 与 HEAD 再次失配）；本文件/发布说明
+  不内嵌固定 hash，以 `dist/Cobble-<rev>-linux-<arch>.tar.gz.sha256` 为准。
+- 发布前禁止提交 `var/`、`bin/`、`frontend/dist/`、`control-plane/data/`、`*.db`、`cobble.env`、`cookies.json`、
+  `node_modules/`、`tools/python` 等运行期/大件资产；`package_release.sh` 会校验并拒绝 `task/` 等。
 - 源码与许可：`LICENSE`（AGPL-3.0）、`NOTICE`、`docs/licensing/provenance.md`、`docs/THIRD_PARTY_NOTICES.md`、
   `docs/legal/TERMS_OF_USE.md`、`docs/legal/BRAND_AND_ASSETS.md`；网络服务页面“关于/源码与许可”提供条款与源码入口。
 - Docker：`deploy/Dockerfile` 只构建 Contest Auto 核心执行镜像（Go 1.26 build stage，非 root 运行）；它不包含
-  workbench BFF/前端。Workbench 请用 native/systemd + TLS 反代。若环境没有 Docker，可在本地门禁中记录为未验证环境项。
+  workbench BFF/前端。Workbench 请用全量 native 发布包或源码部署 + native/systemd + TLS 反代；`package_release.sh`
+  的 native 包包含工作台，但不包含 Docker 镜像。若环境没有 Docker/未验证镜像，在门禁/状态文档记录为未验证环境项。
 - systemd：参考 `deploy/cobble.service`；生产建议设置记忆/CPU/进程限制，并把 `cobble.env` 权限设为 600。

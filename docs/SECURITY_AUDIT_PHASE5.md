@@ -60,3 +60,13 @@
 - 完整归档恢复：未实现（Tier 2 后续）。
 - Docker 镜像构建/容器 smoke：本机 Docker 可用但本轮未验证镜像构建成功，发布说明标记未验证。
 - 法务/负责人条款签核：pending；不得宣称已获批准。
+
+## 6. P5 后最终复核补记（2026-12-20）
+
+- 独立只读复核（`var/analysis/final-tier1-audit.md`）未发现 P0；P1 三项已修复并重新验证：
+  - 发布包改为全量工作台包并实测解包启动；`workbench_check` 缺前置返回非 0；由最终提交构建、sha 在 `dist/*.sha256`；
+  - Models 页保留 `env:`/`secret:` 引用、`default`/`fake` 只读、`max_retries=0` 不再被静默改为 3（新增 Go + 前端测试）；
+  - `run.finished` 先于 run 终态可见、订阅者在终态后唤醒；新增终态不变量测试与有界重试（`internal/agent` 多次全量通过）。
+- 真实模型 6 题基准已完成（5/5 正向、负对照不伪造、0 false completion、0 自动审批记录因 Shell 由 env 自动放行）；不是 4h/真实比赛/多 Agent/取消基准。
+- 未修复的 P2/条件项（旧 BFF ModelProfile 双权威窗口、模型缺失静默回退、归档/去重/上限测试缺口、FTS 混合检索、MCP 池 key/竞态、132MiB 分块、CSP `unsafe-inline`、Basic Auth 找回、CI Playwright 范围、基准证据语义、Docker/systemd、Frida/LLM 裁判/accepted/CDP 等）已在 [`prtseek-replication/status/phase-5-final-review.md`](prtseek-replication/status/phase-5-final-review.md) §4/§5 登记，不冒充已解决。
+- 收口口径：Tier 1 功能/代码收口 + 条件 RC；法务签核/条件项接受/远端 CI/目标环境 Playwright 等仍为发布前条件。

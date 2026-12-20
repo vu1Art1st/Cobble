@@ -39,6 +39,13 @@
   因无凭据 pending，不伪造）；`.github/workflows/ci.yml` + `scripts/ci_gate.sh` 本地全量门禁真实通过；
   `scripts/package_release.sh` 发布包构建/解包验证通过（修复 profiles 漏打包、toolcheck 根解析、Ghidra 只读 HOME）；
   条款法务签核仍 **pending**。
+- **最终复核与 P1 修复（P5 后补记）**：独立只读复核未发现 P0；3 个 P1 已修复并重新验证——① 发布包改为**全量工作台包**
+  （core/Contest Auto + `control-plane/` + `frontend/` 源码/预构建 dist），从解包产物实际启动工作台验证；`workbench_check`
+  缺前置返回非 0；由最终提交构建、sha 在 `dist/*.sha256`；② Models 页保留完整 `env:`/`secret:` 凭据引用、内置
+  `default`/`fake` 只读、`max_retries=0` 不再被改成 3；③ `run.finished` 事件先于终态 run 可见、订阅者在终态后唤醒，
+  补终态不变量测试；**真实模型 6 题基准已跑**（5/5 正向、负对照不伪造、0 false completion、约 1.07M tokens、198.3s，
+  见 `phase-5-benchmark.md`）；真实模式基准修复了隔离 fixture 自动放行审批、事件分页、结构性 `evidence_ok`；
+  详见 [`phase-5-final-review.md`](phase-5-final-review.md)。
 - **测试真实通过**：Go vet/全量 test、worker compileall+pytest 8、control-plane pytest 381+mypy 175、frontend
   tsc/vitest 70/build、i18n、licenses（bash+zsh）、start.sh build/status（bash+zsh）、toolcheck（`toolcheck: OK`）、
   m0、Playwright phase1–4 回归 + 新 phase5 7 项检查、发布包验证。
@@ -72,8 +79,8 @@
 | 思考强度探测/缓存/未验证不发/持久化 | 已实现 | `agent_model_effort_probes` + `probeEffort`；测试未验证不发送、探测 high 支持/low 拒绝、仅 verified 发送 |
 | 前缀稳定（静态/动态分离、Now 固定、NowTurn、DynamicBoundary、cache tokens） | 已实现 | `phase5_prompts.go`；`DynamicBoundary=1`；compaction 测试前缀字节稳定；cache token 来自 usage 展示；无 provider cache 字段支持时文档说明（providers 默认自动缓存/usage） |
 | 会话粘性 header/缓存字段按配置 | 已实现（可配 header） | `session_header_key` 通过 transport 注入；`cache_enabled` 元数据/展示；不支持 profile 级 cache_control 的协议不伪造 |
-| DeepSeek Flash 适配（流式工具缓冲/完整性/思考回放/Responses 签名/错误分类） | 已实现（协议替身），真实模型联调 pending | `internal/agent/phase5_flash.go` 移植 prtseek 逻辑；`phase5_flash_test.go` 覆盖交错并行工具、截断/缺 finish_reason/错误帧、历史修复/会话隔离、Responses cold replay/tool 身份；无真实凭据 |
-| 真实模型测试连接/发现/联调记录 | 已实现本地协议替身；真实联调 pending | `/test` `/discover` 对本地 HTTP fixture 真实完成；真实 API 凭据未提供 |
+| DeepSeek Flash 适配（流式工具缓冲/完整性/思考回放/Responses 签名/错误分类） | 已实现（协议替身）；真实模型 chat 路径已跑，Responses 真实分支未验证 | `internal/agent/phase5_flash.go` 移植 prtseek 逻辑；`phase5_flash_test.go` 覆盖交错并行工具、截断/缺 finish_reason/错误帧、历史修复/会话隔离、Responses cold replay/tool 身份；真实模型 6 题使用 `deepseek-v4.1-flash` 的 OpenAI-compatible chat/SSE 路径 |
+| 真实模型测试连接/发现/联调记录 | 真实模型 6 题基准已跑；`/test`、`/discover` 仍仅本地 fixture 验证 | `/test` `/discover` 对本地 HTTP fixture 完成；真实端点上的 Models 测试/发现未单独跑；真实模型走 core 6 题基准/直接 HTTP smoke |
 | 无模型显式错误/环境默认 fallback | 已实现 | 无 DB/无 key 返回 ErrModelNotConfigured；`COBBLE_MODEL_*` 保留 fallback；测试 |
 
 ### B. 阶段 4 长尾
@@ -122,13 +129,13 @@
 
 | 项 | 状态 | 证据/说明 |
 |---|---|---|
-| 可复现 CTF Agent 基准（reverse/crypto/forensics/misc/本地 Web + 负对照；fake+real 模式；指标/场景） | 已实现（fake 已跑；真实模型 pending） | `benchmarks/agent/`；`phase-5-benchmark.md`；fake 正向 5/5、负对照 false completion 检出；real 无凭据 exit 2 |
-| 真实模型基准 | pending（环境无凭据） | 脚本已提供，不伪造 |
+| 可复现 CTF Agent 基准（reverse/crypto/forensics/misc/本地 Web + 负对照；fake+real 模式；指标/场景） | 已实现（fake + 真实模型各 1 次） | `benchmarks/agent/`；`phase-5-benchmark.md`；fake 正向 5/5、负对照 false completion 检出；real 正向 5/5、负对照不伪造、0 false completion；真实模式修复审批自动放行/事件分页/结构性 `evidence_ok` |
+| 真实模型基准 | **已完成单次 6 题**；4h/多 Agent/取消/成本仍 pending | `COBBLE_MODEL=deepseek-v4.1-flash`；198.3s、98 工具调用/16 失败、1.07M tokens、cache_read 400k；不宣称 4h/真实比赛 |
 | CI 配置（Go/worker/control-plane/frontend/license/i18n/Playwright 条件 job） | 已实现（本地真实通过；远端未运行） | `.github/workflows/ci.yml`；未声称远端 CI 通过 |
-| 本地一键门禁 | 已实现并真实通过 | `scripts/ci_gate.sh` -> `CI_GATE_OK`；日志 `var/evidence/frontend/ci-gate.log` |
+| 本地一键门禁 | 已实现并真实通过（P1 修复后重跑） | `scripts/ci_gate.sh` -> `CI_GATE_OK`；最终日志 `var/evidence/frontend/ci-gate-final.log` |
 | 安全/稳定性审计（认证/CSRF/限速/密钥/SSRF/审批/预算/清理/并发/4h模拟） | 已实现 | `docs/SECURITY_AUDIT_PHASE5.md`；修复 active-run 终态竞态/幂等安全头/HTTPS 测试时序；4h 由模拟阈值测试覆盖（不真等） |
-| 发布/迁移（版本/build_id/发布说明/源码/AGPL/迁移/回滚/备份/旧库 v17–v21/legacy 迁移/auth 初始化） | 已实现（Docker 镜像构建未验证） | `deploy/README.md`、`docs/PHASE5_TIER1_RELEASE_NOTES.md`、`scripts/package_release.sh` 通过；Docker 未构建（记录） |
-| 发布包/Docker/systemd 验证 | 部分 | 发布包真实构建/解包/工具链/平台连通/工作台检查通过；Docker 未构建；systemd 文件保留未新跑 |
+| 发布/迁移（版本/build_id/发布说明/源码/AGPL/迁移/回滚/备份/旧库 v17–v21/legacy 迁移/auth 初始化） | 已实现（Docker 镜像构建未验证） | `deploy/README.md`、`docs/PHASE5_TIER1_RELEASE_NOTES.md`、`scripts/package_release.sh`；全量工作台包由最终提交构建，sha 在 `dist/*.sha256`；Docker 未构建（记录） |
+| 发布包/Docker/systemd 验证 | 部分 | **全量工作台包**（含 control-plane/frontend/预构建 dist）解包后实际启动 workbench 通过（health/页面 200/未认证 401/auth status/stop）；Docker 未构建；systemd 文件保留未新跑 |
 | 合规（AGPL/provenance/第三方/条款/品牌/许可/i18n/check_licenses bash+zsh） | 已实现，法务 pending | 阶段 5 provenance 表；license/i18n gate OK；`TERMS_OF_USE.md` 仍 **PENDING**，未宣称批准；无第三方素材/品牌 |
 | 最终报告/交接 | 已实现 | 本文件 + benchmark + security + release notes + ADR-0038 + 索引更新 |
 
@@ -205,9 +212,10 @@
 | `tools/cobble-toolcheck`（Ghidra XDG 修复后） | `toolcheck: OK`（20 项） |
 | `bash scripts/m0_test.sh` | `M0_OK`（阶段 4 已通过；本轮 CI 可选 Playwright 路径包含） |
 | `bash scripts/ci_gate.sh` | 最终输出 `CI_GATE_OK`（Go vet/test、worker、control-plane、frontend、i18n、licenses、build/status） |
-| `COBBLE_RELEASE_CHECK_PORT=18085 bash scripts/package_release.sh` | exit 0；tar 构建/解包/工具链/平台连接/工作台检查/worker 测试通过；最终产物 `dist/Cobble-fb0b0e8cd374-linux-amd64.tar.gz`，sha256 `730b2645f3d720bbd268503e29548ffbb8850849d07c78fd43071b17d2014f30`（`dist/` 忽略，不入库） |
+| `COBBLE_RELEASE_CHECK_PORT=18085 bash scripts/package_release.sh`（P1 修复后） | exit 0；tar 构建/解包/工具链/平台连接/worker/`start.sh check`/**解包后全量工作台启动（health、页面 200、未认证 401、auth status、stop）** 通过；全量工作台包由最终提交构建，sha256 写同目录 `.sha256`（`dist/` 忽略，不入库；不内嵌固定 hash，避免 docs-only 提交失配） |
 | `python3 benchmarks/agent/run_bench.py --mode fake --out var/evidence/agent-benchmark/bench-fake.json` | 6 cases；正向 5/5 solved，负对照正确识别 false completion；详见 benchmark 文档 |
-| `env -u COBBLE_MODEL_API_KEY python3 benchmarks/agent/run_bench.py --mode real` | exit 2，明确要求真实配置，不伪造结果 |
+| `set -a; . ./cobble.env; set +a; python3 benchmarks/agent/run_bench.py --mode real --timeout 300 ...`（P1 后） | exit 0；真实模型 6 题：正向 5/5、负对照不伪造、0 false completion、98 工具调用/16 失败、1.07M tokens/cache_read 400k、198.3s；详见 benchmark 文档 |
+| 无凭据 real 模式（干净环境/无 `COBBLE_MODEL_API_KEY` 且无 `cobble.env`） | exit 2，明确要求真实配置，不伪造结果 |
 | `W_API=http://127.0.0.1:18769 ... node frontend/playwright-agent-phase4.mjs` | `ok: true`；23 项检查全绿；26 张截图；`pageErrors=[]`、`failingResponses=[]` |
 | 同启动 `COBBLE_AUTH_DISABLED=1` + `playwright-agent-phase{1,2,3}.mjs` | 三者 `ok: true`，`pageErrors=[]`、`failingResponses=[]`（阶段 1–3 回归） |
 | `W_API=http://127.0.0.1:18771 ... node frontend/playwright-agent-phase5.mjs` | `ok: true`；login/coreModels/promptVariables/sessionPin/btwPanel/sessionDelete/toolsAndLegacyCleanup 全绿；2 张截图；`pageErrors=[]`、`failingResponses=[]` |
@@ -237,8 +245,8 @@
 
 ## 5. 未完成/条件/明确不做（如实）
 
-1. **真实模型联调、真实模型 CTF 基准、真实 4h 实跑、真实成本**：环境无真实模型凭据/网络验证；fake 结果不冒充真实；
-   `run_bench.py --mode real` 已提供并在缺凭据时明确 exit 2。
+1. **真实模型**：已用本机配置的真实模型（`deepseek-v4.1-flash`）完成 6 题单次基准（5/5 正向、负对照不伪造、0 false completion）；
+   **真实 4h/真实比赛/多 Agent/取消恢复/真实成本仍 pending**；fake 结果不冒充真实；无凭据时 `run_bench.py --mode real` 仍明确 exit 2。
 2. **法务/负责人条款签核**：`TERMS_OF_USE.md` 仍为工程定稿、**PENDING**；未宣称批准；签核后需更新版本/日期并重跑 licenses。
 3. **prtseek 实机参考截图/逐像素 diff**：无参考构建产物/C 环境，未下载/分发第三方素材；保留 `var/evidence/prtseek-reference/NOTE.md`
    （忽略）与 03a/计算样式断言/Cobble 实机截图；不阻塞。
@@ -250,7 +258,8 @@
 7. **完整归档恢复/跨端恢复**：未实现（Tier 2 后续）；归档只提供安全导出/证据和保留。
 8. **题库批量整库导出/跨端同步、浏览器书签/CTFd 页面脚本**：只实现 CTFd API + 单题 JSON 导出/导入；无整库批处理/书签。
 9. **浏览器流量 CDP 拦截/宿主 Chromium 管理策略**：未统一，沿用阶段 3 环境限制。
-10. **Docker 镜像构建/容器 smoke、systemd 实机启动**：Docker 未构建验证；systemd 文件保留未新跑；发布包/native 已验证。
+10. **Docker 镜像构建/容器 smoke、systemd 实机启动**：Docker 未构建验证（仍只构建 Contest Auto core）；systemd 文件保留未新跑；
+    **全量工作台 native 发布包**已构建/解包/实际启动验证（core + control-plane + frontend）。
 11. **03a 全部像素/动效/键盘/A11y 细节**：关键主题/布局/响应式/触控/焦点/reduced-motion 已有断言与回归；未逐条全部完成。
 12. **模型超时 header/idle/总时长三段细分**、**provider 级 cache_control**（仅支持通用 usage/缓存与配置 header）：
     等价边界已实现并文档化；不是完整复制 prtseek 的三段/缓存控制字段。
@@ -272,11 +281,13 @@
   rollback-report，均不迁明文）；旧 BFF MCP/AgentProfile 写 API 410，读面保留；ModelProfile 旧写 deprecated。
 - **部署**：BFF 仅在 TLS 反代后暴露；core 只绑本机/受信网络；认证默认启用，首次 setup 需接受条款；Basic Auth 与
   会话叠加且写仍需 CSRF；`COBBLE_AUTH_DISABLED=1` 仅显式测试/开发。详见 `deploy/README.md`。
-- **发布包**：`scripts/package_release.sh` 通过，修复 profiles/toolcheck/Ghidra/README；发布包 hash 见运行日志（未入库）。
+- **发布包**：`scripts/package_release.sh` 通过，修复 profiles/toolcheck/Ghidra/README；**P1 后改为全量工作台包**
+  （含 `control-plane/`、`frontend/` 源码与预构建 `frontend/dist`；排除 `.venv`/`data`/`node_modules`/`var`/凭据/未跟踪提示词），
+  解包后实际启动 workbench 验证；由最终提交构建，sha256 在同目录 `.sha256`（不写入 Git、不内嵌 docs）。
 
 ## 8. 遗留与 Tier 2 CTF-only 建议（不启动）
 
-Tier 1 已收口；Tier 2 需 Gate G6（真实比赛/训练≥2 次或≥10 题基准、无 P0 数据/安全问题、用户确认）后另立 ADR/提示词：
+Tier 1 **功能/代码收口（条件 RC）**；正式公开发布仍需法务/负责人签核或明确接受条件项、负责人接受 §5 已登记条件；Tier 2 需 Gate G6（真实比赛/训练≥2 次或≥10 题基准、无 P0 数据/安全问题、用户确认）后另立 ADR/提示词：
 - **P6a CTF 运维/可观测**：通知（Webhook/IM/邮件）、outbox/digest/重试/限流；完整审计/日志/用量页+导出；备份/保留/GC；
   会话/任务归档恢复。
 - **P6b CTF 知识与交付**：Writeup/EXP/脚本库、复盘/回放、基准对比、报告/证据导出（md/zip/csv/json）、技能/知识包。
@@ -298,3 +309,17 @@ Tier 1 已收口；Tier 2 需 Gate G6（真实比赛/训练≥2 次或≥10 题�
 - 分支 `feat/prtseek-phase5`；按层小步提交；不 push/不改远端；保留既有未跟踪 `route-audit.md` 与阶段提示词资料（不提交）。
 - 不提交 `var/`、`bin/`、`frontend/dist/`、`control-plane/data/`、`*.db`、`cobble.env`、cookies、凭据、第三方素材；发布包产物在 `dist/`（忽略/运行期，不提交）。
 - 运行期证据：`var/evidence/frontend/gate5-*.log`、`pw5*` 日志/截图、`var/evidence/agent-benchmark/bench-fake.json`、`var/evidence/frontend/package-release.log`（均忽略）。
+
+---
+
+## 11. P5 后最终复核与 P1 修复补记（2026-12-20）
+
+> 独立复核报告（内部、忽略）：`var/analysis/final-tier1-audit.md`；正式补记：[`phase-5-final-review.md`](phase-5-final-review.md)。
+
+- **独立复核结论**：未发现 P0；3 个 P1 已全部修复并重新验证（发布包范围/工作台检查/hash；Models 页 `env:` 引用/`max_retries=0`/只读行；`run.finished` 终态事件顺序与持久门禁证据）。P2 未全部修复项已在 `phase-5-final-review.md` §4 登记为后续/Tier 2。
+- **P1-1**：`scripts/package_release.sh` 改为全量工作台包（`control-plane/` + `frontend/` 源码/预构建 dist；排除 `.venv`/`data`/`node_modules`/`var`/凭据/未跟踪提示词），解包后实际启动 workbench 验证（health、页面 200、未认证 401、auth status、stop）；`workbench_check` 缺前置返回非 0；由最终提交构建、sha 在 `dist/*.sha256`；`deploy/README.md`/README/发布说明同步。
+- **P1-2**：`CoreModelsView` 保留完整 `credential_ref`（`env:`/`secret:`），`default`/`fake` 只读，`buildModelProfilePayload` 保留引用/密钥优先级；`UpsertAgentModelProfile` 不再把 `MaxRetries=0` 改成 3；新增 `TestPhase5ModelProfileCredentialRefsAndMaxRetries` + `CoreModelsView.test.tsx`（4 tests）；Go/tsc/vitest/i18n 通过。
+- **P1-3**：`runtime.go` 终态顺序改为 `detachActive → 持久化 run.finished 审计+事件（不唤醒）→ turn/session 终态 → run 终态 → wakeSession → 自动归档`；`failRun`/`recoverStale` 同方向；有界重试 + 失败仍终态化；`requireRunFinishedPersisted` 在首次观察到 `EndedAt>0` 时验证事件已存在且恰好 1 条；目标测试 `-count=20`、`internal/agent` 多次全量通过。
+- **真实模型**：无凭据时真实模式 exit 2；配置真实模型（`deepseek-v4.1-flash`，OpenAI-compatible）后完成 6 题：正向 5/5、负对照不伪造、0 false completion、98 工具调用/16 探索性失败、1.07M tokens/cache_read 400k、198.3s；修复基准的隔离 fixture 自动放行审批、事件增量分页、结构性 `evidence_ok`（不要求 0 失败、不宣称语义 flag 关联）；4h/真实比赛/多 Agent/取消/成本仍 pending。
+- **最终门禁/包**：`scripts/ci_gate.sh` 在最终提交上重跑并记录 `CI_GATE_OK`（`var/evidence/frontend/ci-gate-final.log`）；`scripts/package_release.sh` 全量工作台包实际构建/解包/工作台验证通过；构建提交/hash 以最终答复与 `dist/*.sha256` 为准；Docker/systemd/远端 CI 未验证项如实保留。
+- **收口口径**：Tier 1 功能/代码收口 + 条件 RC；正式公开发布仍需法务/负责人签核或明确接受条件项，以及负责人接受 §5/`phase-5-final-review.md` 的已登记条件。

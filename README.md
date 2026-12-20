@@ -18,7 +18,7 @@ Cobble 是面向 CTF 与授权安全研究的本地优先分析平台，提供 f
 
 > **阶段 4 更新（2026-12-20，ADR-0037）**：BFF 安全域默认启用本地登录（首次 setup → 登录、可撤销服务端会话 Cookie、HttpOnly/SameSite/Secure、CSRF/Origin、登录限速、改密撤销旧会话、可选 HTTP Basic Auth 网关；`COBBLE_AUTH_DISABLED=1` 仅显式测试/开发）。统一 IA 与视觉系统（graphite/signal-yellow/cyan 浅深主题、Cobble 开机动画、更新提示、响应式/可访问性），Agents 页改为 core 四角色深度编辑器（提示词追加式版本/预览/恢复/可见性 + 哈希链审计），新增 Workspace（core 受治理文件 API）与题库/取题（core-owned materials + Composer 草稿联动），工具/设置入口合并、Models 如实区分两套模型配置、旧 BFF AgentProfile/MCP/工具降级到兼容分区并提供旧 MCP → core 的幂等迁移命令。schema v20（`agent_role_versions`、`agent_library_challenges`）。条款工程定稿见 `docs/legal/TERMS_OF_USE.md`（法务签核 pending）。实现状态、测试证据、偏差与阶段 5 交接见 [`docs/prtseek-replication/status/phase-4.md`](docs/prtseek-replication/status/phase-4.md)。
 
-> **阶段 5 更新（2026-12-20，ADR-0038，Tier 1 收口）**：core 统一管理 Agent 模型 profile（密钥只写/secret 引用），provider 有序池/故障转移/硬软熔断/冷却/429 配额归一化/安全窗口重试/流后不重放/共享限速/健康与逐 attempt 用量/思考强度探测/稳定提示词前缀/DeepSeek Flash 协议完整性适配（schema v21）。新增审批旁路无工具问答 `/btw`、会话置顶/级联删除、提示词变量（Now/NowTurn/AgentKey/Workspace）、CTFd 安全取题+题库 JSON 导出、安全自动 ZIP 归档、Traffic FTS5、MCP 长驻连接池、代理流式 Tee、compaction+研究记忆长程测试。认证加固（会话撤销其他/全部、请求体上限、安全头回放修复），旧 BFF MCP/AgentProfile/评审写 API 410、工具页清理、legacy-agents 只读，旧 BFF ModelProfile 提供一次性迁移命令并保持 deprecated（写接口兼容窗口未只读）。新增 CTF 基准 `benchmarks/agent/`、CI `.github/workflows/ci.yml`、本地门禁 `scripts/ci_gate.sh`、部署/HTTPS/备份/升级文档。条款法务签核仍 pending；真实模型基准/Frida 统一等条件项见 [`docs/prtseek-replication/status/phase-5.md`](docs/prtseek-replication/status/phase-5.md)。
+> **阶段 5 更新（2026-12-20，ADR-0038，Tier 1 功能/代码收口 + 条件 RC）**：core 统一 Agent 模型 profile/池/熔断/重试/限速/思考/前缀/Flash/用量（schema v21）、`/btw`、置顶/级联删除、变量、CTFd 取题、自动 ZIP、Traffic FTS5、MCP 池、代理流式、compaction 长程测试、认证加固与旧 BFF 清理、CTF 基准、CI/本地门禁、部署/发布。**P5 后最终复核**：独立复核未发现 P0，P1-1/2/3 已修复（全量工作台发布包 + 解包启动验证 + 严格 `workbench_check` + 由最终提交构建/hash 在 `dist/*.sha256`；Models 保留 `env:` 凭据引用/只读行/`max_retries=0`；`run.finished` 先于终态可见+终态不变量测试）。**真实模型 6 题基准已跑**：5/5 正向、负对照不伪造、0 false completion、98 工具调用/16 失败、1.07M tokens、198.3s；真实模式修复隔离 fixture 审批放行/事件分页/结构性 `evidence_ok`。全量工作台包含 `control-plane/` 与 `frontend/`（预构建 dist），需 `uv`。法务签核仍 pending；4h/多 Agent/取消真实基准、远端 CI、Docker/systemd、Frida、LLM 裁判/accepted、03a 细节等条件项见 [`docs/prtseek-replication/status/phase-5.md`](docs/prtseek-replication/status/phase-5.md) 与 [`phase-5-final-review.md`](docs/prtseek-replication/status/phase-5-final-review.md)。
 
 当前功能路线见 [`docs/NEXT_ITERATION_PLAN.md`](docs/NEXT_ITERATION_PLAN.md)，早期设计、harness 演进和 CairnRE 吸收记录已统一整理到 [`docs/PROJECT_HISTORY.md`](docs/PROJECT_HISTORY.md)。
 
@@ -221,7 +221,7 @@ COBBLE_COOKIE_PATH=var/data/cookies.json
 
 模型配置复用 `cobble.env` 的 `COBBLE_MODEL_BASE_URL` / `COBBLE_MODEL_API_KEY` / `COBBLE_MODEL` / `COBBLE_MODEL_FORMAT`；Agent 运行时相关可选变量：`COBBLE_AGENT_ADDR`（默认 `127.0.0.1:8766`）、`COBBLE_AGENT_MAX_TURNS`、`COBBLE_AGENT_MAX_DURATION`（可选上限；默认使用角色预算：triage/command/solver 4h、writeup 30min）、`COBBLE_AGENT_CALL_BUDGET`（根委派树共享逻辑模型调用预算，默认 200，1–100000）、`COBBLE_AGENT_SHELL_TIMEOUT`、`COBBLE_AGENT_AUTO_APPROVE_SHELL=1`（仅本机测试）、`COBBLE_AGENT_ENABLE_FAKE=1`（确定性伪模型，自动化测试用）、`COBBLE_AGENT_ALLOW_LOCAL_FETCH=1`（仅本地 WebFetch 测试）。API 密钥只从环境/secret store 读取，不写库、不回显、不写日志。
 
-自动化门禁：`bash scripts/ci_gate.sh`（本地一键：Go vet/test、worker、control-plane pytest/mypy、frontend tsc/vitest/build、i18n、licenses bash+zsh、start.sh build/status；`COBBLE_CI_PLAYWRIGHT=1` 追加 Playwright）；`bash scripts/check_licenses.sh` / `zsh scripts/check_licenses.sh`（AGPL/来源/依赖清单/品牌隔离）与 `bash scripts/check_i18n.sh`。阶段状态与交接：[阶段 1](docs/prtseek-replication/status/phase-1.md)、[阶段 2](docs/prtseek-replication/status/phase-2.md)、[阶段 3](docs/prtseek-replication/status/phase-3.md)、[阶段 4](docs/prtseek-replication/status/phase-4.md)、**[阶段 5 / Tier 1 收口](docs/prtseek-replication/status/phase-5.md)**；基准见 [`phase-5-benchmark.md`](docs/prtseek-replication/status/phase-5-benchmark.md)，安全审计见 [`docs/SECURITY_AUDIT_PHASE5.md`](docs/SECURITY_AUDIT_PHASE5.md)，发布说明见 [`docs/PHASE5_TIER1_RELEASE_NOTES.md`](docs/PHASE5_TIER1_RELEASE_NOTES.md)，部署/升级/回滚见 [`deploy/README.md`](deploy/README.md)。
+自动化门禁：`bash scripts/ci_gate.sh`（本地一键：Go vet/test、worker、control-plane pytest/mypy、frontend tsc/vitest/build、i18n、licenses bash+zsh、start.sh build/status；`COBBLE_CI_PLAYWRIGHT=1` 追加 Playwright）；`bash scripts/check_licenses.sh` / `zsh scripts/check_licenses.sh`（AGPL/来源/依赖清单/品牌隔离）与 `bash scripts/check_i18n.sh`。阶段状态与交接：[阶段 1](docs/prtseek-replication/status/phase-1.md)、[阶段 2](docs/prtseek-replication/status/phase-2.md)、[阶段 3](docs/prtseek-replication/status/phase-3.md)、[阶段 4](docs/prtseek-replication/status/phase-4.md)、**[阶段 5 / Tier 1 收口](docs/prtseek-replication/status/phase-5.md)**、[最终复核与补记](docs/prtseek-replication/status/phase-5-final-review.md)；基准见 [`phase-5-benchmark.md`](docs/prtseek-replication/status/phase-5-benchmark.md)，安全审计见 [`docs/SECURITY_AUDIT_PHASE5.md`](docs/SECURITY_AUDIT_PHASE5.md)，发布说明见 [`docs/PHASE5_TIER1_RELEASE_NOTES.md`](docs/PHASE5_TIER1_RELEASE_NOTES.md)，部署/升级/回滚见 [`deploy/README.md`](deploy/README.md)。
 - 页面是 hash 路由：`/#overview`、`/#conversations`、`/#tools`、`/#settings` 等；接口在 `/api/v1/`。
 - 端口默认取 `control-plane/config/app.yaml`（`127.0.0.1:8765`），可用 `--port` 或 `COBBLE_CP_PORT` 覆盖；`--dev` 下 `COBBLE_FE_PORT` 覆盖 Vite 端口，代理会自动指向实际控制面端口。
 - PID 与日志同样落在 `var/`：`var/data/control-plane.pid`、`var/data/frontend.pid`、`var/data/logs/{control-plane,frontend}.log`。
@@ -475,6 +475,18 @@ journalctl -u cobble -f
 | `COBBLE_AUDIT_ASYNC` | `true` | 平台提交后异步生成完整 solution note；关闭后恢复同步写入 |
 
 Reason 会按证据复杂度分层使用上下文：无复杂证据时从配置窗口的 `1/8`（最低 128K）开始；facts 达到 20 条时升到至少 256K 并最多使用半窗；出现矛盾候选、80 条以上证据或连续无产出时使用完整窗口。深度分析 checkpoint 会持久化为 fact，在后续规划中复用，并保持 system prompt 和题目前缀稳定以利用 provider prompt cache。
+
+**真实模型基准/联调**：`benchmarks/agent/run_bench.py` 的 `real` 模式直接读取进程环境里的 `COBBLE_MODEL_*`，**不会自动加载 `cobble.env`**；无凭据时明确 exit 2、不伪造结果。配置好 `cobble.env` 后：
+
+```bash
+cd /home/kali/Desktop/Cobble
+./start.sh build
+set -a; . ./cobble.env; set +a
+python3 benchmarks/agent/run_bench.py --mode real \
+  --timeout 300 --out var/evidence/agent-benchmark/bench-real.json
+```
+
+6 个合成/本地 fixture（5 正向 + 1 负对照）在隔离临时目录/端口启动 core 与本地 Web 靶场，不访问外部目标（仅访问你配置的模型端点）；不要用 `--core-url` 跑这 6 题（脚本只在自起 core 时复制 fixtures）。真实模型结果与限制见 [`phase-5-benchmark.md`](docs/prtseek-replication/status/phase-5-benchmark.md)。工作台侧也可在 `Models` 页管理 core Agent 模型 profile（API Key 只写存 secret store；`cobble.env` 为 fallback）。
 
 ### 轮次配置
 

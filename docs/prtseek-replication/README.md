@@ -1,7 +1,7 @@
 # prtseek 对标拆解与复刻路线（第一步交付）
 
-> 日期：2026-12-20（Asia/Shanghai）  
-> 基线：prtseek `v2.1.0`（commit `5871f19acb6a7a29b98c03dc81fbfaefc58f517c`，依赖 `norma v0.4.3`） vs Cobble `codex/frontend-phase5` HEAD `f2c1e3d`。  
+> 日期：2026-12-20（Asia/Shanghai）
+> 基线：prtseek `v2.1.0`（commit `5871f19acb6a7a29b98c03dc81fbfaefc58f517c`，依赖 `norma v0.4.3`） vs Cobble `codex/frontend-phase5` HEAD `f2c1e3d`。
 > 范围：**只做拆解与对照，不改产品代码**；本目录为分析文档。原始证据草稿在 `var/analysis/*.md`（`var/` 已忽略）。
 
 > **2026-12-20 决策已定（最终口径）**：① 接受 AGPL-3.0（Cobble 按 AGPL-3.0 发布/提供并履行源码义务）；`norma v0.4.3` 在 AGPL 下可用（按用户明确确认，M0 归档授权依据），实现上可集成 norma；②–⑤ 按建议（原生 Go core + norma in-process、core 单写者、受治理宽工具面、双模一体）；⑥ 首期只做 **Tier 1**（含 Tier 1.5 最小使能页）；**Tier 2 改为 CTF-only 深化/运维，不再包含渗透测试管理**。品牌/PRTS/《使用须知》/第三方截图按合规方式替换/重写/隔离。**最终完整 P0–P5 与 M0–M5 开发计划见 [`07-final-p0-p5-m0-m5-plan.md`](07-final-p0-p5-m0-m5-plan.md)。**
@@ -145,8 +145,9 @@ M0 基础与合规（AGPL/ADR/参考基线/loop spike/规格/基准）（1–2�
 | [`status/phase-2.md`](status/phase-2.md) | **阶段 2（P2 / M2）完成报告**：研究协议/四角色/多 Agent/outcome/writeup 实现清单、schema v18/API/事件/工具、测试命令与真实结果、安全/合规、已知限制/偏差、阶段 3 交接 | 研发/QA/决策者 |
 | [`status/phase-3.md`](status/phase-3.md) | **阶段 3（P3 / M3）完成报告**：工具生态/流量/自定义/技能/MCP/浏览器/PTY/设备适配、安全治理、schema v19/Tier1.5 管理页/测试与阶段 4 交接 | 研发/QA/决策者 |
 | [`status/phase-4.md`](status/phase-4.md) | **阶段 4（P4 / M4）完成报告**：像素 IA/视觉、BFF 认证/会话/Basic Auth、角色版本/Workspace/题库、schema v20、旧 MCP 迁移与阶段 5 交接 | 研发/QA/决策者 |
-| [`status/phase-5.md`](status/phase-5.md) | **阶段 5（P5 / M5）完成报告 / Tier 1 收口逐项关账**：模型统一与 provider 韧性、Flash、`/btw`/置顶删除/变量/CTFd/ZIP、Traffic FTS5/MCP 池/代理流式/compaction、认证与旧 BFF 清理、基准/CI/发布/合规、未完成/条件项与 Tier 2 建议 | 研发/QA/决策者 |
-| [`status/phase-5-benchmark.md`](status/phase-5-benchmark.md) | 阶段 5 可复现 CTF Agent 基准（6 个合成/本地 fixture；fake 已跑，真实模型 pending） | QA/基准 |
+| [`status/phase-5.md`](status/phase-5.md) | **阶段 5（P5 / M5）完成报告 / Tier 1 收口逐项关账**：模型统一与 provider 韧性、Flash、`/btw`/置顶删除/变量/CTFd/ZIP、Traffic FTS5/MCP 池/代理流式/compaction、认证与旧 BFF 清理、基准/CI/发布/合规、未完成/条件项与 Tier 2 建议；含 P5 后最终复核补记 | 研发/QA/决策者 |
+| [`status/phase-5-final-review.md`](status/phase-5-final-review.md) | **P5 后最终复核与 Tier 1 收口补记**：独立复核 P0/P1/P2、P1-1/2/3 修复与验证、真实模型 6 题基准、全量工作台发布包、G5/发布条件与收口口径 | 研发/QA/决策者 |
+| [`status/phase-5-benchmark.md`](status/phase-5-benchmark.md) | 阶段 5 可复现 CTF Agent 基准（6 个合成/本地 fixture；fake 5/5 + 负对照；**真实模型 5/5 正向、负对照不伪造**；4h/多 Agent/取消 pending） | QA/基准 |
 
 原始证据草稿（不参与提交，位于 `var/analysis/`）：`prtseek-kernel.md`（896 行）、`prtseek-tools.md`（928 行）、`prtseek-platform.md`（894 行）、`prtseek-web.md`（>950 行）、`norma-core.md`（727 行）、`cobble-core.md`（419 行）、`cobble-workbench.md`（403 行）。
 

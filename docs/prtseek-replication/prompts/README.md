@@ -9,11 +9,11 @@
 | **阶段 2** | P2 / M2 | CTF 研究协议 + 四角色 + 多 Agent + outcome/writeup | 已完成：`phase-2.md`（报告 `../status/phase-2.md`） |
 | **阶段 3** | P3 / M3 | CTF 工具生态（流量/自定义/技能/MCP/浏览器/PTY/worker）+ 安全治理 + Tier1.5 使能页 | 已完成：`phase-3.md`（报告 `../status/phase-3.md`） |
 | **阶段 4** | P4 / M4 | 像素级 UX + 管理面 + 认证 + 品牌/条款合规 + 保留 Cobble 页面 | 已完成：`phase-4.md`（报告 `../status/phase-4.md`） |
-| **阶段 5** | P5 / M5 | Tier 1 收口 + 模型/运维长尾 + CTF 基准 + 安全/CI/发布 | **本轮（最终阶段）：`phase-5.md`** |
+| **阶段 5** | P5 / M5 | Tier 1 收口 + 模型/运维长尾 + CTF 基准 + 安全/CI/发布 | 已完成（最终阶段）：`phase-5.md`（报告 `../status/phase-5.md` + `phase-5-final-review.md`） |
 
 **规则**：
 - 每个提示词自包含：范围、非目标、必读文档、交付物、验收、门禁、完成报告格式；前后端在同一阶段内一起做，不拆成两份提示词；
-- 每轮只做当前阶段：阶段 1–4 已完成（`../status/phase-1..4.md`）；本轮阶段 5 只做阶段 5，阶段 5 完成报告（`docs/prtseek-replication/status/phase-5.md`）提交后 Tier 1 收口；不再生成阶段 6 提示词（Tier 2 另按 P6a–P6d 立项）；
+- 五阶段均已完成；阶段 5 完成报告（`../status/phase-5.md`）、最终复核与补记（`../status/phase-5-final-review.md`）已提交；不再生成阶段 6 提示词（Tier 2 另按 P6a–P6d 立项）；
 - 当前阶段不得提前实现后续阶段的完整功能，但应留好数据/接口扩展点；不得用假数据/空壳冒充已实现；
 - 后续阶段提示词将根据上一阶段实际完成情况、偏差、未完成项和测试结果调整，而不是机械复读计划。
 

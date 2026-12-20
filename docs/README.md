@@ -33,6 +33,12 @@
 - `docs/prtseek-replication/status/phase-1.md`：阶段 1（P0+P1 / M0+M1）实现状态、测试证据、已知限制与阶段 2 交接。
 - `docs/prtseek-replication/status/phase-2.md`：阶段 2（P2 / M2）实现状态：研究协议/四角色/多 Agent/outcome/writeup、schema v18/API/事件/工具、测试结果、偏差与阶段 3 交接。
 - `docs/prtseek-replication/status/phase-3.md`：阶段 3（P3 / M3）实现状态：worker 22/流量/自定义/技能/MCP/浏览器/PTY/设备适配、安全治理、schema v19/API/事件/工具矩阵、Tier 1.5 管理页、测试真实结果、偏差与阶段 4 交接。
+- `docs/prtseek-replication/status/phase-4.md`：阶段 4（P4 / M4）实现状态：像素 IA/视觉、BFF 认证/网关、Agents 角色版本编辑器、Workspace、Contest Import/题库、旧 BFF 部分统一与阶段 5 交接。
+- `docs/prtseek-replication/status/phase-5.md`：阶段 5（P5 / M5）完成报告 / Tier 1 收口逐项关账（含 P5 后最终复核补记）。
+- `docs/prtseek-replication/status/phase-5-final-review.md`：P5 后最终复核与 Tier 1 收口补记（独立 P0/P1/P2、P1-1/2/3 修复、真实模型基准、全量工作台包、G5/发布条件）。
+- `docs/prtseek-replication/status/phase-5-benchmark.md`：CTF Agent 基准（fake 5/5 + 负对照；真实模型 5/5 正向、负对照不伪造；4h/多 Agent/取消 pending）。
+- `docs/PHASE5_TIER1_RELEASE_NOTES.md`：Tier 1 RC 发布说明（全量工作台包、收口口径、未闭合条件）。
+- `docs/SECURITY_AUDIT_PHASE5.md`：阶段 5 安全与可靠性审计。
 - `README.md`：项目安装、运行和使用说明。
 - `docs/NEXT_ITERATION_PLAN.md`：当前功能基线、后续任务和验收标准。
 - `docs/PLATFORM_CONTRACT.md`：Cobble 与比赛平台之间的稳定契约。
