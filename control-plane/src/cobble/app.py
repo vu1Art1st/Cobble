@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict
 
 from cobble.api.errors import register_error_handling
 from cobble.api.routers.agent_turns import router as agent_turns_router
+from cobble.api.routers.agent_runtime import router as agent_runtime_router
 from cobble.api.routers.artifacts import router as artifacts_router
 from cobble.api.routers.audit import router as audit_router
 from cobble.api.routers.cases import router as cases_router
@@ -515,6 +516,7 @@ def create_app(
     application.include_router(sessions_router)
     application.include_router(turns_router)
     application.include_router(agent_turns_router)
+    application.include_router(agent_runtime_router)
     application.include_router(orchestration_router)
     application.include_router(artifacts_router)
     application.include_router(frida_router)
