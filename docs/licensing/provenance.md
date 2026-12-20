@@ -52,6 +52,29 @@ Cobble core 单写者 / ToolBroker 统一 / 事件模型重构，去品牌、去
 阶段 2 明确未移植：`noa`、`research_guide`、ARTEX/渗透测试/资产/发现/情报域、旧任务归档/个人后台、
 品牌/PRTS 资产/登录须知/第三方截图。
 
+### 阶段 3 实际复用情况（2026-12-20，feat/prtseek-phase3）
+
+阶段 3 以 prtseek v2.1.0（commit `5871f19acb6a7a29b98c03dc81fbfaefc58f517c`，AGPL-3.0）的流量/拦截/自定义工具/
+技能/MCP 模块作为**改写参考与适配基础**，全部按 Cobble core 单写者 / ToolBroker 统一 / 事件与证据模型重写，
+去品牌、去 ARTEX/渗透测试域；未复制 prtseek 前端组件、品牌素材、截图或《使用须知》文本。改动文件头保留来源/
+AGPL/修改说明（见各 `phase3_*.go` 注释）。
+
+| prtseek 源文件（v2.1.0） | Cobble 目标文件 | 方式 | 主要修改 |
+|---|---|---|---|
+| `traffic/traffic.go`、`traffic/archive.go`（代理/CA/请求响应录制/归档） | `internal/agent/phase3_traffic.go`、`internal/agent/phase3_traffic_tools.go`、`internal/blackboard/agent_v19_traffic.go` | adapt（重写） | 改为 core 独占的 egress/录制代理 + 独立 CA 生成；会话级代理鉴权与 root/session/global scope 隔离；SQLite 索引 + 内容寻址 blob（LIKE 检索）、配额/保留清理、头/查询/正文脱敏；去掉资产/task/ARTEX/旧归档语义；`traffic_*` 经 ToolBroker |
+| `intercept/scripts.go`、`intercept/static_sed.go`、`intercept/review_context.go`、`intercept/guard.go`（脚本静态解析/审批上下文/guard） | `internal/agent/phase3_policy.go`、`internal/agent/phase3_network.go` | adapt/behavior reference（重写） | 仅保留有界静态脚本快照（命令/heredoc/引用文件/参数摘要、不执行、`incomplete` 标记、脱敏）；不要 Python 内层 shell/Repeater/ARTEX 审查逻辑；统一风险/规则/审批/网络策略 |
+| `guard/guard.go` | `internal/agent/phase3_network.go`、`internal/agent/phase3_policy.go` | behavior reference | 重写为 EgressPolicy（loopback/私网/链路本地/元数据/共享地址空间阻断 + 显式白名单 + DNS 解析后校验 + 重定向逐跳校验） |
+| `server/customtool.go`（自定义工具定义/执行/测试） | `internal/agent/phase3_custom.go`、`internal/agent/phase3_tools_catalog.go`、`internal/agent/phase3_server.go` | adapt（重写） | core 表/API + ToolBroker 统一执行；JSON Schema 校验、command `{param}` 转义、script stdin/env、http 统一受治理客户端与 secret 引用；去除 handler 内 Bash/Python 绕过面；shell 仅声明；测试经同一路径但标记 TestRun 不写 t 证据 |
+| `server/skill*.go`、`skills/api-recon/`、`skills/playwright-cli/`（技能加载/库/脚本/上传） | `internal/agent/phase3_skills.go`、`skills/api-recon/`、`skills/playwright-cli/` | adapt（重写） | `Skill` 元工具按需加载 + 会话物化 + MCP 门控/usage；core 文件 CRUD/重命名/zip 上传（zip-slip/符号链接/大小/根 SKILL.md）；去除原品牌/pentest 文案，技能正文按 Cobble 工具面重写；未复制 prtseek 提示词原文/素材 |
+| `server/mcpdiscover.go`、`mcphttp/*`、`server/assembly.go`（MCP 配置/发现/http 传输） | `internal/agent/phase3_mcp.go`、`internal/agent/phase3_mcp_manager.go`、`internal/agent/phase3_mcp_test.go`、`internal/mcp/client.go`（已有文件，阶段 3 修改） | adapt | core MCP 配置/工具缓存/健康/角色绑定/技能门控/deferred；新增 Streamable HTTP 与 legacy HTTP+SSE 客户端（stdio 复用并扩展 env/dir/进程组/annotations）；secret 引用与解析；工具调用经 ToolBroker；去除 prtseek 资产/工具审核/旧数据库耦合 |
+| `server/assembly.go` 中 MCP/工具装配（行为参考） | `internal/agent/tools.go`、`internal/agent/phase3_tools_catalog.go` | behavior reference | 工具按角色/技能门控注册；所有调用经 ToolBroker；无 BFF 工具权威 |
+
+阶段 3 明确未移植：prtseek 的品牌/PRTS/须知/第三方截图、渗透测试/ARTEX 域（findings/cases/retests/资产/公司/情报/Repeater/
+ScopeSentry）、Python 内层 shell 执行、旧任务归档/个人后台/调度/通知；`research_guide`/`noa` 仍不引入。
+新增 `scripts/agent_browser.mjs` 为 Cobble 原创（仅使用仓库已有 `playwright-core` 依赖）；`worker/handlers/run_tool.py`、
+`internal/worker/runner.go` 的阶段 3 修改（`python_script` 超时统一、`curl` 返回 body/禁用重定向、写根限制、env/dir 支持）
+为 Cobble 自有代码修改，不来自 prtseek。
+
 ### 明确不复用（drop）
 
 - 渗透测试 / ARTEX 遗产：tasks 探索图、findings/cases/retests、资产/公司/情报、Repeater、ScopeSentry、

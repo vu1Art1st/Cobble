@@ -367,3 +367,21 @@ Reporter 必须是独立 AgentProfile：
 - **合规**：prtseek 研究/派发/outcome/提示词移植记录见 `docs/licensing/provenance.md` 阶段 2 表；未复制 prtseek 前端组件/品牌/须知/截图；仍为 CTF-only。
 
 实现状态、接口/事件/工具、测试结果与阶段 3 交接见 `docs/prtseek-replication/status/phase-2.md`。
+
+
+## 阶段 3 更新（2026-12-20，ADR-0036 生效）
+
+- core 新增工具平台与治理域（schema v19）：worker 22 工具经 ToolBroker；core 出口/录制代理 + `traffic_*`；
+  自定义工具（command/script/http/shell）；SKILL.md 技能库（按需加载、MCP 门控、可见性、usage、zip 上传）；
+  MCP stdio/http/sse 与工具缓存；WebSearch；受治理 Chromium 浏览器；交互式 PTY；device/frida/jadx 受治理适配
+  （当前子集）。所有模型可调用工具仍在 `BuildTools` 注册并经 `ToolBroker.Execute`。
+- 统一安全治理：内置风险分级 + DB 策略规则（allow/ask/deny、优先级、超时）+ 不可覆盖安全底线 + 执行时角色
+  二次校验 + 审批详情/静态脚本快照 + 可选独立 LLM 裁判 + 统一 EgressPolicy/SSRF + 密钥只写/引用。
+- 配置权威：自定义工具/MCP/技能/系统设置/策略/流量全部只存 core（`agent_*` 表），BFF 仅同源代理；旧 BFF MCP
+  页面由 core 权威 Agent MCP 页取代，旧配置不再写入。
+- 证据语义：真实环境工具继续生成 t 观察（新增 kind）；Skill/tool_search/mcp_discover/PTY read/list 等控制
+  轮询不生成 t、不计成功证据；operator 测试运行不写 t。
+- 管理面：Agent 工具/技能/MCP/Agent 设置（网络/流量/搜索/浏览器/PTY/审批/规则/密钥）/只读审计与用量/流量索引。
+- 已知限制：浏览器流量经代理录制受宿主 Chromium 代理策略影响；录制代理不流式转发（MCP HTTP/SSE 走直连受
+  治理客户端）；Frida 会话动作子集未接入；详见 `docs/prtseek-replication/status/phase-3.md`。
+- 实现状态、接口/事件/工具矩阵、测试结果与阶段 4 交接见 `docs/prtseek-replication/status/phase-3.md`。

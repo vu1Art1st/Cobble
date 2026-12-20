@@ -16,7 +16,7 @@
 | Python worker | `worker/` | 单次工具执行的 one-shot 进程 | 不持有跨轮状态、不直连比赛平台、不写库 |
 | control-plane | `control-plane/` | 工作台 BFF / HTTP API（FastAPI） | 不得成为独立的任务、工具、证据或用量权威（ADR-0029） |
 | frontend | `frontend/` | 工作台 UI（React/Vite） | 不得自行合成业务事实，只能读 API |
-| Agent Runtime（阶段 1–2，ADR-0034/0035） | `internal/agent/`、`internal/blackboard/agent*.go` | core 内原生 Agent（in-process norma v0.4.3）+ ToolBroker 统一执行 + 会话/事件/证据/审批/审计 + CTF 研究协议/四角色/委派树/共享预算/outcome（schema v18） | 不得绕过 ToolBroker；不得两套写者；不得把 DSH 作为新对话内核；研究记忆 `.research/` 只由 core 写入 |
+| Agent Runtime（阶段 1–3，ADR-0034/0035/0036） | `internal/agent/`、`internal/blackboard/agent*.go` | core 内原生 Agent（in-process norma v0.4.3）+ ToolBroker 统一执行 + 会话/事件/证据/审批/审计 + CTF 研究协议/四角色/委派树/共享预算/outcome（schema v18）+ 工具生态（worker 22/流量/自定义/技能/MCP/浏览器/PTY/设备适配）、安全治理与 Tier 1.5 管理面（schema v19） | 不得绕过 ToolBroker；不得两套写者；不得把 DSH 作为新对话内核；研究记忆 `.research/` 只由 core 写入；新工具/配置不得写入 BFF 形成第二权威 |
 | harness + DSH | `harness/`、`control-plane/src/cobble/harness/` | 可选的模型 / Agent 运行时适配层（仅旧路径兼容/诊断） | 不得成为独立执行内核、任务事实源或工具旁路；新对话不依赖 DSH |
 | DSH Session 镜像 | `control-plane/src/cobble/harness/` | 只读镜像 DSH 会话事件 | 不得回写 core 事实 |
 
@@ -35,7 +35,7 @@
 | `control-plane/tests/` | 测试 | 是 | 控制面 pytest |
 | `frontend/src/`、`public/` 等 | 源码 | 是 | 工作台前端 |
 | `harness/{patches,plugins,profiles,scripts}/` | 配置/脚本 | 是 | DSH 适配资产 |
-| `skills/` | 数据 | 是 | 技能卡片与参考资料（`skills/manifest.json` 为索引） |
+| `skills/` | 数据 | 是 | 技能卡片与参考资料（`skills/manifest.json` 为索引）；阶段 3 起同时包含 `skills/<name>/SKILL.md` 技能包（frontmatter/scripts/references/assets），由 core API 管理 |
 | `tools/{manifest.json,env.sh,wrappers,cobble-toolcheck,toolcheck.json}` | 源码/配置 | 是 | 离线工具链定义 |
 | `scripts/` | 脚本 | 是 | 模拟平台、验收、打包、运维 |
 | `testing/` | 源码 | 是 | 模拟比赛平台 `testing.mockplatform`（**是被测对象，不是测试集合**） |

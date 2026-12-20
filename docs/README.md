@@ -31,6 +31,7 @@
 - `docs/THIRD_PARTY_NOTICES.md`：第三方依赖许可清单（Go/npm/Python）。
 - `docs/prtseek-replication/status/phase-1.md`：阶段 1（P0+P1 / M0+M1）实现状态、测试证据、已知限制与阶段 2 交接。
 - `docs/prtseek-replication/status/phase-2.md`：阶段 2（P2 / M2）实现状态：研究协议/四角色/多 Agent/outcome/writeup、schema v18/API/事件/工具、测试结果、偏差与阶段 3 交接。
+- `docs/prtseek-replication/status/phase-3.md`：阶段 3（P3 / M3）实现状态：worker 22/流量/自定义/技能/MCP/浏览器/PTY/设备适配、安全治理、schema v19/API/事件/工具矩阵、Tier 1.5 管理页、测试真实结果、偏差与阶段 4 交接。
 - `README.md`：项目安装、运行和使用说明。
 - `docs/NEXT_ITERATION_PLAN.md`：当前功能基线、后续任务和验收标准。
 - `docs/PLATFORM_CONTRACT.md`：Cobble 与比赛平台之间的稳定契约。

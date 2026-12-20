@@ -48,7 +48,8 @@ Use an ADR when a change affects architecture, a public contract, data schema, P
 - `0033-dsh-reuse-boundary.md`
 - `0034-native-agent-runtime-and-toolbroker.md`（原生 Go core + in-process norma + core 单写者 + ToolBroker 统一 + 双模一体 + 旧 DSH 对话路径处置；见 `docs/prtseek-replication/status/phase-1.md`）
 - `0035-ctf-research-protocol-and-delegation.md`（阶段 2：schema v18、四角色、研究记忆/续研/停滞门禁、委派树、共享预算、provenance 扩展 outcome schema；见 `docs/prtseek-replication/status/phase-2.md`）
+- `0036-ctf-tool-platform-and-policy.md`（阶段 3：schema v19、工具平台/流量/自定义/技能/MCP/浏览器/PTY/设备适配、统一策略与审批/脚本快照/裁判/网络 SSRF、Tier 1.5 管理面；见 `docs/prtseek-replication/status/phase-3.md`）
 
 ## Binding Architecture Baseline
 
-ADR-0029 is the binding decision for backend ownership and workbench scope. It is reinforced by ADR-0034 (native Go core + in-process norma runtime, core single writer, ToolBroker for every tool) and ADR-0035 (phase 2 research protocol, four roles, delegation tree, shared budget, outcome schema). ADR-0031 (single writer / dual graph) and ADR-0033 (DSH is optional diagnostics, not the agent kernel) remain in force. Older ADRs remain valid only where they do not conflict with ADR-0029/0034/0035.
+ADR-0029 is the binding decision for backend ownership and workbench scope. It is reinforced by ADR-0034 (native Go core + in-process norma runtime, core single writer, ToolBroker for every tool) and ADR-0035 (phase 2 research protocol, four roles, delegation tree, shared budget, outcome schema) and ADR-0036 (phase 3 tool platform, schema v19 and unified policy/approval/network governance). ADR-0031 (single writer / dual graph) and ADR-0033 (DSH is optional diagnostics, not the agent kernel) remain in force. Older ADRs remain valid only where they do not conflict with ADR-0029/0034/0035.
