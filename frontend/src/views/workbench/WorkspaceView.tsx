@@ -3,6 +3,7 @@ import { ArrowLeft, Download, File, FileText, Folder, FolderPlus, Pencil, Refres
 import { Button } from "@/components/ui/Button";
 import { ErrorNotice } from "@/components/workbench/ErrorNotice";
 import { Badge, Notice, PageHeader } from "@/components/workbench/Primitives";
+import { useModalFocus } from "@/components/workbench/useModalFocus";
 import { agentApi, type AgentSession } from "@/lib/agent-api";
 import {
   phase4AdminApi,
@@ -41,6 +42,9 @@ export function WorkspaceView({
   const [deleteTarget, setDeleteTarget] = useState<WorkspaceEntry | null>(null);
   const [busy, setBusy] = useState("");
   const uploadRef = useRef<HTMLInputElement | null>(null);
+  const editorRef = useRef<HTMLDivElement | null>(null);
+  const renameRef = useRef<HTMLDivElement | null>(null);
+  const deleteRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -115,6 +119,7 @@ export function WorkspaceView({
 
   const openFile = async (entry: WorkspaceEntry) => {
     if (entry.blocked || entry.type !== "file") return;
+    if (busy === `open:${entry.path}`) return;
     setBusy(`open:${entry.path}`);
     setError(null);
     try {
@@ -131,6 +136,10 @@ export function WorkspaceView({
     if (editing && editing.content !== editing.file.content && !window.confirm(t("workspace.unsaved"))) return;
     setEditing(null);
   };
+
+  useModalFocus(Boolean(editing), closeEditor, editorRef);
+  useModalFocus(Boolean(renameTarget), () => setRenameTarget(null), renameRef);
+  useModalFocus(Boolean(deleteTarget), () => setDeleteTarget(null), deleteRef);
 
   const saveFile = async () => {
     if (!editing || editing.file.readonly) return;
@@ -299,13 +308,13 @@ export function WorkspaceView({
       {!loading && listing && listing.entries.length === 0 && <Notice testId="workspace-empty">{t("workspace.empty")}</Notice>}
       {listing && listing.entries.length > 0 && (
         <div className="data-table-wrap">
-          <table className="data-table workspace-table">
+          <table className="data-table workspace-table" aria-label={t("workspace.tableAria")}>
             <thead>
               <tr>
-                <th>{t("workspace.name")}</th>
-                <th>{t("workspace.size")}</th>
-                <th>{t("workspace.modified")}</th>
-                <th>{t("workspace.actions")}</th>
+                <th scope="col">{t("workspace.name")}</th>
+                <th scope="col">{t("workspace.size")}</th>
+                <th scope="col">{t("workspace.modified")}</th>
+                <th scope="col">{t("workspace.actions")}</th>
               </tr>
             </thead>
             <tbody>
@@ -317,7 +326,7 @@ export function WorkspaceView({
                       {entry.type === "dir" && !entry.blocked ? (
                         <button type="button" className="text-button workspace-name-button" data-testid={`workspace-enter-${entry.path}`} onClick={() => openFolder(entry)}>{entry.name}</button>
                       ) : entry.type === "file" && !entry.blocked ? (
-                        <button type="button" className="text-button workspace-name-button" data-testid={`workspace-open-${entry.path}`} disabled={busy === `open:${entry.path}`} onClick={() => void openFile(entry)}>{entry.name}</button>
+                        <button type="button" className="text-button workspace-name-button" data-testid={`workspace-open-${entry.path}`} aria-busy={busy === `open:${entry.path}`} onClick={() => void openFile(entry)}>{entry.name}</button>
                       ) : (
                         <span className="workspace-name-static">{entry.name}</span>
                       )}
@@ -329,12 +338,12 @@ export function WorkspaceView({
                   <td>
                     <div className="row-actions">
                       {entry.type === "file" && !entry.blocked && (
-                        <a className="text-button" href={phase4AdminApi.workspaceDownloadUrl(effectiveSession, effectiveRoot, entry.path)} download title={t("workspace.download")}><Download size={14} /></a>
+                        <a className="text-button" href={phase4AdminApi.workspaceDownloadUrl(effectiveSession, effectiveRoot, entry.path)} download title={t("workspace.download")} aria-label={t("workspace.downloadAria", { name: entry.name })}><Download size={14} aria-hidden="true" /></a>
                       )}
                       {!readonly && !entry.blocked && (
                         <>
-                          <button type="button" className="text-button" title={t("workspace.rename")} data-testid={`workspace-rename-${entry.path}`} onClick={() => { setRenameTarget(entry); setRenameName(entry.name); }}><Pencil size={14} /></button>
-                          <button type="button" className="text-button" title={t("workspace.delete")} data-testid={`workspace-delete-${entry.path}`} onClick={() => setDeleteTarget(entry)}><Trash2 size={14} /></button>
+                          <button type="button" className="text-button" title={t("workspace.rename")} aria-label={t("workspace.renameAria", { name: entry.name })} data-testid={`workspace-rename-${entry.path}`} onClick={() => { setRenameTarget(entry); setRenameName(entry.name); }}><Pencil size={14} aria-hidden="true" /></button>
+                          <button type="button" className="text-button" title={t("workspace.delete")} aria-label={t("workspace.deleteAria", { name: entry.name })} data-testid={`workspace-delete-${entry.path}`} onClick={() => setDeleteTarget(entry)}><Trash2 size={14} aria-hidden="true" /></button>
                         </>
                       )}
                     </div>
@@ -357,13 +366,13 @@ export function WorkspaceView({
       {editing && (
         <div className="modal-layer" role="dialog" aria-modal="true" aria-label={t("workspace.editorTitle", { path: editing.file.path })} data-testid="workspace-editor">
           <button type="button" className="drawer-scrim" aria-label={t("workspace.close")} onClick={closeEditor} />
-          <div className="dialog workspace-editor-dialog">
+          <div className="dialog workspace-editor-dialog" ref={editorRef} tabIndex={-1}>
             <div className="dialog-heading">
               <div>
                 <h2>{t("workspace.editorTitle", { path: editing.file.path })}</h2>
                 <p>{formatBytes(editing.file.size)} · {editing.file.readonly ? t("workspace.readonly") : `${editing.file.sha256.slice(0, 12)}…`}</p>
               </div>
-              <Button variant="ghost" size="icon-sm" aria-label={t("workspace.close")} onClick={closeEditor}><X size={16} /></Button>
+              <Button variant="ghost" size="icon-sm" aria-label={t("workspace.close")} title={t("workspace.close")} onClick={closeEditor}><X size={16} /></Button>
             </div>
             {editing.file.binary ? (
               <Notice testId="workspace-binary">{t("workspace.binary")}</Notice>
@@ -391,10 +400,11 @@ export function WorkspaceView({
         </div>
       )}
       {renameTarget && (
-        <div className="modal-layer" role="dialog" aria-modal="true" aria-label={t("workspace.rename")} data-testid="workspace-rename-dialog">
-          <div className="dialog">
+        <div className="modal-layer" role="dialog" aria-modal="true" aria-label={t("workspace.renameDialogAria")} data-testid="workspace-rename-dialog">
+          <button type="button" className="drawer-scrim" aria-label={t("common.close")} onClick={() => setRenameTarget(null)} />
+          <div className="dialog" ref={renameRef} tabIndex={-1}>
             <div className="dialog-heading"><h2>{t("workspace.rename")}</h2></div>
-            <label className="field"><span>{t("workspace.renamePrompt")}</span><input autoFocus data-testid="workspace-rename-input" value={renameName} onChange={event => setRenameName(event.target.value)} onKeyDown={event => { if (event.key === "Enter") void renameEntry(); if (event.key === "Escape") setRenameTarget(null); }} /></label>
+            <label className="field"><span>{t("workspace.renamePrompt")}</span><input autoFocus data-testid="workspace-rename-input" aria-label={t("workspace.renamePrompt")} value={renameName} onChange={event => setRenameName(event.target.value)} onKeyDown={event => { if (event.key === "Enter") void renameEntry(); if (event.key === "Escape") setRenameTarget(null); }} /></label>
             <div className="dialog-actions">
               <Button size="sm" variant="outline" onClick={() => setRenameTarget(null)}>{t("common.cancel")}</Button>
               <Button size="sm" data-testid="workspace-rename-confirm" disabled={busy === "rename"} onClick={() => void renameEntry()}>{t("workspace.rename")}</Button>
@@ -403,8 +413,9 @@ export function WorkspaceView({
         </div>
       )}
       {deleteTarget && (
-        <div className="modal-layer" role="dialog" aria-modal="true" aria-label={t("workspace.delete")} data-testid="workspace-delete-dialog">
-          <div className="dialog">
+        <div className="modal-layer" role="dialog" aria-modal="true" aria-label={t("workspace.deleteDialogAria")} data-testid="workspace-delete-dialog">
+          <button type="button" className="drawer-scrim" aria-label={t("common.close")} onClick={() => setDeleteTarget(null)} />
+          <div className="dialog" ref={deleteRef} tabIndex={-1}>
             <div className="dialog-heading"><h2>{t("workspace.delete")}</h2></div>
             <p>{deleteTarget.type === "dir" ? t("workspace.deleteDirConfirm", { name: deleteTarget.name }) : t("workspace.deleteConfirm", { name: deleteTarget.name })}</p>
             <div className="dialog-actions">

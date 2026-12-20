@@ -3,6 +3,7 @@ import { BookOpen, Download, FileText, Plus, RefreshCw, Search, Trash2, X } from
 import { Button } from "@/components/ui/Button";
 import { ErrorNotice } from "@/components/workbench/ErrorNotice";
 import { Badge, Notice, PageHeader } from "@/components/workbench/Primitives";
+import { useModalFocus } from "@/components/workbench/useModalFocus";
 import { agentApi, type AgentSession } from "@/lib/agent-api";
 import { phase4AdminApi, type LibraryChallenge } from "@/lib/agent-admin-api";
 import { queueLibraryDraft } from "@/lib/chat-draft-bridge";
@@ -61,6 +62,10 @@ export function ContestImportView({
   const [ctfdToken, setCtfdToken] = useState("");
   const [ctfdCookie, setCtfdCookie] = useState("");
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const previewRef = useRef<HTMLDivElement | null>(null);
+  const deleteRef = useRef<HTMLDivElement | null>(null);
+  useModalFocus(Boolean(preview), () => setPreview(null), previewRef);
+  useModalFocus(Boolean(deleteTarget), () => setDeleteTarget(null), deleteRef);
 
   const load = useCallback(async (signal?: AbortSignal) => {
     setLoading(true);
@@ -271,10 +276,10 @@ export function ContestImportView({
           </div>
           {loading && <Notice>{t("common.loading")}</Notice>}
           {!loading && challenges.length === 0 && <Notice testId="library-empty">{query ? t("library.noMatch") : t("library.empty")}</Notice>}
-          <div className="library-cards">
+          <div className="library-cards" aria-label={t("library.listAria")}>
             {challenges.map(challenge => (
               <article key={challenge.id} className={`library-card ${selectedId === challenge.id ? "selected" : ""}`} data-testid={`library-card-${challenge.id}`}>
-                <button type="button" className="library-card-main" onClick={() => setSelectedId(challenge.id)}>
+                <button type="button" className="library-card-main" aria-pressed={selectedId === challenge.id} aria-label={t("library.cardSelectAria", { title: challenge.title })} onClick={() => setSelectedId(challenge.id)}>
                   <span className="library-card-icon"><BookOpen size={16} /></span>
                   <span>
                     <strong>{challenge.title}</strong>
@@ -284,7 +289,7 @@ export function ContestImportView({
                 </button>
                 <div className="library-card-actions">
                   <Button size="sm" data-testid={`library-add-${challenge.id}`} disabled={busy === `draft:${challenge.id}`} onClick={() => void addToDraft(challenge)}><Plus size={14} />{t("library.addToDraft")}</Button>
-                  <Button size="sm" variant="ghost" aria-label={t("library.delete")} data-testid={`library-delete-${challenge.id}`} onClick={() => setDeleteTarget(challenge)}><Trash2 size={14} /></Button>
+                  <Button size="sm" variant="ghost" aria-label={t("library.deleteAria", { title: challenge.title })} title={t("library.delete")} data-testid={`library-delete-${challenge.id}`} onClick={() => setDeleteTarget(challenge)}><Trash2 size={14} aria-hidden="true" /></Button>
                 </div>
               </article>
             ))}
@@ -373,20 +378,21 @@ export function ContestImportView({
       </section>
 
       {preview && (
-        <div className="modal-layer" role="dialog" aria-modal="true" aria-label={preview.name} data-testid="library-preview-dialog">
+        <div className="modal-layer" role="dialog" aria-modal="true" aria-label={t("library.previewDialogAria", { name: preview.name })} data-testid="library-preview-dialog">
           <button type="button" className="drawer-scrim" aria-label={t("library.close")} onClick={() => setPreview(null)} />
-          <div className="dialog workspace-editor-dialog">
+          <div className="dialog workspace-editor-dialog" ref={previewRef} tabIndex={-1}>
             <div className="dialog-heading">
               <h2>{preview.name}</h2>
-              <Button variant="ghost" size="icon-sm" aria-label={t("library.close")} onClick={() => setPreview(null)}><X size={16} /></Button>
+              <Button variant="ghost" size="icon-sm" aria-label={t("library.close")} title={t("library.close")} onClick={() => setPreview(null)}><X size={16} /></Button>
             </div>
             {preview.loading ? <Notice>{t("common.loading")}</Notice> : preview.binary ? <Notice>{t("workspace.binary")}</Notice> : <pre className="legal-text" tabIndex={0}>{preview.content}</pre>}
           </div>
         </div>
       )}
       {deleteTarget && (
-        <div className="modal-layer" role="dialog" aria-modal="true" aria-label={t("library.delete")} data-testid="library-delete-dialog">
-          <div className="dialog">
+        <div className="modal-layer" role="dialog" aria-modal="true" aria-label={t("library.deleteDialogAria")} data-testid="library-delete-dialog">
+          <button type="button" className="drawer-scrim" aria-label={t("common.close")} onClick={() => setDeleteTarget(null)} />
+          <div className="dialog" ref={deleteRef} tabIndex={-1}>
             <div className="dialog-heading"><h2>{t("library.delete")}</h2></div>
             <p>{t("library.deleteConfirm", { title: deleteTarget.title })}</p>
             <div className="dialog-actions">

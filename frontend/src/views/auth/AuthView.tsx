@@ -1,9 +1,10 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 import { Eye, EyeOff, Lock, ShieldCheck } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { ErrorNotice } from "@/components/workbench/ErrorNotice";
 import { Notice } from "@/components/workbench/Primitives";
 import { LegalDialog } from "@/components/workbench/LegalDialog";
+import { useModalFocus } from "@/components/workbench/useModalFocus";
 import {
   AuthApiError,
   acceptTerms,
@@ -84,6 +85,8 @@ export function AuthView({
   const [legalOpen, setLegalOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<unknown>(null);
+  const termsDialogRef = useRef<HTMLDivElement | null>(null);
+  useModalFocus(termsOpen, () => setTermsOpen(false), termsDialogRef);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -172,7 +175,7 @@ export function AuthView({
           {notice && <Notice>{notice}</Notice>}
           {status.auth_disabled && <Notice>{t("auth.authDisabled")}</Notice>}
           {error !== null && <Notice tone="error" testId="auth-error">{authErrorText(error)}</Notice>}
-          <form className="auth-form" onSubmit={event => void submit(event)} noValidate>
+          <form className="auth-form" onSubmit={event => void submit(event)} noValidate aria-busy={busy}>
             <label className="auth-field">
               <span>{t("auth.username")}</span>
               <input
@@ -189,6 +192,7 @@ export function AuthView({
               <span>{t("auth.password")}</span>
               <div className="auth-password-row">
                 <input
+                  id="auth-password-input"
                   data-testid="auth-password"
                   type={passwordType}
                   autoComplete={setup ? "new-password" : "current-password"}
@@ -199,8 +203,10 @@ export function AuthView({
                 <button
                   type="button"
                   className="auth-reveal"
-                  aria-label={t("auth.password")}
+                  aria-label={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
+                  title={showPassword ? t("auth.hidePassword") : t("auth.showPassword")}
                   aria-pressed={showPassword}
+                  aria-controls="auth-password-input"
                   onClick={() => setShowPassword(current => !current)}
                 >
                   {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -249,7 +255,8 @@ export function AuthView({
 
       {termsOpen && (
         <div className="modal-layer" role="dialog" aria-modal="true" aria-label={t("auth.termsTitle")} data-testid="auth-terms-dialog">
-          <div className="dialog auth-terms-dialog">
+          <button type="button" className="drawer-scrim" aria-label={t("common.close")} onClick={() => setTermsOpen(false)} />
+          <div className="dialog auth-terms-dialog" ref={termsDialogRef} tabIndex={-1}>
             <div className="dialog-heading">
               <div>
                 <h2>{t("auth.termsTitle")}</h2>
@@ -258,7 +265,7 @@ export function AuthView({
             </div>
             {termsLoading && <Notice>{t("common.loading")}</Notice>}
             {termsError !== null && <ErrorNotice error={termsError} />}
-            <pre className="legal-text" tabIndex={0}>{termsDoc?.markdown || ""}</pre>
+            <pre className="legal-text" tabIndex={0} aria-label={t("auth.termsDialogAria")}>{termsDoc?.markdown || ""}</pre>
             <div className="dialog-actions">
               <Button variant="outline" size="sm" onClick={() => setLegalOpen(true)}>{t("auth.source")}</Button>
               <Button data-testid="auth-terms-accept" size="sm" disabled={termsDoc === null} onClick={acceptTermsNow}>{t("auth.termsAccept")}</Button>

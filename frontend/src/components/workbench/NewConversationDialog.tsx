@@ -1,8 +1,9 @@
 import { X } from "lucide-react";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { ErrorNotice } from "@/components/workbench/ErrorNotice";
 import { Field, Notice } from "@/components/workbench/Primitives";
+import { useModalFocus } from "@/components/workbench/useModalFocus";
 import { newIdempotencyKey } from "@/lib/workbench/http";
 import { t } from "@/i18n";
 import type { CaseSummary, Challenge, Project } from "@/lib/workbench-types";
@@ -29,6 +30,8 @@ export function NewConversationDialog({ open, cases, challenges, projects, activ
   // The key belongs to this intent: it survives a retry of the same submission and
   // is rotated only when the operator changes what is being created.
   const [key, setKey] = useState(newIdempotencyKey);
+  const dialogRef = useRef<HTMLFormElement | null>(null);
+  useModalFocus(open, onClose, dialogRef);
   if (!open) return null;
   const selected = scoped.find(item => item.id === caseId) ?? scoped[0];
   const label = (item: CaseSummary) => {
@@ -44,9 +47,9 @@ export function NewConversationDialog({ open, cases, challenges, projects, activ
     finally { setBusy(false); }
   };
   return (
-    <div className="modal-layer" data-testid="new-conversation-dialog">
+    <div className="modal-layer" role="dialog" aria-modal="true" aria-label={t("dialog.newConversationAria")} data-testid="new-conversation-dialog">
       <button className="drawer-scrim" aria-label={t("dialog.cancelNewConversation")} onClick={onClose} />
-      <form className="dialog" onSubmit={event => { event.preventDefault(); void submit(); }}>
+      <form className="dialog" ref={dialogRef} tabIndex={-1} onSubmit={event => { event.preventDefault(); void submit(); }}>
         <div className="dialog-heading"><div><h2>{t("dialog.newConversation")}</h2><p>{t("dialog.newConversationDescription")}</p></div><Button type="button" variant="ghost" size="icon-sm" aria-label={t("common.close")} onClick={onClose}><X size={17} /></Button></div>
         {scoped.length === 0 ? <ErrorNotice error={t("dialog.noCase")} /> : (
           <>

@@ -8,6 +8,8 @@ import {
   ChevronRight,
   Clock,
   Download,
+  ChevronUp,
+  ExternalLink,
   FileCode,
   FileText,
   FlaskConical,
@@ -31,11 +33,30 @@ import {
   X,
   XCircle,
 } from "lucide-react";
-import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ChangeEvent, type DragEvent, type KeyboardEvent } from "react";
 import { ErrorNotice } from "@/components/workbench/ErrorNotice";
 import { Markdown } from "@/components/workbench/Markdown";
+import {
+  approvalStatusLabel,
+  btwStatusLabel,
+  btwStatusTone,
+  endReasonLabel,
+  endReasonTone,
+  eventLabel,
+  executionLabel,
+  executionTone,
+  formatClockTime,
+  formatMonthDayTime,
+  latestActivity,
+  outcomeLabel,
+  outcomeTone,
+  researchStatusLabel,
+  riskLabel,
+  verificationLevelLabel,
+} from "@/components/workbench/agent-status";
+import { useModalFocus } from "@/components/workbench/useModalFocus";
 import { Button } from "@/components/ui/Button";
-import { errorMessage, formatElapsed, formatTokens, t, type MessageKey } from "@/i18n";
+import { enumLabel, errorMessage, formatElapsed, formatTokens, t, type MessageKey } from "@/i18n";
 import {
   agentApi,
   type AgentApproval,
@@ -109,6 +130,9 @@ interface ApprovalTranscriptItem {
   risk: string;
   rule: string;
   detail: unknown;
+  inputSha256: string;
+  expiresAt: number;
+  judge: string;
   createdAt: number;
 }
 
@@ -156,8 +180,8 @@ interface DelegationTranscriptItem {
 
 type TranscriptItem =
   | { kind: "user"; key: string; text: string; attachments: AgentAttachment[]; createdAt: number }
-  | { kind: "thinking"; key: string; text: string }
-  | { kind: "text"; key: string; text: string; runId: string }
+  | { kind: "thinking"; key: string; text: string; createdAt?: number }
+  | { kind: "text"; key: string; text: string; runId: string; createdAt?: number }
   | ToolTranscriptItem
   | ApprovalTranscriptItem
   | ResearchTranscriptItem
@@ -166,6 +190,11 @@ type TranscriptItem =
   | DelegationTranscriptItem
   | { kind: "error"; key: string; status: string; message: string }
   | { kind: "notice"; key: string; status: string; title: string; detail: string };
+
+const useIsomorphicLayoutEffect = typeof window === "undefined" ? useEffect : useLayoutEffect;
+
+const TRANSCRIPT_PAGE = 80;
+const BTW_PAGE = 20;
 
 const TOOL_LABELS: Record<ToolStatus, MessageKey> = {
   pending: "agent.transcript.toolPending",
@@ -192,7 +221,34 @@ const FILE_KIND_KEYS: Record<string, MessageKey> = {
 };
 
 function asRecord(value: unknown): Record<string, any> {
+  // Core events may carry redacted tool input/args either as an object or as a
+  // JSON string (redactJSONInput returns a string). Accept both so previews,
+  // approval context and detail blocks never collapse to "{}".
+  if (typeof value === "string") {
+    try {
+      const parsed: unknown = JSON.parse(value);
+      return parsed && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, any>) : {};
+    } catch {
+      return {};
+    }
+  }
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Record<string, any>) : {};
+}
+
+/** Pretty-print a tool input/args value that may be an object or a JSON string. */
+function prettyInput(value: unknown): string {
+  if (typeof value === "string") {
+    try {
+      return JSON.stringify(JSON.parse(value), null, 2);
+    } catch {
+      return value;
+    }
+  }
+  try {
+    return JSON.stringify(value ?? {}, null, 2);
+  } catch {
+    return String(value);
+  }
 }
 
 function asString(value: unknown): string {
@@ -246,13 +302,6 @@ function toolPreview(input: unknown, toolName = ""): string {
   return raw.length > 120 ? `${raw.slice(0, 120)}…` : raw;
 }
 
-function outcomeTone(state: string): "ok" | "warn" | "bad" | "idle" {
-  if (state === "verified") return "ok";
-  if (state === "partial") return "warn";
-  if (state === "blocked") return "bad";
-  return "idle";
-}
-
 function formatOutcomeEvidence(evidence: AgentOutcomeEvidenceRef[] | undefined, translate: typeof t): string {
   if (!evidence || evidence.length === 0) return translate("agent.outcome.noEvidence");
   return evidence.map(item => (item.session_id ? `${item.session_id}#${item.id}` : item.id)).join(", ");
@@ -293,7 +342,7 @@ export function buildTranscript(events: AgentEvent[]): TranscriptItem[] {
   let lastSegmentKind = "";
   let lastSegmentRun = "";
 
-  const appendSegment = (kind: "thinking" | "text", runId: string, text: string) => {
+  const appendSegment = (kind: "thinking" | "text", runId: string, text: string, createdAt: number) => {
     if (!text) return;
     if (lastSegmentKind === kind && lastSegmentRun === runId && items.length > 0) {
       const last = items[items.length - 1];
@@ -302,7 +351,7 @@ export function buildTranscript(events: AgentEvent[]): TranscriptItem[] {
         return;
       }
     }
-    items.push({ kind, key: `${kind}-${events.length}-${items.length}`, text, ...(kind === "text" ? { runId } : {}) } as TranscriptItem);
+    items.push({ kind, key: `${kind}-${events.length}-${items.length}`, text, createdAt, ...(kind === "text" ? { runId } : {}) } as TranscriptItem);
     lastSegmentKind = kind;
     lastSegmentRun = runId;
   };
@@ -323,10 +372,10 @@ export function buildTranscript(events: AgentEvent[]): TranscriptItem[] {
         break;
       }
       case "assistant.thinking_delta":
-        appendSegment("thinking", ev.run_id, asString(payload.text));
+        appendSegment("thinking", ev.run_id, asString(payload.text), ev.created_at);
         break;
       case "assistant.text_delta":
-        appendSegment("text", ev.run_id, asString(payload.text));
+        appendSegment("text", ev.run_id, asString(payload.text), ev.created_at);
         break;
       case "tool.requested": {
         const toolRunId = asString(payload.tool_run_id) || asString(payload.tool_use_id) || `tool-${ev.seq}`;
@@ -373,6 +422,9 @@ export function buildTranscript(events: AgentEvent[]): TranscriptItem[] {
           risk: asString(payload.risk),
           rule: asString(payload.rule),
           detail: payload.detail ?? {},
+          inputSha256: asString(payload.input_sha256),
+          expiresAt: typeof payload.expires_at === "number" ? payload.expires_at : 0,
+          judge: asString(asRecord(payload.detail).judge),
           createdAt: ev.created_at,
         };
         if (approvalId) approvalsById.set(approvalId, items.length);
@@ -561,6 +613,51 @@ export function buildTranscript(events: AgentEvent[]): TranscriptItem[] {
         items.push({ kind: "notice", key: `notice-${ev.seq}`, status: "interrupted", title: t("agent.transcript.interruptedTitle"), detail: asString(payload.error) || asString(payload.reason) });
         lastSegmentKind = "";
         break;
+      case "archive.created":
+        items.push({
+          kind: "notice", key: `notice-${ev.seq}`, status: "archive",
+          title: t("agent.archive.transcriptCreated", { filename: asString(payload.filename) }),
+          detail: asString(payload.reason),
+        });
+        lastSegmentKind = "";
+        break;
+      case "archive.failed":
+        items.push({
+          kind: "error", key: `error-${ev.seq}`, status: "archive_failed",
+          message: t("agent.archive.transcriptFailed", { error: asString(payload.error) }),
+        });
+        lastSegmentKind = "";
+        break;
+      case "prompt.template_error":
+        items.push({
+          kind: "notice", key: `notice-${ev.seq}`, status: "prompt_error",
+          title: t("agent.transcript.promptTemplateError"),
+          detail: asString(payload.error),
+        });
+        lastSegmentKind = "";
+        break;
+      case "model.fallback":
+        items.push({
+          kind: "notice", key: `notice-${ev.seq}`, status: "model",
+          title: t("agent.transcript.modelFallback", {
+            from: asString(payload.from_model) || asString(payload.from_profile_id),
+            to: asString(payload.to_model) || asString(payload.to_profile_id),
+          }),
+          detail: asString(payload.reason),
+        });
+        lastSegmentKind = "";
+        break;
+      case "model.attempt_failed":
+        items.push({
+          kind: "notice", key: `notice-${ev.seq}`, status: "model",
+          title: t("agent.transcript.modelAttemptFailed", {
+            attempt: typeof payload.attempt === "number" ? payload.attempt : 1,
+            reason: asString(payload.reason),
+          }),
+          detail: asString(payload.model),
+        });
+        lastSegmentKind = "";
+        break;
       case "skill.loaded":
         items.push({
           kind: "notice", key: `notice-${ev.seq}`, status: "skill", title: t("agent.transcript.eventSkill"),
@@ -604,6 +701,91 @@ function runEvents(events: AgentEvent[]): boolean {
     else if (ev.type === "run.finished" || ev.type === "run.interrupted") active = false;
   }
   return active;
+}
+
+export type TranscriptStepSegment = { kind: "thinking" | "text"; text: string };
+
+export type TranscriptUnit =
+  | { kind: "round"; key: string; round: number }
+  | { kind: "item"; key: string; item: TranscriptItem }
+  | { kind: "answer"; key: string; text: string; createdAt?: number; runId: string }
+  | { kind: "step"; key: string; segments: TranscriptStepSegment[]; summary: string; hasReasoning: boolean };
+
+function firstLine(value: string): string {
+  const line = value.split("\n").find(item => item.trim().length > 0) ?? "";
+  return line.replace(/\s+/g, " ").trim();
+}
+
+/**
+ * Render-time grouping on top of the persisted transcript:
+ * - every run's last text segment is the answer (RESULT, never folded);
+ * - adjacent non-answer thinking/text segments become one collapsible step row
+ *   (marked "contains reasoning" when it has thinking), matching prtseek's MessageBlock;
+ * - users start a new round: a divider is emitted before round 2+.
+ * buildTranscript stays unchanged so the transcript still mirrors persisted events.
+ */
+export function buildRenderUnits(items: TranscriptItem[], roundOffset = 0): TranscriptUnit[] {
+  // A run may contain several assistant segments: a natural text end followed by
+  // a host-injected research continuation checkpoint keeps the same run id. The
+  // last text of every segment is a visible answer; only earlier texts (which
+  // are intermediate narration before a tool call) fold into the step row.
+  const answerIndexes = new Set<number>();
+  let lastTextIndex = -1;
+  const closeSegment = () => {
+    if (lastTextIndex >= 0) answerIndexes.add(lastTextIndex);
+    lastTextIndex = -1;
+  };
+  items.forEach((item, index) => {
+    if (item.kind === "user" || (item.kind === "notice" && item.status === "continuation")) {
+      closeSegment();
+      return;
+    }
+    if (item.kind === "text") lastTextIndex = index;
+  });
+  closeSegment();
+  const units: TranscriptUnit[] = [];
+  let pending: TranscriptStepSegment[] = [];
+  let round = roundOffset;
+  const flushSteps = () => {
+    if (pending.length === 0) return;
+    const segments = pending;
+    pending = [];
+    const hasReasoning = segments.some(segment => segment.kind === "thinking");
+    const preferred = segments.find(segment => segment.kind === "text") ?? segments[0];
+    const summary = firstLine(preferred.text).slice(0, 96);
+    units.push({ kind: "step", key: `step-${units.length}-${segments.length}`, segments, summary, hasReasoning });
+  };
+  items.forEach((item, index) => {
+    if (item.kind === "user") {
+      flushSteps();
+      round += 1;
+      if (round > 1) units.push({ kind: "round", key: `round-${round}-${item.key}`, round });
+      units.push({ kind: "item", key: item.key, item });
+      return;
+    }
+    if (item.kind === "thinking") {
+      pending.push({ kind: "thinking", text: item.text });
+      return;
+    }
+    if (item.kind === "text") {
+      const isAnswer = answerIndexes.has(index);
+      if (isAnswer) {
+        flushSteps();
+        units.push({ kind: "answer", key: item.key, text: item.text, createdAt: item.createdAt, runId: item.runId });
+      } else {
+        pending.push({ kind: "text", text: item.text });
+      }
+      return;
+    }
+    flushSteps();
+    units.push({ kind: "item", key: item.key, item });
+  });
+  flushSteps();
+  return units;
+}
+
+function isApprovalExpired(item: { status: string; expiresAt: number }, nowMs: number): boolean {
+  return item.status === "pending" && item.expiresAt > 0 && nowMs / 1000 >= item.expiresAt;
 }
 
 export function AgentChatView({ sessionId, draftRequest, selectSession }: Props) {
@@ -652,6 +834,11 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
   const [stopping, setStopping] = useState(false);
   const [actionError, setActionError] = useState<unknown>(null);
   const [dragOver, setDragOver] = useState(false);
+  const [mobileList, setMobileList] = useState(false);
+  const [visibleCount, setVisibleCount] = useState(TRANSCRIPT_PAGE);
+  const [loadingOlder, setLoadingOlder] = useState(false);
+  const [childExpanded, setChildExpanded] = useState<Record<string, boolean>>({});
+  const [btwVisibleCount, setBtwVisibleCount] = useState(BTW_PAGE);
 
   const [expandedTools, setExpandedTools] = useState<Set<string>>(new Set());
   const [toolDetails, setToolDetails] = useState<Record<string, { loading: boolean; error?: unknown; data?: AgentToolRun }>>({});
@@ -665,7 +852,7 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
   const [btwLoading, setBtwLoading] = useState(false);
   const [btwBusy, setBtwBusy] = useState(false);
   const [btwError, setBtwError] = useState<unknown>(null);
-  const [btwWidth, setBtwWidth] = useState(380);
+  const [btwWidth, setBtwWidth] = useState(() => (typeof window === "undefined" ? 380 : Math.min(620, Math.max(280, Math.round(window.innerWidth * 0.38)))));
   const [btwDragging, setBtwDragging] = useState(false);
   const [archives, setArchives] = useState<AgentArchive[]>([]);
   const [archivesError, setArchivesError] = useState<unknown>(null);
@@ -689,6 +876,27 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
   const autoSelectDone = useRef(false);
   const idemRef = useRef("");
   const nearBottomRef = useRef(true);
+  const pendingAnchorRef = useRef<{ height: number; top: number } | null>(null);
+  const sessionsSeqRef = useRef(0);
+  const dragDepthRef = useRef(0);
+  const filesDialogRef = useRef<HTMLDivElement | null>(null);
+  const libraryDialogRef = useRef<HTMLDivElement | null>(null);
+
+  const openSession = useCallback((id: string) => {
+    selectSession(id);
+    setMobileList(false);
+  }, [selectSession]);
+
+  const closeFiles = useCallback(() => {
+    setFilesOpen(false);
+    setPreviewPath("");
+    setPreviewSessionId("");
+    setPreview(null);
+    setPreviewError(null);
+  }, []);
+
+  useModalFocus(filesOpen, closeFiles, filesDialogRef);
+  useModalFocus(libraryOpen, () => setLibraryOpen(false), libraryDialogRef);
 
   const applyLibraryDraft = useCallback((item: LibraryDraftItem) => {
     const addition = item.text.trim();
@@ -790,16 +998,21 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
     return Boolean(research.run || research.objective || (research.entries && research.entries.length > 0) || (research.completion_criteria && research.completion_criteria.length > 0));
   }, [overview?.research]);
 
+  // Session list responses are applied only when they belong to the newest
+  // request: a poll that started before a delete must not resurrect the row.
   const refreshSessions = useCallback(async (signal?: AbortSignal) => {
+    const seq = sessionsSeqRef.current + 1;
+    sessionsSeqRef.current = seq;
     try {
       const list = await agentApi.listSessions(signal);
+      if (seq !== sessionsSeqRef.current) return;
       setSessions(list);
       setSessionsError(null);
     } catch (cause) {
-      if (signal?.aborted) return;
+      if (signal?.aborted || seq !== sessionsSeqRef.current) return;
       setSessionsError(cause);
     } finally {
-      setSessionsLoading(false);
+      if (seq === sessionsSeqRef.current) setSessionsLoading(false);
     }
   }, []);
 
@@ -878,9 +1091,9 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
     if (sessionsLoading || autoSelectDone.current) return;
     autoSelectDone.current = true;
     if (!sessionId && draftRequest === 0 && sessions.length > 0) {
-      selectSession(sessions[0].id);
+      openSession(sessions[0].id);
     }
-  }, [sessions, sessionsLoading, sessionId, draftRequest, selectSession]);
+  }, [sessions, sessionsLoading, sessionId, draftRequest, openSession]);
 
   // Reset per-session state and load the full event history.
   useEffect(() => {
@@ -896,6 +1109,13 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
     setApprovalNotes({});
     setChildren([]);
     setChildrenError(null);
+    setVisibleCount(TRANSCRIPT_PAGE);
+    setLoadingOlder(false);
+    setChildExpanded({});
+    setBtwVisibleCount(BTW_PAGE);
+    setBtwOpen(false);
+    pendingAnchorRef.current = null;
+    nearBottomRef.current = true;
     lastSeqRef.current = 0;
     setLoadedSessionId("");
     if (!sessionId) {
@@ -1009,6 +1229,22 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
     element.scrollTop = element.scrollHeight;
   }, [transcript, running]);
 
+  // Loading older records prepends entries: restore the reading offset so the
+  // viewport does not jump to a different message.
+  useIsomorphicLayoutEffect(() => {
+    const element = scrollRef.current;
+    const anchor = pendingAnchorRef.current;
+    if (!element || !anchor) return;
+    element.scrollTop = anchor.top + (element.scrollHeight - anchor.height);
+    pendingAnchorRef.current = null;
+    setLoadingOlder(false);
+    nearBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight <= 80;
+  }, [visibleCount, transcript.length]);
+
+  useEffect(() => {
+    if (loadingOlder && transcript.length <= visibleCount) setLoadingOlder(false);
+  }, [loadingOlder, transcript.length, visibleCount]);
+
   // Auto-resize the composer textarea.
   useEffect(() => {
     const element = textareaRef.current;
@@ -1029,7 +1265,8 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
     setActionError(null);
     setDraftModel(defaultModel?.id ?? "");
     setDraftRole("triage");
-    selectSession("");
+    setMobileList(false);
+    openSession("");
   };
 
   const addFiles = (incoming: File[]) => {
@@ -1065,6 +1302,7 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
 
   const onDrop = (event: DragEvent<HTMLDivElement>) => {
     event.preventDefault();
+    dragDepthRef.current = 0;
     setDragOver(false);
     addFiles(Array.from(event.dataTransfer.files ?? []));
   };
@@ -1072,6 +1310,7 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
   const send = async () => {
     const text = draft.trim();
     if ((!text && files.length === 0) || sending) return;
+    nearBottomRef.current = true;
     setSending(true);
     setActionError(null);
     let sid = sessionId;
@@ -1083,7 +1322,7 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
         });
         sid = created.id;
         setSessions(prev => [created, ...prev.filter(item => item.id !== created.id)]);
-        selectSession(created.id);
+        openSession(created.id);
       }
       let attachments: AgentAttachment[] = [];
       if (files.length > 0) {
@@ -1135,6 +1374,9 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
     }
   };
 
+  // Stopping is asynchronous: the request does not flip "running"; we keep the
+  // button disabled ("stopping...") until polling observes the terminal run, so a
+  // second click cannot race the first.
   const stop = async () => {
     if (!sessionId || stopping) return;
     setStopping(true);
@@ -1144,13 +1386,12 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
       await refreshIncremental(sessionId);
     } catch (cause) {
       setActionError(cause);
-    } finally {
       setStopping(false);
     }
   };
 
   const onComposerKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.nativeEvent.isComposing) return;
+    if (event.nativeEvent.isComposing || event.nativeEvent.keyCode === 229) return;
     const wantsSend = sendKeyMode === "ctrl"
       ? event.key === "Enter" && (event.ctrlKey || event.metaKey)
       : event.key === "Enter" && !event.shiftKey;
@@ -1247,9 +1488,11 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
       const remaining = sessions.filter(entry => entry.id !== item.id);
       setSessions(remaining);
       if (sessionId === item.id) {
-        selectSession(remaining[0]?.id ?? "");
+        openSession(remaining[0]?.id ?? "");
       }
       setBtwItems(prev => prev.filter(entry => entry.session_id !== item.id));
+      // Reconcile with server truth; this also supersedes in-flight list polls.
+      await refreshSessions();
     } catch (cause) {
       setActionError(cause);
     }
@@ -1385,6 +1628,28 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
     }
   };
 
+  const restoreArchiveNow = async (archiveId: string) => {
+    if (archiveBusy) return;
+    setArchiveBusy(`restore:${archiveId}`);
+    setArchiveNotice("");
+    setArchivesError(null);
+    try {
+      const result = await agentApi.restoreAgentArchive(archiveId);
+      setArchiveNotice(t("agent.archive.restored", {
+        id: result.session.id,
+        messages: String(result.restore.messages_restored),
+        files: String(result.restore.files_restored),
+      }));
+      await refreshSessions();
+      openSession(result.session.id);
+      setFilesOpen(false);
+    } catch (cause) {
+      setArchivesError(cause);
+    } finally {
+      setArchiveBusy("");
+    }
+  };
+
   const refreshSideQuestions = useCallback(async (signal?: AbortSignal) => {
     if (!sessionId) {
       setBtwItems([]);
@@ -1412,10 +1677,29 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
     };
   }, [btwOpen, sessionId, refreshSideQuestions]);
 
+  // Esc closes the side-question panel (unless a modal dialog is on top), and the
+  // draggable width is kept within 280px..65% of the viewport on resize.
+  useEffect(() => {
+    if (!btwOpen) return undefined;
+    const onKey = (event: globalThis.KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      if (document.querySelector('[role="dialog"][aria-modal="true"]')) return;
+      setBtwOpen(false);
+    };
+    const onResize = () => setBtwWidth(current => Math.min(Math.round(window.innerWidth * 0.65), Math.max(280, current)));
+    window.addEventListener("keydown", onKey);
+    window.addEventListener("resize", onResize);
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      window.removeEventListener("resize", onResize);
+    };
+  }, [btwOpen]);
+
   const openBtw = (approvalId = "") => {
     setBtwApprovalId(approvalId);
     setBtwOpen(true);
     setBtwError(null);
+    setBtwVisibleCount(BTW_PAGE);
     if (sessionId) {
       const controller = new AbortController();
       void refreshSideQuestions(controller.signal);
@@ -1479,8 +1763,35 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
   const filteredSessions = sessions.filter(item => {
     const term = search.trim().toLowerCase();
     if (!term) return true;
-    return item.title.toLowerCase().includes(term) || item.id.toLowerCase().includes(term) || (item.model_profile_id ?? "").toLowerCase().includes(term);
+    return item.title.toLowerCase().includes(term)
+      || item.id.toLowerCase().includes(term)
+      || (item.model_profile_id ?? "").toLowerCase().includes(term)
+      || (item.agent_key ?? "").toLowerCase().includes(term)
+      || roleLabel(item.agent_key || "triage").toLowerCase().includes(term);
   });
+
+  const visibleTranscript = useMemo(() => transcript.slice(Math.max(0, transcript.length - visibleCount)), [transcript, visibleCount]);
+  const hiddenCount = Math.max(0, transcript.length - visibleCount);
+  const hiddenUserCount = useMemo(() => transcript.slice(0, Math.max(0, transcript.length - visibleCount)).filter(item => item.kind === "user").length, [transcript, visibleCount]);
+  const renderUnits = useMemo(() => buildRenderUnits(visibleTranscript, hiddenUserCount), [visibleTranscript, hiddenUserCount]);
+  const activity = useMemo(() => latestActivity(events), [events]);
+  const approvalItems = useMemo(() => transcript.filter((item): item is ApprovalTranscriptItem => item.kind === "approval"), [transcript]);
+  const toolByRunId = useMemo(() => {
+    const map = new Map<string, ToolTranscriptItem>();
+    for (const item of transcript) if (item.kind === "tool") map.set(item.toolRunId, item);
+    return map;
+  }, [transcript]);
+  const btwSnapshot = useMemo(() => approvalItems.find(item => item.approvalId === btwApprovalId) ?? null, [approvalItems, btwApprovalId]);
+  const visibleBtw = btwItems.slice(0, btwVisibleCount);
+  const hiddenBtwCount = Math.max(0, btwItems.length - visibleBtw.length);
+
+  const loadOlder = () => {
+    if (hiddenCount === 0 || loadingOlder) return;
+    const element = scrollRef.current;
+    if (element) pendingAnchorRef.current = { height: element.scrollHeight, top: element.scrollTop };
+    setLoadingOlder(true);
+    setVisibleCount(current => Math.min(transcript.length, current + TRANSCRIPT_PAGE));
+  };
 
   const modelValue = session ? session.model_profile_id || defaultModel?.id || "" : draftModel || defaultModel?.id || "";
   const canSend = !sending && (draft.trim().length > 0 || files.length > 0);
@@ -1493,13 +1804,29 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
 
   const statusLabel = running ? t("agent.status.running") : overview?.session.status === "error" ? t("agent.status.error") : t("agent.status.idle");
   const statusClass = running ? "warn" : overview?.session.status === "error" ? "bad" : "ok";
+  const executionState = running ? "running" : (overview?.latest_run?.status || "idle");
+  const latestOutcome = overview?.latest_outcome ?? null;
+  const latestReason = running ? "" : (overview?.latest_run ? (overview.latest_run.terminal_reason || overview.latest_run.status) : "");
+  const cacheReadTokens = overview?.usage.cache_read_tokens ?? 0;
+  const totalTokens = (overview?.usage.input_tokens ?? 0) + (overview?.usage.output_tokens ?? 0);
+  const callsUsed = overview?.workflow?.model_calls_used ?? 0;
+  const callsBudget = overview?.workflow?.model_call_budget ?? 0;
+  const activeChildren = overview?.workflow?.active_children ?? overview?.workflow?.active_direct_children ?? 0;
+  const hasOutcomeContent = Boolean(latestOutcome && (latestOutcome.summary || latestOutcome.criterion || latestOutcome.verification || (latestOutcome.evidence?.length ?? 0) > 0 || (latestOutcome.artifacts?.length ?? 0) > 0));
+  const composerPlaceholder = session
+    ? (sendKeyMode === "ctrl" ? t("agent.composer.placeholderCtrl") : t("agent.composer.placeholder"))
+    : t("agent.draft.placeholder");
+  const activeChildCount = children.filter(child => child.state === "running").length;
 
   return (
-    <div className="agent-chat-shell" data-testid="page-agent-chat">
-      <aside className="agent-session-column">
+    <div className={cn("agent-chat-shell", mobileList && "mobile-list")} data-testid="page-agent-chat">
+      <aside className="agent-session-column" data-testid="agent-session-column">
         <div className="agent-session-head">
           <span className="agent-mono-label">{t("agent.session.manage")}</span>
           <div className="agent-session-actions">
+            <Button variant="ghost" size="icon-sm" className="agent-mobile-back" aria-label={t("agent.session.backToChat")} title={t("agent.session.backToChat")} onClick={() => setMobileList(false)} data-testid="agent-mobile-back">
+              <ArrowLeft size={15} />
+            </Button>
             <Button variant="ghost" size="icon-sm" aria-label={t("agent.overview.refresh")} title={t("agent.overview.refresh")} onClick={() => void refreshSessions()} data-testid="agent-sessions-refresh">
               <RefreshCw size={15} />
             </Button>
@@ -1515,17 +1842,17 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
           </Button>
         </div>
         <label className="agent-session-search">
-          <Search size={14} />
+          <Search size={14} aria-hidden="true" />
           <input
             data-testid="agent-session-search"
-            aria-label={t("agent.session.searchPlaceholder")}
+            aria-label={t("agent.session.searchLabel")}
             placeholder={t("agent.session.searchPlaceholder")}
             value={search}
             onChange={event => setSearch(event.target.value)}
           />
         </label>
-        <div className="agent-session-list" data-testid="agent-session-list">
-          {sessionsLoading && <div className="agent-state-line"><Loader2 className="animate-spin" size={14} />{t("agent.loading")}</div>}
+        <div className="agent-session-list" data-testid="agent-session-list" role="list" aria-label={t("agent.session.listAria")}>
+          {sessionsLoading && <div className="agent-state-line" role="status"><Loader2 className="animate-spin" size={14} aria-hidden="true" />{t("agent.loading")}</div>}
           {sessionsError !== null && <ErrorNotice error={sessionsError} retry={() => void refreshSessions()} testId="agent-sessions-error" />}
           {!sessionsLoading && sessions.length === 0 && (
             <div className="agent-empty-block">
@@ -1533,24 +1860,23 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
               <p>{t("agent.session.emptyDetail")}</p>
             </div>
           )}
+          {!sessionsLoading && sessions.length > 0 && filteredSessions.length === 0 && (
+            <div className="agent-empty-block" data-testid="agent-session-no-match">
+              <strong>{t("agent.session.noMatch")}</strong>
+              <p>{t("agent.session.noMatchDetail")}</p>
+            </div>
+          )}
           {filteredSessions.map(item => {
             const active = item.id === sessionId;
+            const updated = formatMonthDayTime(item.updated_at);
+            const title = item.title || t("agent.session.titleFallback");
             return (
               <div
                 key={item.id}
-                role="button"
-                tabIndex={0}
+                role="listitem"
                 className={cn("agent-session-item", active && "selected")}
                 data-testid={`agent-session-${item.id}`}
-                onClick={() => {
-                  if (renamingId !== item.id) selectSession(item.id);
-                }}
-                onKeyDown={event => {
-                  if (event.key === "Enter" || event.key === " ") {
-                    event.preventDefault();
-                    selectSession(item.id);
-                  }
-                }}
+                onClick={() => { if (renamingId !== item.id) openSession(item.id); }}
               >
                 {renamingId === item.id ? (
                   <input
@@ -1575,7 +1901,16 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                 ) : (
                   <>
                     <div className="agent-session-title-row">
-                      <strong className="agent-session-title">{item.title || t("agent.session.titleFallback")}</strong>
+                      <button
+                        type="button"
+                        className="agent-session-open"
+                        data-testid={`agent-session-open-${item.id}`}
+                        aria-current={active ? "true" : undefined}
+                        aria-label={t("agent.session.openAria", { title })}
+                        onClick={event => { event.stopPropagation(); openSession(item.id); }}
+                      >
+                        <strong className="agent-session-title">{title}</strong>
+                      </button>
                       <button
                         type="button"
                         className="agent-icon-button"
@@ -1592,7 +1927,7 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                       <button
                         type="button"
                         className="agent-icon-button"
-                        aria-label={t("agent.session.pin")}
+                        aria-label={item.pinned_at && item.pinned_at > 0 ? t("agent.session.unpin") : t("agent.session.pin")}
                         aria-pressed={Boolean(item.pinned_at && item.pinned_at > 0)}
                         title={item.pinned_at && item.pinned_at > 0 ? t("agent.session.unpin") : t("agent.session.pin")}
                         data-testid={`agent-session-pin-button-${item.id}`}
@@ -1619,6 +1954,7 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                       {item.parent_session_id && <span className="agent-pill">{t("agent.session.child")}</span>}
                       {item.id === sessionId && running && <span className="agent-pill warn">{t("agent.session.busy")}</span>}
                       {typeof item.tokens === "number" && item.tokens > 0 && <span>{formatTokens(item.tokens)}</span>}
+                      {updated && <time dateTime={new Date(item.updated_at * 1000).toISOString()} title={t("agent.session.updatedAt", { time: new Date(item.updated_at * 1000).toLocaleString() })}>{updated}</time>}
                     </div>
                   </>
                 )}
@@ -1629,21 +1965,26 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
       </aside>
 
       <section className="agent-main-column">
-        <header className="agent-mission-bar">
+        <header className="agent-mission-bar" data-testid="agent-mission-bar">
           <div className="agent-mission-title">
-            <span className="agent-mono-label">{t("agent.mission")}</span>
-            <span className="agent-session-label">{session ? t("agent.sessionLabel", { id: shortId(session.id) }) : t("agent.draft.title")}</span>
-            <span className="agent-pill role" data-testid="agent-mission-role"><Bot size={11} />{roleLabel(roleKey)}</span>
+            <Button variant="ghost" size="icon-sm" className="agent-mobile-sessions" aria-label={t("agent.session.manage")} title={t("agent.session.manage")} onClick={() => setMobileList(true)} data-testid="agent-mobile-sessions">
+              <MessageSquare size={15} />
+            </Button>
+            <span className="agent-mono-label agent-mission-label" data-testid="agent-mission-label">
+              {t("agent.mission")} <span className="agent-mission-sep" aria-hidden="true">/</span>{" "}
+              <span data-testid="agent-mission-session">{session ? `SESSION #${shortId(session.id)}` : t("agent.mission.draftLabel")}</span>
+            </span>
+            <span className="agent-pill role" data-testid="agent-mission-role"><Bot size={11} aria-hidden="true" />{roleLabel(roleKey)}</span>
             {session?.parent_session_id && (
-              <Button variant="ghost" size="sm" data-testid="agent-back-parent" onClick={() => selectSession(session.parent_session_id)}>
+              <Button variant="ghost" size="sm" data-testid="agent-back-parent" onClick={() => openSession(session.parent_session_id)}>
                 <ArrowLeft size={13} />
                 {t("agent.backParent")}
               </Button>
             )}
           </div>
-          <div className="agent-mission-status">
-            <span className={cn("agent-status-dot", statusClass)} />
-            <span>{statusLabel}</span>
+          <div className="agent-mission-status" role="status" aria-live="polite" data-testid="agent-mission-status" data-live={running ? "true" : "false"}>
+            <span className={cn("agent-status-dot", statusClass)} aria-hidden="true" />
+            <span data-testid="agent-mission-state">{statusLabel}</span>
             {session && <span className="agent-mission-model">{modelValue || t("agent.session.modelFallback")}</span>}
           </div>
         </header>
@@ -1651,85 +1992,78 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
         {session && (
           <div className="agent-overview-bar" data-testid="agent-overview">
             <div className="agent-overview-cell">
-              <span className="agent-mono-label">{t("agent.overview.status")}</span>
-              <strong data-testid="agent-overview-status">{statusLabel}</strong>
+              <span className="agent-mono-label">{t("agent.overview.execution")}</span>
+              <strong data-testid="agent-overview-status" data-state={executionState} title={executionLabel(executionState, running)}>{executionLabel(executionState, running)}</strong>
             </div>
             <div className="agent-overview-cell">
-              <span className="agent-mono-label">{t("agent.overview.role")}</span>
-              <strong data-testid="agent-overview-role">{roleLabel(roleKey)}</strong>
+              <span className="agent-mono-label">{t("agent.overview.outcomeShort")}</span>
+              <strong data-testid="agent-overview-outcome" data-state={latestOutcome?.state ?? "unverified"} title={outcomeLabel(latestOutcome?.state)}>{outcomeLabel(latestOutcome?.state)}</strong>
             </div>
             <div className="agent-overview-cell">
-              <span className="agent-mono-label">{t("agent.overview.outcome")}</span>
-              <strong data-testid="agent-overview-outcome">{overview?.latest_outcome?.state || overview?.research?.run?.status || t("agent.overview.outcomeNone")}</strong>
+              <span className="agent-mono-label">{t("agent.overview.elapsed")}</span>
+              <strong data-testid="agent-overview-duration">{formatElapsed(durationMs)}</strong>
             </div>
             <div className="agent-overview-cell">
-              <span className="agent-mono-label">{t("agent.overview.budget")}</span>
-              <strong data-testid="agent-overview-budget">{overview?.workflow?.model_calls_used ?? 0}/{overview?.workflow?.model_call_budget ?? 0}</strong>
+              <span className="agent-mono-label">{t("agent.overview.totalTokens")}</span>
+              <strong data-testid="agent-overview-tokens" title={t("agent.overview.totalTokensTitle")}>{formatTokens(totalTokens)}</strong>
             </div>
-            <div className="agent-overview-cell">
-              <span className="agent-mono-label">{t("agent.overview.children")}</span>
-              <strong data-testid="agent-overview-children">{overview?.workflow?.active_direct_children ?? 0}/{overview?.workflow?.direct_children ?? 0}</strong>
-            </div>
-            <div className="agent-overview-cell">
-              <span className="agent-mono-label">{t("agent.overview.model")}</span>
-              <strong data-testid="agent-overview-model">{modelValue || t("agent.session.modelFallback")}</strong>
-            </div>
-            <div className="agent-overview-cell">
-              <span className="agent-mono-label">{t("agent.overview.turns")}</span>
-              <strong>{overview?.turns ?? 0}</strong>
-            </div>
-            <div className="agent-overview-cell">
-              <span className="agent-mono-label">{t("agent.overview.tools")}</span>
-              <strong>{overview?.tool_calls ?? 0}</strong>
-            </div>
-            <div className="agent-overview-cell">
-              <span className="agent-mono-label">{t("agent.overview.tokens")}</span>
-              <strong data-testid="agent-overview-tokens">{formatTokens((overview?.usage.input_tokens ?? 0) + (overview?.usage.output_tokens ?? 0))}</strong>
-            </div>
-            <div className="agent-overview-cell">
-              <span className="agent-mono-label">{t("agent.overview.cache")}</span>
-              <strong>{formatTokens(overview?.usage.cache_read_tokens ?? 0)}</strong>
-            </div>
-            <div className="agent-overview-cell">
-              <span className="agent-mono-label">{t("agent.overview.duration")}</span>
-              <strong>{formatElapsed(durationMs)}</strong>
-            </div>
-            <div className="agent-overview-cell">
-              <span className="agent-mono-label">{t("agent.overview.approvals")}</span>
-              <strong>{overview?.pending_approvals ?? 0}</strong>
-            </div>
-            {overview?.latest_run && (
+            {cacheReadTokens > 0 && (
+              <div className="agent-overview-cell">
+                <span className="agent-mono-label">{t("agent.overview.cache")}</span>
+                <strong data-testid="agent-overview-cache" title={t("agent.overview.cacheTitle")}>{formatTokens(cacheReadTokens)}</strong>
+              </div>
+            )}
+            {latestReason && (
               <div className="agent-overview-cell">
                 <span className="agent-mono-label">{t("agent.overview.terminal")}</span>
-                <strong>{overview.latest_run.terminal_reason || overview.latest_run.status}</strong>
+                <strong data-testid="agent-overview-terminal" data-state={latestReason} title={endReasonLabel(latestReason)}>
+                  <span className={cn("agent-overview-dot", `tone-${endReasonTone(latestReason)}`)} aria-hidden="true" />
+                  {endReasonLabel(latestReason)}
+                </strong>
+              </div>
+            )}
+            <div className="agent-overview-cell">
+              <span className="agent-mono-label">{t("agent.overview.calls")}</span>
+              <strong data-testid="agent-overview-budget" title={t("agent.overview.callsTitle")}>{callsUsed}/{callsBudget}</strong>
+            </div>
+            {activeChildren > 0 && (
+              <div className="agent-overview-cell">
+                <span className="agent-mono-label">{t("agent.overview.children")}</span>
+                <strong data-testid="agent-overview-children">{t("agent.overview.activeChildren", { count: activeChildren })}</strong>
               </div>
             )}
             <div className="agent-overview-actions">
               {running && (
                 <Button variant="destructive" size="sm" data-testid="agent-overview-stop" disabled={stopping} onClick={() => void stop()}>
-                  {stopping ? <Loader2 size={13} className="animate-spin" /> : <Square size={13} />}
+                  {stopping ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Square size={13} aria-hidden="true" />}
                   {stopping ? t("agent.composer.stopping") : t("agent.composer.stop")}
                 </Button>
               )}
               <Button variant="outline" size="sm" onClick={openFiles} data-testid="agent-open-files">
-                <FolderOpen size={14} />
+                <FolderOpen size={14} aria-hidden="true" />
                 {t("agent.overview.files")}
               </Button>
               <Button variant="outline" size="sm" onClick={() => void createArchiveNow()} disabled={archiveBusy === "create"} data-testid="agent-create-archive">
-                <Download size={14} />
+                <Download size={14} aria-hidden="true" />
                 {archiveBusy === "create" ? t("agent.archive.creating") : t("agent.archive.create")}
               </Button>
               <Button variant="outline" size="sm" onClick={() => openBtw("")} data-testid="agent-open-btw">
-                <MessageSquare size={14} />
+                <MessageSquare size={14} aria-hidden="true" />
                 {t("agent.btw.open")}
               </Button>
-              <Button variant="ghost" size="icon-sm" aria-label={t("agent.overview.refresh")} title={t("agent.overview.refresh")} onClick={() => void refreshIncremental(sessionId)}>
+              <Button variant="ghost" size="icon-sm" aria-label={t("agent.overview.refresh")} title={t("agent.overview.refresh")} onClick={() => void refreshIncremental(sessionId)} data-testid="agent-overview-refresh">
                 <RefreshCw size={14} />
               </Button>
             </div>
           </div>
         )}
-        {archiveNotice && <div className="agent-inline-warn" data-testid="agent-archive-notice">{archiveNotice}</div>}
+        {session && (
+          <div className="agent-activity-line" data-testid="agent-latest-activity" title={activity ? (activity.detail ? `${activity.label} · ${activity.detail}` : activity.label) : t("agent.overview.noActivity")}>
+            <span className="agent-mono-label">{t("agent.overview.latestActivity")}</span>
+            <span className="agent-activity-text">{activity ? `${activity.label}${activity.detail ? ` · ${activity.detail}` : ""}` : t("agent.overview.noActivity")}</span>
+          </div>
+        )}
+        {archiveNotice && <div className="agent-inline-warn" role="status" data-testid="agent-archive-notice">{archiveNotice}</div>}
         {overviewError !== null && (
           <div className="agent-inline-error">
             <ErrorNotice error={overviewError} retry={() => (sessionId ? void refreshOverview(sessionId) : undefined)} testId="agent-overview-error" />
@@ -1738,9 +2072,10 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
         {session && hasResearchPanel && overview?.research && (
           <details className="agent-research-panel" data-testid="agent-research-panel" open>
             <summary>
-              <Target size={14} />
+              <Target size={14} aria-hidden="true" />
               <span className="agent-mono-label">{t("agent.research.title")}</span>
-              <span className={`agent-pill ${statusTone(overview.research.run?.status || "active")}`} data-testid="agent-research-status">{overview.research.run?.status || "active"}</span>
+              <span className="sr-only" aria-hidden="true" data-testid="agent-research-status">{overview.research.run?.status || "active"}</span>
+              <span className={`agent-pill ${executionTone(overview.research.run?.status || "active")}`} data-state={overview.research.run?.status || "active"} data-testid="agent-research-state-label">{researchStatusLabel(overview.research.run?.status || "active")}</span>
               <span className="agent-research-meta">{t("agent.research.records", { count: overview.research.records ?? 0 })}</span>
             </summary>
             <div className="agent-research-body">
@@ -1780,7 +2115,7 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                     {overview.research.entries.map((entry: AgentResearchEntry) => (
                       <div key={entry.id} className="agent-research-entry" data-testid={`agent-research-entry-${entry.id}`}>
                         <code>{entry.id}</code>
-                        <span className="agent-pill">{entry.kind}</span>
+                        <span className="agent-pill">{enumLabel(entry.kind)}</span>
                         <span className="agent-research-entry-text">{entry.summary}</span>
                         {entry.evidence_ids && entry.evidence_ids.length > 0 && <span className="agent-research-evidence">{entry.evidence_ids.join(", ")}</span>}
                       </div>
@@ -1793,35 +2128,39 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
             </div>
           </details>
         )}
-        {session && overview?.latest_outcome && (
-          overview.latest_outcome.summary ||
-          overview.latest_outcome.criterion ||
-          overview.latest_outcome.verification ||
-          (overview.latest_outcome.evidence?.length ?? 0) > 0 ||
-          (overview.latest_outcome.artifacts?.length ?? 0) > 0
-        ) && (
-          <div className="agent-outcome-panel" data-testid="agent-outcome-panel">
-            <div className="agent-outcome-head">
-              <Target size={14} />
+        {session && hasOutcomeContent && latestOutcome && (
+          <details className="agent-outcome-panel" data-testid="agent-outcome-panel">
+            <summary className="agent-outcome-summary-row">
+              <Target size={14} aria-hidden="true" />
               <span className="agent-mono-label">{t("agent.outcome.title")}</span>
-              <span className={`agent-pill ${outcomeTone(overview.latest_outcome.state)}`} data-testid="agent-outcome-state">{overview.latest_outcome.state}</span>
-              <span className="agent-pill">{overview.latest_outcome.verification_level}</span>
-              {overview.latest_outcome.experiment_id && <code>{overview.latest_outcome.experiment_id}</code>}
+              <span className="sr-only" aria-hidden="true" data-testid="agent-outcome-state">{latestOutcome.state}</span>
+              <span className={`agent-pill ${outcomeTone(latestOutcome.state)}`} data-state={latestOutcome.state} data-testid="agent-outcome-state-label">{outcomeLabel(latestOutcome.state)}</span>
+              <span className="agent-pill" data-testid="agent-outcome-level-label">{verificationLevelLabel(latestOutcome.verification_level)}</span>
+              {latestOutcome.experiment_id && <code>{latestOutcome.experiment_id}</code>}
+              <ChevronDown size={13} className="agent-summary-chevron" aria-hidden="true" />
+            </summary>
+            <div className="agent-outcome-body">
+              {latestOutcome.summary && <p className="agent-outcome-summary">{latestOutcome.summary}</p>}
+              <div className="agent-detail-grid agent-outcome-grid">
+                <span><em>{t("agent.outcome.criterion")}</em><span>{latestOutcome.criterion || t("common.notRecorded")}</span></span>
+                <span><em>{t("agent.outcome.verificationLevel")}</em><span>{verificationLevelLabel(latestOutcome.verification_level)}</span></span>
+                <span><em>{t("agent.outcome.verificationRecord")}</em><span>{latestOutcome.verification || t("common.notRecorded")}</span></span>
+                <span><em>{t("agent.outcome.evidence")}</em><span>{formatOutcomeEvidence(latestOutcome.evidence, t)}</span></span>
+                {latestOutcome.artifacts.length > 0 && <span><em>{t("agent.outcome.artifacts")}</em><span>{latestOutcome.artifacts.join(", ")}</span></span>}
+                {latestOutcome.baseline_evidence && <span><em>{t("agent.outcome.baseline")}</em><code>{latestOutcome.baseline_evidence.id}</code></span>}
+                {latestOutcome.result_evidence && <span><em>{t("agent.outcome.result")}</em><code>{latestOutcome.result_evidence.id}</code></span>}
+                {latestOutcome.acceptance_evidence && <span><em>{t("agent.outcome.acceptance")}</em><code>{latestOutcome.acceptance_evidence.id}</code></span>}
+              </div>
             </div>
-            {overview.latest_outcome.summary && <p className="agent-outcome-summary">{overview.latest_outcome.summary}</p>}
-            <div className="agent-detail-grid">
-              {overview.latest_outcome.criterion && <span><em>{t("agent.outcome.criterion")}</em><span>{overview.latest_outcome.criterion}</span></span>}
-              {overview.latest_outcome.verification && <span><em>{t("agent.outcome.verification")}</em><span>{overview.latest_outcome.verification}</span></span>}
-              <span><em>{t("agent.outcome.evidence")}</em><span>{formatOutcomeEvidence(overview.latest_outcome.evidence, t)}</span></span>
-              {overview.latest_outcome.artifacts.length > 0 && <span><em>{t("agent.outcome.artifacts")}</em><span>{overview.latest_outcome.artifacts.join(", ")}</span></span>}
-            </div>
-          </div>
+          </details>
         )}
 
         <div
           className="agent-transcript"
           ref={scrollRef}
           data-testid="agent-transcript"
+          role="log"
+          aria-label={t("agent.transcript.logAria")}
           onScroll={event => {
             const element = event.currentTarget;
             nearBottomRef.current = element.scrollHeight - element.scrollTop - element.clientHeight <= 80;
@@ -1830,14 +2169,14 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
           <div className="agent-transcript-inner">
             {!session && (
               <div className="agent-draft-hero">
-                <div className="agent-brand-mark"><span /><span /><span /></div>
+                <div className="agent-brand-mark" aria-hidden="true"><span /><span /><span /></div>
                 <h2>{t("agent.draft.title")}</h2>
                 <p>{t("agent.draft.hint")}</p>
                 {defaultModel && <small>{t("agent.draft.modelHint", { model: defaultModel.name || defaultModel.model })}</small>}
               </div>
             )}
             {session && eventsLoading && (
-              <div className="agent-state-line"><Loader2 className="animate-spin" size={14} />{t("agent.events.loading")}</div>
+              <div className="agent-state-line" role="status"><Loader2 className="animate-spin" size={14} aria-hidden="true" />{t("agent.events.loading")}</div>
             )}
             {session && eventsError !== null && (
               <ErrorNotice error={eventsError} retry={() => void refreshIncremental(sessionId)} testId="agent-events-error" />
@@ -1845,73 +2184,112 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
             {session && !eventsLoading && transcript.length === 0 && eventsError === null && (
               <div className="agent-empty-block"><p>{t("agent.transcript.empty")}</p></div>
             )}
-            {transcript.map((item, index) => {
+            {session && hiddenCount > 0 && (
+              <div className="agent-load-older" data-testid="agent-load-older-row">
+                <Button variant="outline" size="sm" data-testid="agent-load-older" disabled={loadingOlder} onClick={loadOlder}>
+                  {loadingOlder ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <ChevronUp size={13} aria-hidden="true" />}
+                  {loadingOlder ? t("agent.transcript.loadingOlder") : t("agent.transcript.loadOlder")}
+                </Button>
+                <span className="agent-load-older-hint">{t("agent.transcript.olderHint", { count: hiddenCount })}</span>
+              </div>
+            )}
+            {session && hiddenCount === 0 && transcript.length > 0 && (
+              <div className="agent-loaded-all" data-testid="agent-transcript-loaded-all">{t("agent.transcript.allLoaded", { count: transcript.length })}</div>
+            )}
+            {renderUnits.map(unit => {
+              if (unit.kind === "round") {
+                return (
+                  <div key={unit.key} className="agent-round-divider" role="separator" aria-label={t("agent.transcript.roundAria", { round: unit.round })} data-testid="agent-round-divider">
+                    <span>{t("agent.transcript.round", { round: unit.round })}</span>
+                  </div>
+                );
+              }
+              if (unit.kind === "answer") {
+                return (
+                  <article key={unit.key} className="agent-msg agent-msg-assistant" data-testid="agent-assistant-text">
+                    <div className="agent-msg-role">
+                      <span className="agent-mono-label">{t("agent.transcript.result")}</span>
+                      {unit.createdAt ? <time dateTime={new Date(unit.createdAt * 1000).toISOString()} title={new Date(unit.createdAt * 1000).toLocaleString()}>{formatMonthDayTime(unit.createdAt)}</time> : null}
+                    </div>
+                    <div className="agent-markdown">
+                      <Markdown text={unit.text} />
+                    </div>
+                  </article>
+                );
+              }
+              if (unit.kind === "step") {
+                return (
+                  <details key={unit.key} className="agent-step" data-testid={`agent-step-${unit.key}`}>
+                    <summary>
+                      <ChevronRight size={13} className="agent-summary-chevron" aria-hidden="true" />
+                      <MessageSquare size={13} aria-hidden="true" />
+                      <span className="agent-mono-label">{t("agent.transcript.step")}</span>
+                      <span className="agent-step-summary">{unit.summary || t("agent.transcript.step")}</span>
+                      {unit.hasReasoning && <span className="agent-step-reasoning" data-testid="agent-step-reasoning">· {t("agent.transcript.containsReasoning")}</span>}
+                    </summary>
+                    <div className="agent-step-body">
+                      {unit.segments.map((segment, idx) => (
+                        <div className="agent-step-section" key={`${unit.key}-${idx}`}>
+                          <span className="agent-mono-label">{segment.kind === "thinking" ? t("agent.transcript.sectionThinking") : t("agent.transcript.sectionExplain")}</span>
+                          <pre>{segment.text}</pre>
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+                );
+              }
+              const item = unit.item;
               switch (item.kind) {
                 case "user":
                   return (
                     <article key={item.key} className="agent-msg agent-msg-user" data-testid="agent-user-message">
                       <div className="agent-msg-role">
                         <span className="agent-mono-label">{t("agent.transcript.user")}</span>
-                        <time>{new Date(item.createdAt * 1000).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" })}</time>
+                        {item.createdAt > 0 && <time dateTime={new Date(item.createdAt * 1000).toISOString()} title={new Date(item.createdAt * 1000).toLocaleString()}>{formatMonthDayTime(item.createdAt)}</time>}
                       </div>
-                      <div className="agent-msg-body">{item.text}</div>
                       {item.attachments.length > 0 && (
                         <div className="agent-attachment-list">
                           {item.attachments.map(att => (
                             <span key={`${item.key}-${att.id}`} className="agent-attachment-chip" title={att.path || att.name}>
-                              <Paperclip size={12} />
+                              <Paperclip size={12} aria-hidden="true" />
                               {t("agent.transcript.attachment", { name: att.name, size: formatBytes(att.size) })}
                             </span>
                           ))}
                         </div>
                       )}
+                      {item.text && <div className="agent-msg-body">{item.text}</div>}
                     </article>
                   );
                 case "thinking":
-                  return (
-                    <details key={item.key} className="agent-thinking" data-testid={`agent-thinking-${index}`}>
-                      <summary>
-                        <ChevronRight size={13} className="agent-summary-chevron" />
-                        <span className="agent-mono-label">{t("agent.transcript.thinking")}</span>
-                        <span className="agent-thinking-summary">{item.text.replace(/\s+/g, " ").slice(0, 80)}</span>
-                      </summary>
-                      <pre>{item.text}</pre>
-                    </details>
-                  );
                 case "text":
-                  return (
-                    <article key={item.key} className="agent-msg agent-msg-assistant" data-testid="agent-assistant-text">
-                      <div className="agent-msg-role">
-                        <span className="agent-mono-label">{t("agent.transcript.assistant")}</span>
-                      </div>
-                      <div className="agent-markdown">
-                        <Markdown text={item.text} />
-                      </div>
-                    </article>
-                  );
+                  return null;
                 case "tool": {
                   const expanded = expandedTools.has(item.toolRunId);
                   const detail = toolDetails[item.toolRunId];
                   const labelKey = TOOL_LABELS[item.status] ?? "agent.transcript.toolPending";
                   const tone = statusTone(item.status);
+                  const statusText = t(labelKey);
+                  const glyph = item.status === "completed" ? "✓" : item.status === "failed" || item.status === "denied" ? "✕" : "";
+                  const spinning = item.status === "running" || item.status === "pending" || item.status === "awaiting_approval";
+                  const commandText = toolPreview(item.input, item.toolName);
                   return (
-                    <div key={item.key} className={cn("agent-tool-card", `tone-${tone}`)} data-testid={`agent-tool-card-${item.toolRunId}`}>
-                      <button type="button" className="agent-tool-head" onClick={() => void toggleTool(item.toolRunId)} aria-expanded={expanded}>
-                        {expanded ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
-                        {item.toolName === "Shell" ? <Terminal size={14} /> : item.toolName === "WebFetch" ? <FolderOpen size={14} /> : <FileCode size={14} />}
+                    <div key={item.key} className={cn("agent-tool-card", `tone-${tone}`)} data-testid={`agent-tool-card-${item.toolRunId}`} data-status={item.status}>
+                      <button type="button" className="agent-tool-head" onClick={() => void toggleTool(item.toolRunId)} aria-expanded={expanded} aria-controls={`agent-tool-detail-${item.toolRunId}`} aria-label={t("agent.transcript.toolStatusAria", { name: item.toolName, status: statusText })}>
+                        {expanded ? <ChevronDown size={14} aria-hidden="true" /> : <ChevronRight size={14} aria-hidden="true" />}
+                        {item.toolName === "Shell" ? <Terminal size={14} aria-hidden="true" /> : item.toolName === "WebFetch" ? <FolderOpen size={14} aria-hidden="true" /> : <FileCode size={14} aria-hidden="true" />}
                         <span className="agent-tool-name">{item.toolName}</span>
-                        <code className="agent-tool-preview">{toolPreview(item.input, item.toolName)}</code>
+                        <code className="agent-tool-preview" title={commandText}>{commandText}</code>
                         <span className={`agent-tool-status ${tone}`} data-testid={`agent-tool-status-${item.toolRunId}`}>
-                          {item.status === "running" || item.status === "pending" || item.status === "awaiting_approval" ? <Loader2 size={12} className="animate-spin" /> : null}
-                          {t(labelKey)}
+                          {spinning ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : glyph ? <span className="agent-tool-glyph" aria-hidden="true">{glyph}</span> : null}
+                          {statusText}
                         </span>
                       </button>
                       {!expanded && item.outputPreview && (
                         <div className="agent-tool-preview-line">{item.outputPreview.split("\n")[0].slice(0, 160)}</div>
                       )}
                       {expanded && (
-                        <div className="agent-tool-detail" data-testid={`agent-tool-detail-${item.toolRunId}`}>
-                          {detail?.loading && <div className="agent-state-line"><Loader2 size={13} className="animate-spin" />{t("agent.transcript.toolLoading")}</div>}
+                        <div className="agent-tool-detail" id={`agent-tool-detail-${item.toolRunId}`} data-testid={`agent-tool-detail-${item.toolRunId}`}>
+                          {detail?.loading && <div className="agent-state-line" role="status"><Loader2 size={13} className="animate-spin" aria-hidden="true" />{t("agent.transcript.toolLoading")}</div>}
                           {detail?.error !== undefined && (
                             <ErrorNotice error={detail.error} retry={() => void retryToolDetail(item.toolRunId)} testId="agent-tool-detail-error" />
                           )}
@@ -1922,11 +2300,17 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                                 <code>{item.toolRunId}</code>
                               </div>
                               <div className="agent-detail-row">
-                                <span className="agent-mono-label">{t("agent.overview.tools")}</span>
-                                <pre className="agent-code-block">{JSON.stringify(item.input ?? {}, null, 2)}</pre>
+                                <span className="agent-mono-label">{t("agent.transcript.toolCommand")}</span>
+                                <pre className="agent-code-block">{prettyInput(item.input)}</pre>
                               </div>
+                              {detail?.data?.error && (
+                                <div className="agent-detail-row">
+                                  <span className="agent-mono-label">{t("agent.transcript.toolErrorLabel")}</span>
+                                  <pre className="agent-code-block agent-code-block-error">{detail.data.error}</pre>
+                                </div>
+                              )}
                               <div className="agent-detail-row">
-                                <span className="agent-mono-label">{t("agent.transcript.toolOutput")}</span>
+                                <span className="agent-mono-label">{t("agent.transcript.toolOutputLabel")}</span>
                                 <pre className="agent-code-block">{detail?.data?.output || item.outputPreview || t("agent.transcript.toolEmptyOutput")}</pre>
                               </div>
                               <div className="agent-detail-grid">
@@ -1948,83 +2332,148 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                   );
                 }
                 case "approval": {
-                  const tone = statusTone(item.status);
-                  const pending = item.status === "pending";
+                  const expired = isApprovalExpired(item, Date.now());
+                  const tone = expired ? "bad" : statusTone(item.status);
+                  const pending = item.status === "pending" && !expired;
+                  const readonly = !pending;
                   const busy = deciding[item.approvalId] === true;
                   const labelKey = APPROVAL_LABELS[item.status] ?? "agent.approval.pending";
+                  const statusLabel = expired ? t("agent.approval.expired") : t(labelKey);
+                  const linkedTool = toolByRunId.get(item.toolRunId) ?? null;
+                  const detail = asRecord(item.detail);
+                  const snapshot = asRecord(detail.script_snapshot);
+                  const hasScript = Object.keys(snapshot).length > 0;
+                  const judge = item.judge || asString(detail.judge);
                   return (
-                    <div key={item.key} className={cn("agent-approval-card", `tone-${tone}`)} data-testid={`agent-approval-${item.approvalId}`}>
+                    <div key={item.key} className={cn("agent-approval-card", `tone-${tone}`)} data-testid={`agent-approval-${item.approvalId}`} data-status={expired ? "expired" : item.status}>
                       <div className="agent-approval-head">
-                        <ShieldAlert size={15} />
+                        <ShieldAlert size={15} aria-hidden="true" />
                         <span className="agent-mono-label">{t("agent.approval.title")}</span>
                         <code>{item.toolName}</code>
                         <span className="agent-approval-id">#{shortId(item.approvalId)}</span>
-                        <span className={`agent-pill ${tone}`} data-testid={`agent-approval-status-${item.approvalId}`}>{t(labelKey)}</span>
+                        <span className={`agent-pill ${tone}`} data-state={expired ? "expired" : item.status} data-testid={`agent-approval-status-${item.approvalId}`}>{statusLabel}</span>
+                        {readonly && <span className="agent-pill" data-testid={`agent-approval-readonly-${item.approvalId}`}>{t("agent.approval.readonly")}</span>}
                       </div>
                       <p className="agent-approval-summary">{item.summary}</p>
-                      {(item.risk || item.rule || Boolean(item.detail && typeof item.detail === "object" && (item.detail as Record<string, unknown>).source)) && (
+                      {(item.risk || item.rule || Boolean(detail.source) || judge) && (
                         <div className="agent-approval-meta">
-                          {item.risk && <span className="agent-pill warn" data-testid="agent-approval-risk">{t("agent.approval.risk")}: {item.risk}</span>}
+                          {item.risk && <span className="agent-pill warn" data-testid="agent-approval-risk">{t("agent.approval.risk")}: {riskLabel(item.risk)}（{item.risk}）</span>}
                           {item.rule && <span className="agent-pill" data-testid="agent-approval-rule">{t("agent.approval.rule")}: {item.rule}</span>}
-                          {Boolean(item.detail && typeof item.detail === "object" && (item.detail as Record<string, unknown>).source) && (
-                            <span className="agent-pill" data-testid="agent-approval-source">{t("agent.approval.source")}: {String((item.detail as Record<string, unknown>).source)}</span>
+                          {Boolean(detail.source) && (
+                            <span className="agent-pill" data-testid="agent-approval-source">{t("agent.approval.source")}: {String(detail.source)}</span>
                           )}
+                          {judge && <span className="agent-pill" data-testid="agent-approval-judge">{t("agent.approval.reviewJudge")}: {judge}</span>}
                         </div>
                       )}
-                      <details className="agent-approval-details">
-                        <summary>{t("agent.approval.input")}</summary>
-                        <pre className="agent-code-block">{JSON.stringify(item.input ?? {}, null, 2)}</pre>
-                      </details>
-                      {Boolean(item.detail && typeof item.detail === "object" && (item.detail as Record<string, unknown>).script_snapshot) && (
+                      {item.approvalId && (
+                        <details className="agent-approval-details agent-approval-expand" data-testid={`agent-approval-details-${item.approvalId}`}>
+                          <summary>{t("agent.approval.details")}</summary>
+                          <div className="agent-approval-detail-body">
+                            <section className="agent-approval-section" data-testid="agent-approval-context">
+                              <span className="agent-mono-label">{t("agent.approval.context")}</span>
+                              <div className="agent-detail-grid">
+                                <span><em>{t("admin.tools.colName")}</em><code>{item.toolName}</code></span>
+                                {Boolean(detail.policy) && <span><em>{t("agent.approval.reviewPolicy")}</em><code>{String(detail.policy)}</code></span>}
+                                {Boolean(detail.source) && <span><em>{t("agent.approval.reviewSource")}</em><code>{String(detail.source)}</code></span>}
+                                {Boolean(detail.reason) && <span><em>{t("agent.approval.reviewReason")}</em><span>{String(detail.reason)}</span></span>}
+                              </div>
+                              <pre className="agent-code-block">{prettyInput(detail.args ?? item.input)}</pre>
+                            </section>
+                            <section className="agent-approval-section" data-testid="agent-approval-review">
+                              <span className="agent-mono-label">{t("agent.approval.review")}</span>
+                              <div className="agent-detail-grid">
+                                <span><em>{t("agent.approval.risk")}</em><span>{riskLabel(item.risk)}（{item.risk || t("common.unknown")}）</span></span>
+                                <span><em>{t("agent.approval.rule")}</em><code>{item.rule || t("common.notRecorded")}</code></span>
+                                <span><em>{t("agent.approval.reviewSource")}</em><code>{asString(detail.source) || t("common.notRecorded")}</code></span>
+                                <span><em>{t("agent.approval.reviewJudge")}</em><code>{judge || t("common.notRecorded")}</code></span>
+                              </div>
+                              {!judge && <p className="agent-approval-missing" data-testid="agent-approval-model-input-missing">{t("agent.approval.modelInputMissing")}</p>}
+                            </section>
+                            <section className="agent-approval-section" data-testid="agent-approval-execution">
+                              <span className="agent-mono-label">{t("agent.approval.execution")}</span>
+                              {linkedTool ? (
+                                linkedTool.status === "pending" || linkedTool.status === "awaiting_approval" || linkedTool.status === "running" ? (
+                                  <p className="agent-approval-missing">{t("agent.approval.executionPending")}</p>
+                                ) : (
+                                  <div className="agent-detail-row">
+                                    <span className="agent-approval-exec-state">
+                                      <span className={`agent-tool-status ${statusTone(linkedTool.status)}`}>{linkedTool.status === "completed" ? "✓ " : linkedTool.status === "failed" || linkedTool.status === "denied" ? "✕ " : ""}{t(TOOL_LABELS[linkedTool.status] ?? "agent.transcript.toolPending")}</span>
+                                    </span>
+                                    <pre className="agent-code-block">{linkedTool.outputPreview || t("agent.transcript.toolEmptyOutput")}</pre>
+                                  </div>
+                                )
+                              ) : (
+                                <p className="agent-approval-missing">{t("agent.approval.executionNone")}</p>
+                              )}
+                            </section>
+                            <section className="agent-approval-section" data-testid="agent-approval-audit">
+                              <span className="agent-mono-label">{t("agent.approval.audit")}</span>
+                              <p className="agent-approval-missing" data-testid="agent-approval-audit-missing">{t("agent.approval.auditMissing")}</p>
+                            </section>
+                            <section className="agent-approval-section" data-testid="agent-approval-fingerprint">
+                              <span className="agent-mono-label">{t("agent.approval.fingerprint")}</span>
+                              <div className="agent-detail-grid">
+                                <span><em>{t("agent.approval.inputSha")}</em><code>{item.inputSha256 || t("common.notRecorded")}</code></span>
+                                <span><em>{t("agent.transcript.tool")}</em><code>{item.toolRunId || t("common.notRecorded")}</code></span>
+                                <span><em>run</em><code>{item.runId || t("common.notRecorded")}</code></span>
+                                {item.expiresAt > 0 && <span><em>{t("agent.approval.expiresAt")}</em><code>{formatMonthDayTime(item.expiresAt)}</code></span>}
+                              </div>
+                            </section>
+                          </div>
+                        </details>
+                      )}
+                      {hasScript && (
                         <details className="agent-approval-details" data-testid="agent-approval-script">
-                          <summary>{t("agent.approval.script")}{Boolean((item.detail as Record<string, unknown>).incomplete) ? ` · ${t("agent.approval.incomplete")}` : ""}</summary>
-                          {Boolean(((item.detail as Record<string, unknown>).script_snapshot as Record<string, unknown>).command) && (
+                          <summary>{t("agent.approval.script")}{Boolean(detail.incomplete) ? ` · ${t("agent.approval.incomplete")}` : ""}</summary>
+                          {Boolean(snapshot.command) && (
                             <div className="agent-detail-row">
                               <span className="agent-mono-label">{t("agent.approval.command")}</span>
-                              <pre className="agent-code-block">{String(((item.detail as Record<string, unknown>).script_snapshot as Record<string, unknown>).command)}</pre>
+                              <pre className="agent-code-block">{String(snapshot.command)}</pre>
                             </div>
                           )}
-                          {Boolean(((item.detail as Record<string, unknown>).script_snapshot as Record<string, unknown>).heredoc_body) && (
+                          {Boolean(snapshot.heredoc_body) && (
                             <div className="agent-detail-row">
                               <span className="agent-mono-label">{t("agent.approval.heredoc")}</span>
-                              <pre className="agent-code-block">{String(((item.detail as Record<string, unknown>).script_snapshot as Record<string, unknown>).heredoc_body)}</pre>
+                              <pre className="agent-code-block">{String(snapshot.heredoc_body)}</pre>
                             </div>
                           )}
-                          {Array.isArray(((item.detail as Record<string, unknown>).script_snapshot as Record<string, unknown>).referenced_files) && (
+                          {Array.isArray(snapshot.referenced_files) && (
                             <div className="agent-detail-row">
                               <span className="agent-mono-label">{t("agent.approval.files")}</span>
-                              <pre className="agent-code-block">{JSON.stringify(((item.detail as Record<string, unknown>).script_snapshot as Record<string, unknown>).referenced_files, null, 2)}</pre>
+                              <pre className="agent-code-block">{JSON.stringify(snapshot.referenced_files, null, 2)}</pre>
                             </div>
                           )}
                         </details>
                       )}
                       <div className="agent-approval-actions">
                         <Button variant="outline" size="sm" data-testid={`agent-approval-btw-${item.approvalId}`} onClick={() => openBtw(item.approvalId)}>
-                          <MessageSquare size={13} />
+                          <MessageSquare size={13} aria-hidden="true" />
                           {t("agent.btw.open")}
                         </Button>
                       </div>
                       {pending ? (
-                        <div className="agent-approval-actions">
+                        <div className="agent-approval-actions" role="group" aria-label={t("agent.approval.title")}>
                           <input
                             className="agent-approval-note"
                             aria-label={t("agent.approval.note")}
                             placeholder={t("agent.approval.note")}
                             value={approvalNotes[item.approvalId] ?? ""}
                             onChange={event => setApprovalNotes(prev => ({ ...prev, [item.approvalId]: event.target.value }))}
-                            disabled={busy}
+                            disabled={busy || !item.approvalId}
                           />
-                          <Button size="sm" data-testid="agent-approval-allow" disabled={busy} onClick={() => void decideApproval(item.approvalId, "approve")}>
-                            <CheckCircle2 size={14} />
+                          <Button size="sm" data-testid="agent-approval-allow" disabled={busy || !item.approvalId} aria-busy={busy} onClick={() => void decideApproval(item.approvalId, "approve")}>
+                            <CheckCircle2 size={14} aria-hidden="true" />
                             {busy ? t("agent.approval.deciding") : t("agent.approval.allow")}
                           </Button>
-                          <Button size="sm" variant="destructive" data-testid="agent-approval-reject" disabled={busy} onClick={() => void decideApproval(item.approvalId, "reject")}>
-                            <XCircle size={14} />
+                          <Button size="sm" variant="destructive" data-testid="agent-approval-reject" disabled={busy || !item.approvalId} aria-busy={busy} onClick={() => void decideApproval(item.approvalId, "reject")}>
+                            <XCircle size={14} aria-hidden="true" />
                             {t("agent.approval.reject")}
                           </Button>
+                          {!item.approvalId && <span className="agent-inline-warn">{t("agent.approval.noId")}</span>}
                         </div>
                       ) : (
                         <div className="agent-approval-decided">
+                          {expired && <span>{t("agent.approval.expiredHint")}</span>}
                           {item.decidedBy && <span>{t("agent.approval.decidedBy", { actor: item.decidedBy })}</span>}
                           {item.decisionNote && <span>{item.decisionNote}</span>}
                         </div>
@@ -2035,11 +2484,11 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                 case "research": {
                   const tone = statusTone(item.status);
                   return (
-                    <div key={item.key} className={cn("agent-research-card", `tone-${tone}`)} data-testid={`agent-research-card-${item.key}`}>
+                    <div key={item.key} className={cn("agent-research-card", `tone-${tone}`)} data-testid={`agent-research-card-${item.key}`} data-state={item.status}>
                       <div className="agent-research-head">
-                        <Target size={14} />
+                        <Target size={14} aria-hidden="true" />
                         <span className="agent-mono-label">{t("agent.research.statusLabel")}</span>
-                        <span className={`agent-pill ${tone}`} data-testid={`agent-research-card-status-${item.key}`}>{item.status}</span>
+                        <span className={`agent-pill ${tone}`} data-testid={`agent-research-card-status-${item.key}`}>{researchStatusLabel(item.status)}</span>
                         {(item.continuations > 0 || item.requests > 0) && (
                           <span className="agent-research-meta">
                             {t("agent.research.progress", { continuations: item.continuations, requests: item.requests, idle: item.idleStops })}
@@ -2072,7 +2521,7 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                   return (
                     <div key={item.key} className="agent-experiment-card" data-testid={`agent-experiment-${item.experimentId}`}>
                       <div className="agent-experiment-head">
-                        <FlaskConical size={14} />
+                        <FlaskConical size={14} aria-hidden="true" />
                         <span className="agent-mono-label">{t("agent.transcript.experimentTitle")}</span>
                         <code data-testid={`agent-experiment-id-${item.experimentId}`}>{item.experimentId}</code>
                       </div>
@@ -2093,18 +2542,18 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                 case "outcome": {
                   const o = item.outcome;
                   return (
-                    <div key={item.key} className={cn("agent-outcome-card", `tone-${outcomeTone(o.state)}`)} data-testid={`agent-outcome-card-${item.outcomeId}`}>
+                    <div key={item.key} className={cn("agent-outcome-card", `tone-${outcomeTone(o.state)}`)} data-testid={`agent-outcome-card-${item.outcomeId}`} data-state={o.state}>
                       <div className="agent-outcome-head">
-                        <Target size={14} />
+                        <Target size={14} aria-hidden="true" />
                         <span className="agent-mono-label">{t("agent.outcome.title")}</span>
-                        <span className={`agent-pill ${outcomeTone(o.state)}`} data-testid={`agent-outcome-card-state-${item.outcomeId}`}>{o.state}</span>
-                        <span className="agent-pill">{o.verification_level}</span>
+                        <span className={`agent-pill ${outcomeTone(o.state)}`} data-testid={`agent-outcome-card-state-${item.outcomeId}`}>{outcomeLabel(o.state)}</span>
+                        <span className="agent-pill">{verificationLevelLabel(o.verification_level)}</span>
                         {o.experiment_id && <code>{o.experiment_id}</code>}
                       </div>
                       {o.summary && <p className="agent-outcome-summary">{o.summary}</p>}
                       <div className="agent-detail-grid">
                         {o.criterion && <span><em>{t("agent.outcome.criterion")}</em><span>{o.criterion}</span></span>}
-                        {o.verification && <span><em>{t("agent.outcome.verification")}</em><span>{o.verification}</span></span>}
+                        {o.verification && <span><em>{t("agent.outcome.verificationRecord")}</em><span>{o.verification}</span></span>}
                         <span><em>{t("agent.outcome.evidence")}</em><span>{formatOutcomeEvidence(o.evidence, t)}</span></span>
                         {o.artifacts.length > 0 && <span><em>{t("agent.outcome.artifacts")}</em><span>{o.artifacts.join(", ")}</span></span>}
                         {o.baseline_evidence && <span><em>{t("agent.outcome.baseline")}</em><code>{o.baseline_evidence.id}</code></span>}
@@ -2121,13 +2570,14 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                       key={item.key}
                       className={`agent-delegation-card tone-${statusTone(item.state)}`}
                       data-testid={`agent-delegation-card-${item.childSessionId}`}
-                      onClick={() => selectSession(item.childSessionId)}
+                      data-state={item.state}
+                      onClick={() => openSession(item.childSessionId)}
                       title={t("agent.rail.open")}
                     >
                       <div className="agent-delegation-head">
-                        <Bot size={14} />
+                        <Bot size={14} aria-hidden="true" />
                         <span className="agent-mono-label">{t("agent.transcript.delegationTitle")}</span>
-                        <span className={`agent-pill ${statusTone(item.state)}`}>{item.state}</span>
+                        <span className={`agent-pill ${statusTone(item.state)}`}>{executionLabel(item.state, item.state === "running")}</span>
                         <span className="agent-delegation-role">{roleLabel(item.agentKey)}</span>
                         <code>{shortId(item.childSessionId)}</code>
                       </div>
@@ -2139,7 +2589,7 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                 case "error":
                   return (
                     <div key={item.key} className="agent-run-error" role="alert" data-testid="agent-run-error">
-                      <AlertTriangle size={15} />
+                      <AlertTriangle size={15} aria-hidden="true" />
                       <div>
                         <strong>{t("agent.transcript.errorTitle")}</strong>
                         <span>{item.message || item.status}</span>
@@ -2148,8 +2598,8 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                   );
                 case "notice":
                   return (
-                    <div key={item.key} className="agent-run-notice" data-testid="agent-run-notice">
-                      <Clock size={14} />
+                    <div key={item.key} className="agent-run-notice" data-testid="agent-run-notice" data-kind={item.status}>
+                      {item.status === "archive" ? <Download size={14} aria-hidden="true" /> : <Clock size={14} aria-hidden="true" />}
                       <div>
                         <strong>{item.title}</strong>
                         {item.detail && <span>{item.detail}</span>}
@@ -2161,30 +2611,37 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
               }
             })}
             {running && (
-              <div className="agent-receiving" data-testid="agent-receiving">
-                <span className="agent-status-dot warn" />
+              <div className="agent-receiving" data-testid="agent-receiving" role="status" aria-live="polite">
+                <span className="agent-status-dot warn" aria-hidden="true" />
                 {t("agent.transcript.receiving")}
               </div>
             )}
           </div>
         </div>
-
         {actionError !== null && (
           <div className="agent-action-error">
             <ErrorNotice error={actionError} dismiss={() => setActionError(null)} testId="agent-action-error" />
           </div>
         )}
 
-        <div className={cn("agent-composer-wrap", dragOver && "drag-over")} onDragOver={event => { event.preventDefault(); setDragOver(true); }} onDragLeave={() => setDragOver(false)} onDrop={onDrop}>
+        <div
+          className={cn("agent-composer-wrap", dragOver && "drag-over")}
+          data-testid="agent-composer-wrap"
+          onDragEnter={event => { event.preventDefault(); dragDepthRef.current += 1; setDragOver(true); }}
+          onDragOver={event => { event.preventDefault(); if (!dragOver) setDragOver(true); }}
+          onDragLeave={event => { event.preventDefault(); dragDepthRef.current = Math.max(0, dragDepthRef.current - 1); if (dragDepthRef.current === 0) setDragOver(false); }}
+          onDrop={onDrop}
+        >
+          {dragOver && <div className="agent-drop-hint" role="status" data-testid="agent-drop-hint">{t("agent.composer.dragHint")}</div>}
           <div className="agent-composer" data-testid="agent-composer">
             {(libraryDrafts.length > 0 || libraryNotice) && (
               <div className="agent-composer-files">
                 {libraryDrafts.map(item => (
                   <span key={item.id} className="agent-attachment-chip" data-testid={`agent-library-chip-${item.id}`} title={item.files.join(", ")}>
-                    <BookOpen size={12} />
+                    <BookOpen size={12} aria-hidden="true" />
                     {t("agent.composer.libraryChip", { title: item.title, count: String(item.files.length) })}
                     <button type="button" aria-label={t("agent.composer.removeAttachment")} title={t("agent.composer.removeAttachment")} onClick={() => setLibraryDrafts(current => current.filter(entry => entry.id !== item.id))}>
-                      <X size={12} />
+                      <X size={12} aria-hidden="true" />
                     </button>
                   </span>
                 ))}
@@ -2195,10 +2652,10 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
               <div className="agent-composer-files">
                 {files.map((file, index) => (
                   <span key={`${file.name}-${file.size}-${file.lastModified}-${index}`} className="agent-attachment-chip" data-testid={`agent-file-chip-${index}`} title={file.name}>
-                    <Paperclip size={12} />
+                    <Paperclip size={12} aria-hidden="true" />
                     {t("agent.transcript.attachment", { name: file.name, size: formatBytes(file.size) })}
                     <button type="button" aria-label={t("agent.composer.removeAttachment")} title={t("agent.composer.removeAttachment")} onClick={() => removeFile(index)}>
-                      <X size={12} />
+                      <X size={12} aria-hidden="true" />
                     </button>
                   </span>
                 ))}
@@ -2207,8 +2664,9 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
             <textarea
               ref={textareaRef}
               data-testid="agent-composer-input"
-              aria-label={t("agent.composer.placeholder")}
-              placeholder={session ? t("agent.composer.placeholder") : t("agent.draft.placeholder")}
+              data-send-mode={sendKeyMode}
+              aria-label={composerPlaceholder}
+              placeholder={composerPlaceholder}
               value={draft}
               rows={1}
               onChange={event => {
@@ -2228,7 +2686,7 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                 </Button>
                 {!session ? (
                   <label className="agent-model-picker agent-role-picker">
-                    <Bot size={14} />
+                    <Bot size={14} aria-hidden="true" />
                     <span className="sr-only">{t("agent.composer.role")}</span>
                     <select
                       data-testid="agent-role-select"
@@ -2246,13 +2704,13 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                     </select>
                   </label>
                 ) : (
-                  <span className="agent-role-chip" data-testid="agent-role-chip" title={selectedRole?.description ?? ""}>
-                    <Bot size={14} />
+                  <span className="agent-role-chip" data-testid="agent-role-chip" title={`${t("agent.role.chipTitle")}${selectedRole?.description ? ` · ${selectedRole.description}` : ""}`}>
+                    <Bot size={14} aria-hidden="true" />
                     {roleLabel(roleKey)}
                   </span>
                 )}
                 <label className="agent-model-picker">
-                  <MessageSquare size={14} />
+                  <MessageSquare size={14} aria-hidden="true" />
                   <span className="sr-only">{t("agent.composer.model")}</span>
                   <select
                     data-testid="agent-model-select"
@@ -2269,21 +2727,21 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                     ))}
                   </select>
                 </label>
-                {modelsError !== null && <span className="agent-inline-warn">{errorMessage("agent.errors.loadModels")}</span>}
+                {modelsError !== null && <span className="agent-inline-warn" role="alert">{errorMessage("agent.errors.loadModels")}</span>}
                 {files.length > 0 && <span className="agent-composer-hint">{t("agent.composer.filesHint")}</span>}
               </div>
               <div className="agent-composer-right">
                 {running && (
                   <>
                     <span className="agent-composer-hint">{t("agent.composer.runningHint")}</span>
-                    <Button variant="destructive" size="sm" data-testid="agent-composer-stop" disabled={stopping} onClick={() => void stop()}>
-                      {stopping ? <Loader2 size={14} className="animate-spin" /> : <Square size={14} />}
+                    <Button variant="destructive" size="sm" data-testid="agent-composer-stop" disabled={stopping} aria-label={t("agent.composer.stopAria")} title={t("agent.composer.stopAria")} onClick={() => void stop()}>
+                      {stopping ? <Loader2 size={14} className="animate-spin" aria-hidden="true" /> : <Square size={14} aria-hidden="true" />}
                       {stopping ? t("agent.composer.stopping") : t("agent.composer.stop")}
                     </Button>
                   </>
                 )}
-                <Button className="agent-send-button" data-testid="agent-composer-send" disabled={!canSend} onClick={() => void send()} aria-label={running ? t("agent.composer.interruptSend") : t("agent.composer.send")} title={running ? t("agent.composer.interruptSend") : t("agent.composer.send")}>
-                  {sending ? <Loader2 size={15} className="animate-spin" /> : <Send size={15} />}
+                <Button className="agent-send-button" data-testid="agent-composer-send" disabled={!canSend} aria-busy={sending} onClick={() => void send()} aria-label={running ? t("agent.composer.interruptSend") : t("agent.composer.send")} title={running ? t("agent.composer.interruptSend") : t("agent.composer.send")}>
+                  {sending ? <Loader2 size={15} className="animate-spin" aria-hidden="true" /> : <Send size={15} aria-hidden="true" />}
                   {sending ? t("agent.composer.sending") : t("agent.composer.send")}
                 </Button>
               </div>
@@ -2296,7 +2754,7 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                 {t("agent.role.draftHint", { name: selectedRole.name, description: selectedRole.description, budget: formatRoleBudget(selectedRole.run_seconds) })}
               </span>
             ) : (
-              <span className="agent-composer-hint">{running ? t("agent.stopHint") : t("agent.composer.placeholder")}</span>
+              <span className="agent-composer-hint">{running ? t("agent.stopHint") : composerPlaceholder}</span>
             )}
           </div>
         </div>
@@ -2306,7 +2764,13 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
         <aside className="agent-subagent-rail" data-testid="agent-subagent-rail" aria-label={t("agent.agentRail.title")}>
           <div className="agent-rail-head">
             <span className="agent-mono-label">{t("agent.agentRail.title")}</span>
-            <span className="agent-pill">{children.length}</span>
+            <span className="agent-rail-counts" data-testid="agent-rail-counts">
+              {activeChildCount > 0 ? (
+                <span className="agent-pill warn" data-testid="agent-rail-active-count">{t("agent.rail.runningCount", { count: activeChildCount })}</span>
+              ) : (
+                <span className="agent-pill" data-testid="agent-rail-recorded-count">{t("agent.rail.recordedCount", { count: children.length })}</span>
+              )}
+            </span>
           </div>
           {childrenError !== null && (
             <ErrorNotice error={childrenError} retry={() => { if (sessionId) void refreshChildren(sessionId); }} testId="agent-rail-error" />
@@ -2318,55 +2782,90 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
           )}
           <div className="agent-rail-list">
             {children.map(child => {
-              const tone = statusTone(child.state);
+              const tone = executionTone(child.state, child.state === "running");
+              const expanded = childExpanded[child.session_id] ?? child.state === "running";
+              const activityLabel = child.last_activity ? eventLabel(child.last_activity) : "";
+              const roleName = roleLabel(child.agent_key);
               return (
-                <div key={child.session_id} className={cn("agent-rail-card", `tone-${tone}`)} data-testid={`agent-rail-child-${child.session_id}`}>
-                  <div className="agent-rail-card-head">
-                    <Bot size={13} />
-                    <strong>{roleLabel(child.agent_key)}</strong>
-                    <span className={`agent-pill ${tone}`} data-testid={`agent-rail-state-${child.session_id}`}>{child.state}</span>
-                  </div>
-                  <div className="agent-rail-task" title={child.task || child.title}>
-                    {(child.task || child.title || "").split("\n")[0].slice(0, 140)}
-                  </div>
-                  {child.outcome && (
-                    <div className="agent-rail-outcome" data-testid={`agent-rail-outcome-${child.session_id}`}>
-                      {t("agent.rail.outcome", { state: child.outcome.state, level: child.outcome.verification_level })}
+                <div key={child.session_id} className={cn("agent-rail-card", `tone-${tone}`, expanded && "open")} data-testid={`agent-rail-child-${child.session_id}`} data-state={child.state}>
+                  <button
+                    type="button"
+                    className="agent-rail-card-toggle"
+                    aria-expanded={expanded}
+                    aria-controls={`agent-rail-body-${child.session_id}`}
+                    data-testid={`agent-rail-toggle-${child.session_id}`}
+                    onClick={() => setChildExpanded(prev => ({ ...prev, [child.session_id]: !expanded }))}
+                  >
+                    <span className={cn("agent-status-dot", tone)} aria-hidden="true" />
+                    <Bot size={13} aria-hidden="true" />
+                    <strong>{roleName}</strong>
+                    <span className="sr-only" aria-hidden="true" data-testid={`agent-rail-state-${child.session_id}`}>{child.state}</span>
+                    <span className={`agent-pill ${tone}`} data-state={child.state} data-testid={`agent-rail-state-label-${child.session_id}`}>{executionLabel(child.state, child.state === "running")}</span>
+                    <ChevronRight size={13} className="agent-summary-chevron" aria-hidden="true" />
+                  </button>
+                  {expanded && (
+                    <div className="agent-rail-body" id={`agent-rail-body-${child.session_id}`}>
+                      <div className="agent-rail-meta">SESSION #{shortId(child.session_id)} · {t("agent.agentRail.title")}</div>
+                      <div className="agent-rail-task" title={child.task || child.title}>
+                        {(child.task || child.title || "").split("\n")[0].slice(0, 140)}
+                      </div>
+                      {child.outcome && (
+                        <div className="agent-rail-outcome" data-testid={`agent-rail-outcome-${child.session_id}`}>
+                          {t("agent.rail.outcome", { state: outcomeLabel(child.outcome.state), level: verificationLevelLabel(child.outcome.verification_level) })}
+                        </div>
+                      )}
+                      {child.result && <div className="agent-rail-result" title={child.result}>{child.result.slice(0, 160)}</div>}
+                      {child.error && <div className="agent-rail-error-text" role="alert" data-testid={`agent-rail-error-${child.session_id}`}>{child.error.slice(0, 160)}</div>}
+                      {child.pending_approvals > 0 && (
+                        <button
+                          type="button"
+                          className="agent-rail-approval"
+                          data-testid={`agent-rail-approval-${child.session_id}`}
+                          onClick={() => openSession(child.session_id)}
+                        >
+                          <ShieldAlert size={12} aria-hidden="true" />
+                          {t("agent.rail.pendingApprovals", { count: child.pending_approvals })}
+                        </button>
+                      )}
+                      <div className="agent-rail-activity" data-testid={`agent-rail-activity-${child.session_id}`} title={t("agent.rail.activityNote")}>
+                        <span className="agent-mono-label">{t("agent.rail.activities")}</span>
+                        {activityLabel ? (
+                          <span className="agent-rail-activity-item">
+                            <span className="agent-rail-activity-dot" aria-hidden="true" />
+                            {activityLabel}
+                          </span>
+                        ) : (
+                          <span className="agent-rail-activity-empty">{t("agent.rail.noActivity")}</span>
+                        )}
+                      </div>
+                      <div className="agent-rail-actions">
+                        <Button variant="outline" size="sm" data-testid={`agent-rail-open-${child.session_id}`} onClick={() => openSession(child.session_id)}>
+                          {t("agent.rail.open")}
+                        </Button>
+                        <a
+                          className="agent-rail-newtab"
+                          href={`#conversations/${encodeURIComponent(child.session_id)}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          data-testid={`agent-rail-open-newtab-${child.session_id}`}
+                        >
+                          {t("agent.rail.openNewTab")}
+                        </a>
+                        {child.state === "running" && (
+                          <Button
+                            variant="destructive"
+                            size="sm"
+                            data-testid={`agent-rail-cancel-${child.session_id}`}
+                            disabled={cancellingChild[child.session_id] === true}
+                            onClick={() => void cancelChild(child.session_id)}
+                          >
+                            {cancellingChild[child.session_id] ? <Loader2 size={12} className="animate-spin" aria-hidden="true" /> : <Square size={12} aria-hidden="true" />}
+                            {cancellingChild[child.session_id] ? t("agent.rail.cancelling") : t("agent.rail.cancel")}
+                          </Button>
+                        )}
+                      </div>
                     </div>
                   )}
-                  {child.result && <div className="agent-rail-result">{child.result.slice(0, 160)}</div>}
-                  {child.error && <div className="agent-rail-error-text">{child.error.slice(0, 160)}</div>}
-                  {child.pending_approvals > 0 && (
-                    <button
-                      type="button"
-                      className="agent-rail-approval"
-                      data-testid={`agent-rail-approval-${child.session_id}`}
-                      onClick={() => selectSession(child.session_id)}
-                    >
-                      <ShieldAlert size={12} />
-                      {t("agent.rail.pendingApprovals", { count: child.pending_approvals })}
-                    </button>
-                  )}
-                  <div className="agent-rail-meta">
-                    {child.last_activity && <span>{t("agent.rail.lastActivity", { activity: child.last_activity })}</span>}
-                  </div>
-                  <div className="agent-rail-actions">
-                    <Button variant="outline" size="sm" data-testid={`agent-rail-open-${child.session_id}`} onClick={() => selectSession(child.session_id)}>
-                      {t("agent.rail.open")}
-                    </Button>
-                    {child.state === "running" && (
-                      <Button
-                        variant="destructive"
-                        size="sm"
-                        data-testid={`agent-rail-cancel-${child.session_id}`}
-                        disabled={cancellingChild[child.session_id] === true}
-                        onClick={() => void cancelChild(child.session_id)}
-                      >
-                        {cancellingChild[child.session_id] ? <Loader2 size={12} className="animate-spin" /> : <Square size={12} />}
-                        {cancellingChild[child.session_id] ? t("agent.rail.cancelling") : t("agent.rail.cancel")}
-                      </Button>
-                    )}
-                  </div>
                 </div>
               );
             })}
@@ -2377,7 +2876,7 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
       {libraryOpen && (
         <div className="agent-modal-layer" role="dialog" aria-modal="true" aria-label={t("agent.composer.libraryTitle")} data-testid="agent-library-dialog">
           <button type="button" className="agent-modal-scrim" aria-label={t("common.close")} onClick={() => setLibraryOpen(false)} />
-          <div className="agent-modal">
+          <div className="agent-modal" ref={libraryDialogRef} tabIndex={-1}>
             <header className="agent-modal-head">
               <div>
                 <span className="agent-mono-label">{t("agent.composer.libraryTitle")}</span>
@@ -2392,7 +2891,7 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
             <div className="agent-modal-body">
               <div className="agent-library-picker">
                 <label className="roles-search">
-                  <Search size={15} />
+                  <Search size={15} aria-hidden="true" />
                   <input
                     data-testid="agent-library-search"
                     aria-label={t("agent.composer.librarySearch")}
@@ -2401,7 +2900,7 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                     onChange={event => setLibrarySearch(event.target.value)}
                   />
                 </label>
-                {libraryLoading && <div className="agent-state-line"><Loader2 size={14} className="animate-spin" />{t("common.loading")}</div>}
+                {libraryLoading && <div className="agent-state-line" role="status"><Loader2 size={14} className="animate-spin" aria-hidden="true" />{t("common.loading")}</div>}
                 {!libraryLoading && libraryList.length === 0 && <div className="agent-empty-block"><p>{t("agent.composer.libraryEmpty")}</p></div>}
                 {libraryList.map(challenge => (
                   <div key={challenge.id} className="agent-library-row" data-testid={`agent-library-row-${challenge.id}`}>
@@ -2426,11 +2925,20 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
             className="agent-btw-resize"
             role="separator"
             aria-orientation="vertical"
+            aria-label={t("agent.btw.resize")}
+            aria-valuemin={280}
+            aria-valuemax={Math.round((typeof window === "undefined" ? 1280 : window.innerWidth) * 0.65)}
+            aria-valuenow={btwWidth}
+            tabIndex={0}
             title={t("agent.btw.resize")}
             onPointerDown={event => { event.currentTarget.setPointerCapture(event.pointerId); setBtwDragging(true); }}
-            onPointerMove={event => { if (btwDragging) setBtwWidth(Math.min(620, Math.max(300, window.innerWidth - event.clientX))); }}
+            onPointerMove={event => { if (btwDragging) setBtwWidth(Math.min(Math.round(window.innerWidth * 0.65), Math.max(280, window.innerWidth - event.clientX))); }}
             onPointerUp={() => setBtwDragging(false)}
             onPointerCancel={() => setBtwDragging(false)}
+            onKeyDown={event => {
+              if (event.key === "ArrowLeft") { event.preventDefault(); setBtwWidth(current => Math.min(Math.round(window.innerWidth * 0.65), current + 16)); }
+              if (event.key === "ArrowRight") { event.preventDefault(); setBtwWidth(current => Math.max(280, current - 16)); }
+            }}
           />
           <header className="agent-btw-head">
             <div>
@@ -2438,55 +2946,82 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
               {btwApprovalId && <code>#{shortId(btwApprovalId)}</code>}
             </div>
             <div className="agent-modal-actions">
-              <Button variant="ghost" size="sm" data-testid="agent-btw-clear" onClick={() => void clearBtw()}>{t("agent.btw.clear")}</Button>
+              <Button variant="ghost" size="sm" data-testid="agent-btw-clear" disabled={btwItems.length === 0 || btwBusy} onClick={() => void clearBtw()}>{t("agent.btw.clear")}</Button>
               <Button variant="ghost" size="icon-sm" aria-label={t("agent.btw.close")} title={t("agent.btw.close")} onClick={() => setBtwOpen(false)} data-testid="agent-btw-close">
                 <X size={16} />
               </Button>
             </div>
           </header>
+          <div className="agent-btw-snapshot" data-testid="agent-btw-snapshot">
+            <ShieldAlert size={12} aria-hidden="true" />
+            {btwSnapshot ? (
+              <span>
+                {t("agent.btw.snapshot")} · {btwSnapshot.toolName} #{shortId(btwSnapshot.approvalId)} ·{" "}
+                {isApprovalExpired(btwSnapshot, Date.now()) ? t("agent.approval.expired") : approvalStatusLabel(btwSnapshot.status)}
+              </span>
+            ) : (
+              <span>{t("agent.btw.snapshotNone")}</span>
+            )}
+          </div>
           <p className="muted-copy agent-btw-note">{t("agent.btw.note")}</p>
           {btwError !== null && <ErrorNotice error={btwError} retry={() => void refreshSideQuestions()} testId="agent-btw-error" />}
-          <div className="agent-btw-list" data-testid="agent-btw-list">
-            {btwLoading && btwItems.length === 0 && <div className="agent-state-line"><Loader2 size={14} className="animate-spin" />{t("common.loading")}</div>}
+          <div className="agent-btw-list" data-testid="agent-btw-list" aria-label={t("agent.btw.listAria")}>
+            {btwLoading && btwItems.length === 0 && <div className="agent-state-line" role="status"><Loader2 size={14} className="animate-spin" aria-hidden="true" />{t("agent.btw.loading")}</div>}
             {!btwLoading && btwItems.length === 0 && <p className="agent-empty-hint">{t("agent.btw.empty")}</p>}
-            {btwItems.map(item => (
-              <div key={item.id} className="agent-btw-item" data-testid={`agent-btw-item-${item.id}`}>
+            {visibleBtw.map(item => (
+              <div key={item.id} className="agent-btw-item" data-testid={`agent-btw-item-${item.id}`} data-status={item.status}>
                 <div className="agent-btw-item-head">
-                  <span className={`agent-pill ${item.status === "completed" ? "ok" : item.status === "failed" || item.status === "timeout" ? "bad" : "warn"}`} data-testid={`agent-btw-status-${item.id}`}>{item.status}</span>
-                  <small>{new Date(item.created_at * 1000).toLocaleTimeString()}</small>
+                  <span className="sr-only" aria-hidden="true" data-testid={`agent-btw-raw-status-${item.id}`}>{item.status}</span>
+                  <span className={`agent-pill ${btwStatusTone(item.status)}`} data-testid={`agent-btw-status-${item.id}`}>{btwStatusLabel(item.status)}</span>
+                  <small title={new Date(item.created_at * 1000).toLocaleString()}>{formatClockTime(item.created_at, true)}</small>
                   {(item.status === "queued" || item.status === "running") && (
                     <Button variant="ghost" size="sm" data-testid={`agent-btw-cancel-${item.id}`} onClick={() => void cancelBtw(item.id)}>{t("agent.btw.cancel")}</Button>
                   )}
                 </div>
                 <p className="agent-btw-question">{item.question}</p>
                 {item.status === "queued" || item.status === "running" ? (
-                  <div className="agent-state-line"><Loader2 size={13} className="animate-spin" />{t("agent.btw.thinking")}</div>
+                  <div className="agent-state-line" role="status"><Loader2 size={13} className="animate-spin" aria-hidden="true" />{t("agent.btw.thinking")}</div>
                 ) : item.answer ? (
-                  <div className="agent-btw-answer">{item.answer}</div>
+                  <div className="agent-btw-answer"><Markdown text={item.answer} /></div>
                 ) : item.error ? (
-                  <div className="agent-inline-warn">{item.error}</div>
-                ) : null}
+                  <div className="agent-inline-warn" role="alert">{item.error}</div>
+                ) : (
+                  <p className="agent-empty-hint">{t("agent.btw.emptyAnswer")}</p>
+                )}
                 {item.model && <small className="agent-btw-meta">{item.model}</small>}
               </div>
             ))}
+            {hiddenBtwCount > 0 && (
+              <div className="agent-btw-more">
+                <Button variant="outline" size="sm" data-testid="agent-btw-load-older" onClick={() => setBtwVisibleCount(current => current + BTW_PAGE)}>
+                  {t("agent.btw.loadOlder")}
+                </Button>
+                <span className="muted-copy">{t("agent.btw.olderHint", { count: hiddenBtwCount })}</span>
+              </div>
+            )}
           </div>
           <div className="agent-btw-compose">
             <textarea
               data-testid="agent-btw-input"
               rows={3}
+              maxLength={4000}
               value={btwQuestion}
               aria-label={t("agent.btw.placeholder")}
               placeholder={t("agent.btw.placeholder")}
               onChange={event => setBtwQuestion(event.target.value)}
               onKeyDown={event => {
-                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing) {
+                if (event.key === "Enter" && !event.shiftKey && !event.nativeEvent.isComposing && event.nativeEvent.keyCode !== 229) {
                   event.preventDefault();
                   void askBtw();
                 }
               }}
             />
+            <div className="agent-btw-compose-foot">
+              <span className="muted-copy">{t("agent.btw.maxLengthHint", { count: btwQuestion.length })}</span>
+              <span className="muted-copy">{t("agent.btw.independent")}</span>
+            </div>
             <Button data-testid="agent-btw-ask" size="sm" disabled={btwBusy || !btwQuestion.trim() || !sessionId} onClick={() => void askBtw()}>
-              {btwBusy ? <Loader2 size={13} className="animate-spin" /> : <Send size={13} />}
+              {btwBusy ? <Loader2 size={13} className="animate-spin" aria-hidden="true" /> : <Send size={13} aria-hidden="true" />}
               {t("agent.btw.ask")}
             </Button>
           </div>
@@ -2495,24 +3030,28 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
 
       {filesOpen && (
         <div className="agent-modal-layer" role="dialog" aria-modal="true" aria-label={t("agent.files.title")} data-testid="agent-files-dialog">
-          <button type="button" className="agent-modal-scrim" aria-label={t("agent.files.close")} onClick={() => setFilesOpen(false)} />
-          <div className="agent-modal">
+          <button type="button" className="agent-modal-scrim" aria-label={t("agent.files.close")} onClick={closeFiles} />
+          <div className="agent-modal" ref={filesDialogRef} tabIndex={-1}>
             <header className="agent-modal-head">
               <div>
                 <span className="agent-mono-label">{t("agent.files.title")}</span>
                 <small>{session?.title}</small>
               </div>
               <div className="agent-modal-actions">
-                <Button variant="ghost" size="icon-sm" aria-label={t("agent.files.refresh")} title={t("agent.files.refresh")} onClick={() => void loadFiles()}>
+                <Button variant="outline" size="sm" data-testid="agent-open-workspace" onClick={() => { closeFiles(); window.location.hash = "workspace"; }}>
+                  <FolderOpen size={13} aria-hidden="true" />
+                  {t("agent.files.openWorkspace")}
+                </Button>
+                <Button variant="ghost" size="icon-sm" aria-label={t("agent.files.refresh")} title={t("agent.files.refresh")} onClick={() => void loadFiles()} data-testid="agent-files-refresh">
                   <RefreshCw size={15} />
                 </Button>
-                <Button variant="ghost" size="icon-sm" aria-label={t("agent.files.close")} title={t("agent.files.close")} onClick={() => setFilesOpen(false)} data-testid="agent-files-close">
+                <Button variant="ghost" size="icon-sm" aria-label={t("agent.files.close")} title={t("agent.files.close")} onClick={closeFiles} data-testid="agent-files-close">
                   <X size={16} />
                 </Button>
               </div>
             </header>
             <div className="agent-modal-body">
-              <div className="agent-files-list">
+              <div className="agent-files-list" aria-label={t("agent.files.listAria")}>
                 <div className="agent-archives-block" data-testid="agent-archives-block">
                   <div className="agent-preview-head">
                     <span className="agent-mono-label">{t("agent.archive.title")}</span>
@@ -2526,16 +3065,19 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                     <div key={archive.id} className="agent-file-row" data-testid={`agent-archive-${archive.id}`}>
                       <span className="agent-file-path">{archive.filename}</span>
                       <span className="agent-file-size">{formatBytes(archive.size_bytes)}</span>
-                      <a className="agent-icon-button" href={agentApi.archiveDownloadUrl(archive.id)} download={archive.filename} aria-label={t("agent.files.download")} title={t("agent.files.download")}>
+                      <a className="agent-icon-button" href={agentApi.archiveDownloadUrl(archive.id)} download={archive.filename} aria-label={`${t("agent.files.download")} ${archive.filename}`} title={t("agent.files.download")}>
                         <Download size={14} />
                       </a>
-                      <button type="button" className="agent-icon-button" title={t("modelsCore.delete")} aria-label={t("modelsCore.delete")} disabled={archiveBusy === archive.id} onClick={() => void deleteArchiveNow(archive.id)}>
+                      <button type="button" className="agent-icon-button" data-testid={`agent-archive-restore-${archive.id}`} title={t("agent.archive.restoreAria", { filename: archive.filename })} aria-label={t("agent.archive.restoreAria", { filename: archive.filename })} disabled={archiveBusy === `restore:${archive.id}`} onClick={() => void restoreArchiveNow(archive.id)}>
+                        <RotateCcw size={13} />
+                      </button>
+                      <button type="button" className="agent-icon-button" title={t("agent.archive.deleteAria", { filename: archive.filename })} aria-label={t("agent.archive.deleteAria", { filename: archive.filename })} disabled={archiveBusy === archive.id} onClick={() => void deleteArchiveNow(archive.id)}>
                         <Trash2 size={13} />
                       </button>
                     </div>
                   ))}
                 </div>
-                {filesLoading && <div className="agent-state-line"><Loader2 size={14} className="animate-spin" />{t("agent.files.previewLoading")}</div>}
+                {filesLoading && <div className="agent-state-line" role="status"><Loader2 size={14} className="animate-spin" aria-hidden="true" />{t("agent.files.loading")}</div>}
                 {filesError !== null && <ErrorNotice error={filesError} retry={() => void loadFiles()} testId="agent-files-error" />}
                 {!filesLoading && filesError === null && filesList.length === 0 && (
                   <div className="agent-empty-block"><p>{t("agent.files.empty")}</p></div>
@@ -2549,8 +3091,8 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                       className={cn("agent-file-row", selected && "selected")}
                       data-testid={file.session_id ? `agent-file-child-${file.session_id}-${file.path}` : `agent-file-${file.path}`}
                     >
-                      <button type="button" className="agent-file-main" onClick={() => void previewFile(file.path, fileSession)} title={file.path}>
-                        <FileText size={14} />
+                      <button type="button" className="agent-file-main" onClick={() => void previewFile(file.path, fileSession)} title={file.path} aria-pressed={selected}>
+                        <FileText size={14} aria-hidden="true" />
                         <span className="agent-file-path">{file.path}</span>
                         {file.session_id && (
                           <span className="agent-file-child" data-testid={`agent-file-child-label-${file.session_id}`}>
@@ -2564,7 +3106,7 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                         className="agent-icon-button"
                         href={fileSession ? agentApi.fileDownloadUrl(fileSession, file.path) : "#"}
                         download={file.path.split("/").pop()}
-                        aria-label={t("agent.files.download")}
+                        aria-label={`${t("agent.files.download")} ${file.path}`}
                         title={t("agent.files.download")}
                       >
                         <Download size={14} />
@@ -2573,13 +3115,13 @@ export function AgentChatView({ sessionId, draftRequest, selectSession }: Props)
                   );
                 })}
               </div>
-              <div className="agent-file-preview">
+              <div className="agent-file-preview" data-testid="agent-file-preview">
                 <div className="agent-preview-head">
                   <span className="agent-mono-label">{t("agent.files.previewTitle")}</span>
                   {previewPath && <code>{previewPath}</code>}
                 </div>
-                {!previewPath && <p className="agent-empty-hint">{t("agent.files.empty")}</p>}
-                {previewLoading && <div className="agent-state-line"><Loader2 size={14} className="animate-spin" />{t("agent.files.previewLoading")}</div>}
+                {!previewPath && <p className="agent-empty-hint">{t("agent.files.previewEmpty")}</p>}
+                {previewLoading && <div className="agent-state-line" role="status"><Loader2 size={14} className="animate-spin" aria-hidden="true" />{t("agent.files.previewLoading")}</div>}
                 {previewError !== null && <ErrorNotice error={previewError} retry={() => void previewFile(previewPath, previewSessionId || sessionId)} testId="agent-file-preview-error" />}
                 {preview && (
                   <>

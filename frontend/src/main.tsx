@@ -4,6 +4,7 @@ import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 
 import { App } from "@/App";
+import { AppA11y } from "@/components/workbench/AppA11y";
 import "@/styles/globals.css";
 import "@/styles/agent-chat.css";
 import "@/styles/theme.css";
@@ -32,7 +33,7 @@ if (root === null) {
 createRoot(root).render(
   <StrictMode>
     <QueryClientProvider client={queryClient}>
-      <TooltipProvider delayDuration={500}><App /></TooltipProvider>
+      <TooltipProvider delayDuration={500}><AppA11y /><App /></TooltipProvider>
     </QueryClientProvider>
   </StrictMode>,
 );

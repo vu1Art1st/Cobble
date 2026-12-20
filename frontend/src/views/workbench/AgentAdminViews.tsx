@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Button } from "@/components/ui/Button";
 import { ErrorNotice } from "@/components/workbench/ErrorNotice";
 import { Field, Notice, PageHeader } from "@/components/workbench/Primitives";
-import { t } from "@/i18n";
+import { enumLabel, t } from "@/i18n";
 import {
   agentAdminApi,
   type AuditEntry,
@@ -209,7 +209,7 @@ export function AgentToolsView({ embedded = false }: { embedded?: boolean } = {}
       {message && <Notice tone="success" testId="admin-message">{message}</Notice>}
       <div className="admin-split">
         <AdminPanel title={t("admin.tools.customList")} testId="custom-tool-list">
-          {loading && <p>{t("common.loading")}</p>}
+          {loading && <p role="status">{t("common.loading")}</p>}
           {!loading && tools.length === 0 && <p className="muted-copy">{t("admin.tools.empty")}</p>}
           {tools.map(tool => (
             <div key={tool.key} className={editingKey === tool.key ? "admin-row selected" : "admin-row"} data-testid={`custom-tool-row-${tool.key}`}>
@@ -307,7 +307,8 @@ export function AgentToolsView({ embedded = false }: { embedded?: boolean } = {}
             {ROLES.map(role => <option key={role} value={role}>{role}</option>)}
           </select>
         </Field>
-        <table className="data-table">
+        <div className="data-table-wrap">
+          <table className="data-table">
           <thead><tr><th>{t("admin.tools.colName")}</th><th>{t("admin.tools.colSource")}</th><th>{t("admin.tools.colRisk")}</th><th>{t("admin.tools.colAction")}</th><th>{t("admin.tools.colDescription")}</th></tr></thead>
           <tbody>
             {catalog.map(item => (
@@ -318,6 +319,7 @@ export function AgentToolsView({ embedded = false }: { embedded?: boolean } = {}
             ))}
           </tbody>
         </table>
+        </div>
       </AdminPanel>
     </div>
   );
@@ -474,7 +476,7 @@ export function AgentSkillsView() {
       <div className="admin-split">
         <AdminPanel title={t("admin.skills.list")} testId="skills-list">
           <p className="muted-copy">{root}</p>
-          {loading && <p>{t("common.loading")}</p>}
+          {loading && <p role="status">{t("common.loading")}</p>}
           {!loading && skills.length === 0 && <p className="muted-copy">{t("admin.skills.empty")}</p>}
           {skills.map(skill => (
             <button key={skill.name} type="button" className={selected === skill.name ? "admin-row selected" : "admin-row"} data-testid={`skill-row-${skill.name}`} onClick={() => void openSkill(skill.name)}>
@@ -486,12 +488,12 @@ export function AgentSkillsView() {
             </button>
           ))}
           <div className="admin-create-row">
-            <input data-testid="skill-new-name" placeholder={t("admin.skills.newName")} value={newName} onChange={e => setNewName(e.target.value)} />
+            <input data-testid="skill-new-name" aria-label={t("admin.skills.newNameAria")} placeholder={t("admin.skills.newName")} value={newName} onChange={e => setNewName(e.target.value)} />
             <Button size="sm" data-testid="skill-create" disabled={busy} onClick={() => void createSkill()}>{t("common.new")}</Button>
           </div>
           <Field label={t("admin.skills.uploadZip")} hint={t("admin.skills.uploadHint")}>
-            <input data-testid="skill-upload-name" placeholder={t("admin.skills.newName")} value={uploadName} onChange={e => setUploadName(e.target.value)} />
-            <input data-testid="skill-upload-file" type="file" accept=".zip,application/zip" onChange={e => setUploadFile(e.target.files?.[0] ?? null)} />
+            <input data-testid="skill-upload-name" aria-label={t("admin.skills.newNameAria")} placeholder={t("admin.skills.newName")} value={uploadName} onChange={e => setUploadName(e.target.value)} />
+            <input data-testid="skill-upload-file" type="file" accept=".zip,application/zip" aria-label={t("admin.skills.uploadZip")} onChange={e => setUploadFile(e.target.files?.[0] ?? null)} />
             <label className="toggle-label"><input data-testid="skill-upload-overwrite" type="checkbox" checked={overwrite} onChange={e => setOverwrite(e.target.checked)} />{t("admin.skills.overwrite")}</label>
             <Button size="sm" data-testid="skill-upload" disabled={busy || !uploadFile || !uploadName.trim()} onClick={() => void upload()}>{t("admin.skills.upload")}</Button>
           </Field>
@@ -507,7 +509,7 @@ export function AgentSkillsView() {
             </div>
             <p className="muted-copy" data-testid="skill-mcps">{t("admin.skills.mcps")}: {detail.mcps.length ? detail.mcps.join(", ") : "-"}</p>
             <div className="admin-row-actions">
-              <input data-testid="skill-rename-input" value={renameTo} onChange={e => setRenameTo(e.target.value)} />
+              <input data-testid="skill-rename-input" aria-label={t("admin.skills.renameAria")} value={renameTo} onChange={e => setRenameTo(e.target.value)} />
               <Button size="sm" variant="outline" data-testid="skill-rename" disabled={busy} onClick={() => void rename()}>{t("admin.skills.rename")}</Button>
               {pendingDelete === selected ? (
                 <>
@@ -685,13 +687,13 @@ export function AgentMcpView() {
       {message && <Notice tone="success" testId="mcp-message">{message}</Notice>}
       <div className="admin-split">
         <AdminPanel title={t("admin.mcp.servers")} testId="mcp-server-list">
-          {loading && <p>{t("common.loading")}</p>}
+          {loading && <p role="status">{t("common.loading")}</p>}
           {!loading && servers.length === 0 && <p className="muted-copy">{t("admin.mcp.empty")}</p>}
           {servers.map(server => (
             <div key={server.name} className={editing === server.name ? "admin-row selected" : "admin-row"} data-testid={`mcp-server-row-${server.name}`}>
               <div>
                 <strong>{server.name}</strong> <span className="agent-pill">{server.transport}</span>
-                <span className={`agent-pill ${server.last_health === "healthy" ? "ok" : server.last_health === "unhealthy" ? "bad" : "idle"}`} data-testid={`mcp-health-${server.name}`}>{server.last_health}</span>
+                <span className={`agent-pill ${server.last_health === "healthy" ? "ok" : server.last_health === "unhealthy" ? "bad" : "idle"}`} data-state={server.last_health} data-testid={`mcp-health-${server.name}`}>{enumLabel(server.last_health)}</span>
                 {server.gated_by_skill && <span className="agent-pill warn">{t("admin.mcp.gated")}</span>}
                 {server.deferred && <span className="agent-pill">{t("admin.deferred")}</span>}
                 <div className="muted-copy">{server.last_error || `${server.url || server.command} · ${t("admin.mcp.toolCount", { count: server.tools.length })}`}</div>
@@ -922,7 +924,7 @@ export function AgentSettingsView({ embedded = false }: { embedded?: boolean } =
     return (
       <div className={embedded ? "agent-admin-embedded" : "page"} data-testid={embedded ? "agent-settings-section" : "page-agent-settings"}>
         {!embedded && <PageHeader title={t("nav.agentSettings")} description={t("admin.settings.description")} />}
-        {error !== null ? <ErrorNotice error={error} retry={() => void load()} /> : <p>{t("common.loading")}</p>}
+        {error !== null ? <ErrorNotice error={error} retry={() => void load()} /> : <p role="status">{t("common.loading")}</p>}
       </div>
     );
   }
@@ -1044,7 +1046,8 @@ export function AgentSettingsView({ embedded = false }: { embedded?: boolean } =
 
       <AdminPanel title={t("admin.rules.title")} testId="settings-rules">
         <p className="muted-copy">{t("admin.rules.hint")}</p>
-        <table className="data-table">
+        <div className="data-table-wrap">
+          <table className="data-table">
           <thead><tr><th>{t("admin.rules.name")}</th><th>{t("admin.rules.tool")}</th><th>{t("admin.rules.regex")}</th><th>{t("admin.rules.priority")}</th><th>{t("admin.rules.action")}</th><th>{t("admin.enabled")}</th><th /></tr></thead>
           <tbody>
             {rules.map(rule => (
@@ -1065,6 +1068,7 @@ export function AgentSettingsView({ embedded = false }: { embedded?: boolean } =
             ))}
           </tbody>
         </table>
+        </div>
         <div className="admin-form-grid">
           <Field label={t("admin.rules.name")}><input data-testid="policy-rule-name" value={ruleDraft.name ?? ""} onChange={e => setRuleDraft({ ...ruleDraft, name: e.target.value })} /></Field>
           <Field label={t("admin.rules.tool")} hint="Shell, mcp__*, custom__*"><input data-testid="policy-rule-tool" value={ruleDraft.tool_pattern ?? ""} onChange={e => setRuleDraft({ ...ruleDraft, tool_pattern: e.target.value })} /></Field>
@@ -1087,7 +1091,8 @@ export function AgentSettingsView({ embedded = false }: { embedded?: boolean } =
       <AdminPanel title={t("admin.secrets.title")} testId="settings-secrets">
         {!secretsAvailable && <Notice tone="error">{t("admin.secrets.unavailable")}</Notice>}
         <p className="muted-copy">{t("admin.secrets.hint")}</p>
-        <table className="data-table">
+        <div className="data-table-wrap">
+          <table className="data-table">
           <thead><tr><th>{t("admin.secrets.name")}</th><th>{t("admin.secrets.hintLabel")}</th><th>{t("admin.secrets.version")}</th><th /></tr></thead>
           <tbody>
             {secrets.map(secret => (
@@ -1107,6 +1112,7 @@ export function AgentSettingsView({ embedded = false }: { embedded?: boolean } =
             ))}
           </tbody>
         </table>
+        </div>
         <div className="admin-form-grid">
           <Field label={t("admin.secrets.name")}><input data-testid="secret-name" value={secretName} onChange={e => setSecretName(e.target.value)} /></Field>
           <Field label={t("admin.secrets.hintLabel")}><input value={secretHint} onChange={e => setSecretHint(e.target.value)} /></Field>
@@ -1194,7 +1200,8 @@ export function AgentAuditView() {
             </span>
           )}
         </div>
-        <table className="data-table">
+        <div className="data-table-wrap">
+          <table className="data-table">
           <thead><tr><th>#</th><th>{t("admin.audit.actor")}</th><th>{t("admin.audit.action")}</th><th>{t("admin.audit.subject")}</th><th>{t("admin.audit.session")}</th><th>{t("admin.audit.hash")}</th></tr></thead>
           <tbody>
             {entries.slice().reverse().map(entry => (
@@ -1205,6 +1212,7 @@ export function AgentAuditView() {
             ))}
           </tbody>
         </table>
+        </div>
       </AdminPanel>
 
       <AdminPanel title={t("admin.usage.title")} testId="usage-summary">
@@ -1213,14 +1221,16 @@ export function AgentAuditView() {
             <p data-testid="usage-totals">
               {t("admin.usage.totals", { turns: usage.totals.turns, tools: usage.totals.tool_runs, approvals: usage.totals.approvals, tokens: usage.totals.input_tokens + usage.totals.output_tokens })}
             </p>
-            <table className="data-table">
-              <thead><tr><th>{t("admin.usage.tool")}</th><th>{t("admin.usage.count")}</th><th>completed</th><th>failed</th><th>denied</th></tr></thead>
+            <div className="data-table-wrap">
+              <table className="data-table">
+              <thead><tr><th scope="col">{t("admin.usage.tool")}</th><th scope="col">{t("admin.usage.count")}</th><th scope="col">{t("admin.usage.col.completed")}</th><th scope="col">{t("admin.usage.col.failed")}</th><th scope="col">{t("admin.usage.col.denied")}</th></tr></thead>
               <tbody>
                 {usage.tools.map(item => (
                   <tr key={item.name}><td><code>{item.name}</code></td><td>{item.count}</td><td>{item.completed}</td><td>{item.failed}</td><td>{item.denied}</td></tr>
                 ))}
               </tbody>
             </table>
+            </div>
             <p className="muted-copy">{t("admin.usage.approvals")}: {approvalRows.map(([status, count]) => `${status}=${count}`).join(", ") || "-"}</p>
             <p className="muted-copy">{t("admin.usage.traffic", { entries: usage.traffic.entries, blobs: usage.traffic.blob_count, bytes: usage.traffic.blob_bytes })}</p>
           </>
@@ -1238,7 +1248,8 @@ export function AgentAuditView() {
           <Button variant="outline" data-testid="traffic-cleanup" disabled={busy} onClick={() => void cleanupTraffic()}>{t("admin.settings.cleanup")}</Button>
           <span className="muted-copy" data-testid="traffic-stats">{t("admin.traffic.stats", { entries: trafficStats.entries, blobs: trafficStats.blob_count, bytes: trafficStats.blob_bytes })}</span>
         </div>
-        <table className="data-table">
+        <div className="data-table-wrap">
+          <table className="data-table">
           <thead><tr><th>#</th><th>{t("admin.traffic.method")}</th><th>{t("admin.traffic.url")}</th><th>{t("admin.traffic.status")}</th><th>{t("admin.traffic.size")}</th><th>{t("admin.traffic.session")}</th></tr></thead>
           <tbody>
             {traffic.map(entry => (
@@ -1249,6 +1260,7 @@ export function AgentAuditView() {
             ))}
           </tbody>
         </table>
+        </div>
         {traffic.length === 0 && <p className="muted-copy">{t("admin.traffic.empty")}</p>}
       </AdminPanel>
     </div>

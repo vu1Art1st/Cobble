@@ -1,8 +1,9 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { X } from "lucide-react";
 import { Button } from "@/components/ui/Button";
 import { ErrorNotice } from "@/components/workbench/ErrorNotice";
 import { Notice } from "@/components/workbench/Primitives";
+import { useModalFocus } from "@/components/workbench/useModalFocus";
 import { authApi, type LegalManifest, type TermsDocument } from "@/lib/auth";
 import { t } from "@/i18n";
 
@@ -16,6 +17,8 @@ export function LegalDialog({ open, onClose }: { open: boolean; onClose: () => v
   const [tab, setTab] = useState("terms");
   const [error, setError] = useState<unknown>(null);
   const [loading, setLoading] = useState(false);
+  const dialogRef = useRef<HTMLDivElement | null>(null);
+  useModalFocus(open, onClose, dialogRef);
 
   useEffect(() => {
     if (!open) return;
@@ -37,15 +40,6 @@ export function LegalDialog({ open, onClose }: { open: boolean; onClose: () => v
     return () => controller.abort();
   }, [open]);
 
-  useEffect(() => {
-    if (!open) return;
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key === "Escape") onClose();
-    };
-    window.addEventListener("keydown", onKey);
-    return () => window.removeEventListener("keydown", onKey);
-  }, [open, onClose]);
-
   if (!open) return null;
   const documents = manifest?.documents ?? [];
   const active = documents.find(document => document.key === tab);
@@ -57,10 +51,10 @@ export function LegalDialog({ open, onClose }: { open: boolean; onClose: () => v
   return (
     <div className="modal-layer" role="dialog" aria-modal="true" aria-label={t("settings.openLegal")} data-testid="legal-dialog">
       <button type="button" className="drawer-scrim" aria-label={t("common.close")} onClick={onClose} />
-      <div className="dialog legal-dialog">
+      <div className="dialog legal-dialog" ref={dialogRef} tabIndex={-1}>
         <div className="dialog-heading">
           <div>
-            <h2>{t("settings.openLegal")}</h2>
+            <h2 id="legal-dialog-title">{t("settings.openLegal")}</h2>
             <p>{manifest ? `Cobble ${manifest.version} · ${manifest.build_id}` : ""}</p>
           </div>
           <Button variant="ghost" size="icon-sm" data-testid="legal-close" aria-label={t("common.close")} onClick={onClose}><X size={16} /></Button>
