@@ -58,6 +58,13 @@ jobs:
           mkdir -p tools/bin
           ln -sf "$(command -v go)" tools/bin/go
           ln -sf "$(command -v python)" tools/bin/python
+      - name: Build Cobble core binary for tests
+        run: |
+          mkdir -p bin
+          go build -mod=vendor -o bin/cobble ./cmd/cobble
+        env:
+          GOFLAGS: -mod=vendor
+          GOPROXY: "off"
       - run: python -m pip install --upgrade pip
       - run: python -m pip install -e "./control-plane[harness]" pytest mypy
       - run: python -m pytest -q control-plane/tests
