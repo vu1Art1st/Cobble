@@ -205,7 +205,7 @@
 | `tools/cobble-toolcheck`（Ghidra XDG 修复后） | `toolcheck: OK`（20 项） |
 | `bash scripts/m0_test.sh` | `M0_OK`（阶段 4 已通过；本轮 CI 可选 Playwright 路径包含） |
 | `bash scripts/ci_gate.sh` | 最终输出 `CI_GATE_OK`（Go vet/test、worker、control-plane、frontend、i18n、licenses、build/status） |
-| `COBBLE_RELEASE_CHECK_PORT=18084 bash scripts/package_release.sh` | exit 0；tar 构建/解包/工具链/平台连接/工作台检查/worker 测试通过；产物 `dist/Cobble-<rev>-linux-amd64.tar.gz` + sha |
+| `COBBLE_RELEASE_CHECK_PORT=18085 bash scripts/package_release.sh` | exit 0；tar 构建/解包/工具链/平台连接/工作台检查/worker 测试通过；最终产物 `dist/Cobble-fb0b0e8cd374-linux-amd64.tar.gz`，sha256 `730b2645f3d720bbd268503e29548ffbb8850849d07c78fd43071b17d2014f30`（`dist/` 忽略，不入库） |
 | `python3 benchmarks/agent/run_bench.py --mode fake --out var/evidence/agent-benchmark/bench-fake.json` | 6 cases；正向 5/5 solved，负对照正确识别 false completion；详见 benchmark 文档 |
 | `env -u COBBLE_MODEL_API_KEY python3 benchmarks/agent/run_bench.py --mode real` | exit 2，明确要求真实配置，不伪造结果 |
 | `W_API=http://127.0.0.1:18769 ... node frontend/playwright-agent-phase4.mjs` | `ok: true`；23 项检查全绿；26 张截图；`pageErrors=[]`、`failingResponses=[]` |
