@@ -6,7 +6,6 @@ import{getToolCatalog,listToolDefinitions}from"./tools";
 import{createTask}from"./tasks";
 import{listVersions as listAgentVersions}from"./agents";
 import{listVersions as listMcpVersions}from"./mcp";
-import{listVersions as listModelVersions}from"./models";
 import{parseWorkbenchEvent}from"./events";
 afterEach(()=>vi.unstubAllGlobals());
 const json=(value:unknown,status=200)=>new Response(JSON.stringify(value),{status,headers:{"Content-Type":"application/json"}});
@@ -95,13 +94,11 @@ describe("phase 4 contract repairs",()=>{
   expect(await listToolDefinitions()).toEqual([{id:"native.case.file",source:"native",name:"file"}]);
  });
  it("keeps each configuration lifecycle on its own resource path",async()=>{
-  const fetchMock=vi.fn().mockImplementation(()=>Promise.resolve(json({items:[]})));
-  vi.stubGlobal("fetch",fetchMock);
-  await listModelVersions("p1");
+ const fetchMock=vi.fn().mockImplementation(()=>Promise.resolve(json({items:[]})));
+ vi.stubGlobal("fetch",fetchMock);
   await listMcpVersions("s1");
   await listAgentVersions("a1");
   expect(fetchMock.mock.calls.map(call=>call[0])).toEqual([
-   "/api/v1/workbench/model-profiles/p1/versions",
    "/api/v1/workbench/mcp-servers/s1/versions",
    "/api/v1/workbench/agent-profiles/a1/versions",
   ]);

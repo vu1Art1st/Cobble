@@ -12,9 +12,10 @@ from fastapi.testclient import TestClient
 
 from cobble.app import create_app
 from cobble.core.secrets import CoreSecretClient
+from cobble.errors import CobbleError
 from cobble.settings import SettingsStore
 from cobble.storage.database import SqliteDatabase
-from legacy_seed import seed_mcp_server
+from legacy_seed import seed_mcp_server, seed_model_profile
 
 API_KEY = "super-secret-key-value"
 MCP_TOKEN = "mcp-bearer-token-value"
@@ -26,18 +27,18 @@ def _headers() -> dict[str, str]:
 
 
 def _create_model(client: TestClient, api_key: str) -> dict[str, object]:
-    response = client.post(
-        "/api/v1/workbench/model-profiles",
-        headers=_headers(),
-        json={
-            "name": "Secret model",
-            "provider": "openai-compatible",
-            "base_url": "http://127.0.0.1:9/v1",
-            "model": "mock-model",
-            "api_key": api_key,
-        },
+    # Legacy writes are gone (410); seed through the service and read back via
+    # the retained legacy read endpoint, which is what callers inspect.
+    seeded = seed_model_profile(
+        client,
+        name="Secret model",
+        provider="openai-compatible",
+        base_url="http://127.0.0.1:9/v1",
+        model="mock-model",
+        api_key=api_key,
     )
-    assert response.status_code == 201, response.text
+    response = client.get(f"/api/v1/workbench/model-profiles/{seeded['id']}")
+    assert response.status_code == 200, response.text
     return dict(response.json())
 
 
@@ -139,20 +140,22 @@ def test_rollback_restores_the_earlier_credential(
         resource_id = str(created["id"])
         reference = _api_key_reference(app, resource_id)
 
-        updated = client.patch(
-            f"/api/v1/workbench/model-profiles/{resource_id}",
-            headers={**_headers(), "If-Match": '"1"'},
-            json={"api_key": ROTATED_KEY},
+        app.state.configuration_service.update(
+            resource_id=resource_id,
+            expected_revision=1,
+            config_patch={},
+            secrets_patch={"api_key": ROTATED_KEY},
+            name=None,
+            enabled=None,
+            is_default=None,
         )
-        assert updated.status_code == 200, updated.text
         assert core.get_secret(str(reference["name"])) == ROTATED_KEY
 
-        rolled = client.post(
-            f"/api/v1/workbench/model-profiles/{resource_id}/rollback",
-            headers={**_headers(), "If-Match": '"2"'},
-            json={"revision": 1},
+        app.state.configuration_service.rollback(
+            resource_id=resource_id,
+            expected_revision=2,
+            target_revision=1,
         )
-        assert rolled.status_code == 200, rolled.text
         # Both the reference and the core value go back to the first credential.
         assert core.get_secret(str(reference["name"])) == API_KEY
         assert _api_key_reference(app, resource_id)["version"] == 1
@@ -317,11 +320,7 @@ def test_delete_releases_the_secret_reference_and_removes_the_row(
         name = str(_api_key_reference(app, resource_id)["name"])
         assert core.references(name) == (f"configuration:{resource_id}",)
 
-        deleted = client.delete(
-            f"/api/v1/workbench/model-profiles/{resource_id}",
-            headers={**_headers(), "If-Match": '"1"'},
-        )
-        assert deleted.status_code == 204, deleted.text
+        app.state.configuration_service.delete(resource_id, expected_revision=1)
         assert client.get(f"/api/v1/workbench/model-profiles/{resource_id}").status_code == 404
 
         # The configuration stopped owning the secret, so core may now delete it.
@@ -343,30 +342,23 @@ def test_delete_requires_a_matching_revision(settings_store: SettingsStore) -> N
     with TestClient(app) as client:
         created = _create_model(client, API_KEY)
         resource_id = str(created["id"])
-        client.patch(
-            f"/api/v1/workbench/model-profiles/{resource_id}",
-            headers={**_headers(), "If-Match": '"1"'},
-            json={"max_tokens": 2048},
+        service = app.state.configuration_service
+        service.update(
+            resource_id=resource_id,
+            expected_revision=1,
+            config_patch={"max_tokens": 2048},
+            secrets_patch={},
+            name=None,
+            enabled=None,
+            is_default=None,
         )
 
-        # The idempotency key is present; only If-Match is missing.
-        without_header = client.delete(
-            f"/api/v1/workbench/model-profiles/{resource_id}", headers=_headers()
-        )
-        stale = client.delete(
-            f"/api/v1/workbench/model-profiles/{resource_id}",
-            headers={**_headers(), "If-Match": '"1"'},
-        )
-        current = client.delete(
-            f"/api/v1/workbench/model-profiles/{resource_id}",
-            headers={**_headers(), "If-Match": '"2"'},
-        )
+        with pytest.raises(CobbleError) as stale_error:
+            service.delete(resource_id, expected_revision=1)
+        service.delete(resource_id, expected_revision=2)
 
-    assert without_header.status_code == 400
-    assert without_header.json()["error"]["code"] == "resource.if_match_required"
-    assert stale.status_code == 409
-    assert stale.json()["error"]["code"] == "resource.revision_conflict"
-    assert current.status_code == 204
+    assert stale_error.value.http_status == 409
+    assert stale_error.value.code == "resource.revision_conflict"
 
 
 def test_delete_is_refused_while_a_project_defaults_to_it(
@@ -385,13 +377,12 @@ def test_delete_is_refused_while_a_project_defaults_to_it(
         )
         assert project.status_code == 201, project.text
 
-        refused = client.delete(
-            f"/api/v1/workbench/model-profiles/{resource_id}",
-            headers={**_headers(), "If-Match": '"1"'},
-        )
-        assert refused.status_code == 409
-        assert refused.json()["error"]["code"] == "configuration.in_use"
-        assert "Delete guard" in refused.json()["error"]["message"]
+        service = app.state.configuration_service
+        with pytest.raises(CobbleError) as refused:
+            service.delete(resource_id, expected_revision=1)
+        assert refused.value.http_status == 409
+        assert refused.value.code == "configuration.in_use"
+        assert "Delete guard" in refused.value.message
 
         # Detach the project, then the delete succeeds.
         detached = client.patch(
@@ -400,13 +391,7 @@ def test_delete_is_refused_while_a_project_defaults_to_it(
             json={"default_model_id": ""},
         )
         assert detached.status_code == 200, detached.text
-        assert (
-            client.delete(
-                f"/api/v1/workbench/model-profiles/{resource_id}",
-                headers={**_headers(), "If-Match": '"1"'},
-            ).status_code
-            == 204
-        )
+        service.delete(resource_id, expected_revision=1)
 
 
 def test_delete_records_an_event_without_a_secret_value(
@@ -415,10 +400,7 @@ def test_delete_records_an_event_without_a_secret_value(
     app = create_app(settings_store)
     with TestClient(app) as client:
         created = _create_model(client, API_KEY)
-        client.delete(
-            f"/api/v1/workbench/model-profiles/{created['id']}",
-            headers={**_headers(), "If-Match": '"1"'},
-        )
+        app.state.configuration_service.delete(str(created["id"]), expected_revision=1)
         events = app.state.workbench_event_log.list_after(scope_kind="global", after_seq=0)
 
     deleted = [event for event in events if event.event_type == "config.deleted"]

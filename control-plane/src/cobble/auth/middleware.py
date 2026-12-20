@@ -58,6 +58,8 @@ CONTENT_SECURITY_POLICY = (
 def _is_removed_legacy_write(method: str, path: str) -> bool:
     if method.upper() == "GET":
         return False
+    if path.startswith("/api/v1/workbench/model-profiles"):
+        return True
     if path.startswith("/api/v1/workbench/mcp-servers"):
         return True
     if path.startswith("/api/v1/workbench/mcp-tools"):
@@ -79,8 +81,8 @@ def _legacy_gone_response(request: Request) -> JSONResponse:
             "error": {
                 "code": "legacy.api_removed",
                 "category": "invalid_request",
-                "message": "旧 BFF MCP/AgentProfile 写接口已移除；请使用 core /api/v1/agent API 或一次性迁移命令",
-                "hint": "Use /api/v1/agent/mcp/servers, /api/v1/agent/roles or the legacy migration commands.",
+                "message": "旧 BFF 配置写接口已移除；请使用 core /api/v1/agent API 或一次性迁移命令",
+                "hint": "Use /api/v1/agent/model-profiles, /api/v1/agent/mcp/servers, /api/v1/agent/roles or the legacy migration commands.",
                 "retryable": False,
                 "failoverable": False,
                 "request_id": request_id,
@@ -248,7 +250,8 @@ def install_security_gateway(app: FastAPI, auth: AuthService) -> None:
 
         # Removed legacy BFF write surfaces answer 410 before FastAPI body
         # validation can turn a stale client request into a 422. Read endpoints
-        # and the deprecated ModelProfile compatibility API remain reachable.
+        # (legacy ModelProfile/MCP/AgentProfile rows) remain reachable for old
+        # tasks and reports.
         if is_api and _is_removed_legacy_write(request.method, path):
             removed: Response = _legacy_gone_response(request)
             _security_headers(removed)

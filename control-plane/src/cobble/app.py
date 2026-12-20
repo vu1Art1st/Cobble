@@ -14,7 +14,6 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict
 
 from cobble.api.errors import register_error_handling
-from cobble.api.routers.agent_turns import router as agent_turns_router
 from cobble.api.routers.agent_runtime import router as agent_runtime_router
 from cobble.api.routers.artifacts import router as artifacts_router
 from cobble.api.routers.auth import legal_router as legal_router
@@ -28,22 +27,17 @@ from cobble.api.routers.context_policy import router as context_policy_router
 from cobble.api.routers.events import router as events_router
 from cobble.api.routers.evidence import router as evidence_router
 from cobble.api.routers.frida import router as frida_router
-from cobble.api.routers.harness import router as harness_router
-from cobble.api.routers.harness_diagnostics import router as harness_diagnostics_router
 from cobble.api.routers.mcp_tools import router as mcp_tools_router
-from cobble.api.routers.model_aliases import router as model_aliases_router
 from cobble.api.routers.model_resolution import router as model_resolution_router
 from cobble.api.routers.orchestration import router as orchestration_router
 from cobble.api.routers.projects import router as projects_router
 from cobble.api.routers.prompts import router as prompts_router
 from cobble.api.routers.reports import router as reports_router
-from cobble.api.routers.sessions import router as sessions_router
 from cobble.api.routers.tasks import router as tasks_router
 from cobble.api.routers.tool_calls import router as tool_calls_router
 from cobble.api.routers.tool_definitions import router as tool_definitions_router
 from cobble.api.routers.tool_readiness import router as tool_readiness_router
 from cobble.api.routers.tool_review import router as tool_review_router
-from cobble.api.routers.turns import router as turns_router
 from cobble.api.routers.usage import router as usage_router
 from cobble.api.routers.workbench import router as workbench_router
 from cobble.api.routers.workbench_graph import router as workbench_graph_router
@@ -72,13 +66,11 @@ from cobble.components.reports import ReportService
 from cobble.components.task_catalog import TaskCatalog
 from cobble.components.task_events import TaskEventLog
 from cobble.components.task_execution import TaskExecutionJournal
-from cobble.components.task_recovery import TaskRecoveryCoordinator
 from cobble.components.tool_review import ToolReview
 from cobble.components.workbench import WorkbenchService
 from cobble.components.workbench_core_events import CoreEventProjector
 from cobble.components.workbench_events import WorkbenchEventLog
 from cobble.components.workbench_graph import WorkbenchGraphService
-from cobble.components.workbench_sessions import WorkbenchSessionService
 from cobble.components.workspace_settings import WorkspaceSettingsService
 from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
@@ -343,15 +335,6 @@ def create_app(
         database,
         retention=lambda: workspace_settings_service.retention(),
     )
-    workbench_session_service = WorkbenchSessionService(
-        sessions=agent_session_repository,
-        cases=case_repository,
-        turns=workbench_turn_repository,
-        usage=usage_ledger_repository,
-        events=workbench_event_log,
-        audit=audit_log,
-        harness=harness_control,
-    )
     tool_readiness = tool_readiness_override or OfflineToolReadiness(
         Path(__file__).resolve().parents[3] / "tools" / "manifest.json"
     )
@@ -378,7 +361,6 @@ def create_app(
         usage=usage_ledger_repository,
         turns=workbench_turn_repository,
     )
-    task_recovery_coordinator = TaskRecoveryCoordinator(task_execution_journal)
     agent_orchestrator = AgentOrchestrator(
         turns=agent_turn_coordinator,
         journal=task_execution_journal,
@@ -475,8 +457,6 @@ def create_app(
         application.state.case_catalog = case_catalog
         application.state.task_catalog = task_catalog
         application.state.task_event_log = task_event_log
-        application.state.workbench_turn_repository = workbench_turn_repository
-        application.state.workbench_session_service = workbench_session_service
         application.state.workspace_settings_service = workspace_settings_service
         application.state.challenge_flag_service = challenge_flag_service
         application.state.task_execution_journal = task_execution_journal
@@ -493,9 +473,8 @@ def create_app(
         application.state.context_planner = context_planner
         application.state.context_compactor = context_compactor
         application.state.prompt_state_writer = prompt_state_writer
-        application.state.agent_turn_coordinator = agent_turn_coordinator
-        application.state.task_recovery_coordinator = task_recovery_coordinator
         application.state.usage_ledger_repository = usage_ledger_repository
+        application.state.agent_turn_coordinator = agent_turn_coordinator
         application.state.agent_orchestrator = agent_orchestrator
         application.state.workbench_service = workbench_service
         application.state.workbench_event_log = workbench_event_log
@@ -534,8 +513,6 @@ def create_app(
     application.state.case_catalog = case_catalog
     application.state.task_catalog = task_catalog
     application.state.task_event_log = task_event_log
-    application.state.workbench_turn_repository = workbench_turn_repository
-    application.state.workbench_session_service = workbench_session_service
     application.state.workspace_settings_service = workspace_settings_service
     application.state.challenge_flag_service = challenge_flag_service
     application.state.task_execution_journal = task_execution_journal
@@ -552,9 +529,8 @@ def create_app(
     application.state.context_planner = context_planner
     application.state.context_compactor = context_compactor
     application.state.prompt_state_writer = prompt_state_writer
-    application.state.agent_turn_coordinator = agent_turn_coordinator
-    application.state.task_recovery_coordinator = task_recovery_coordinator
     application.state.usage_ledger_repository = usage_ledger_repository
+    application.state.agent_turn_coordinator = agent_turn_coordinator
     application.state.agent_orchestrator = agent_orchestrator
     application.state.workbench_service = workbench_service
     application.state.workbench_graph_service = workbench_graph_service
@@ -582,9 +558,6 @@ def create_app(
     application.include_router(context_router)
     application.include_router(tasks_router)
     application.include_router(challenge_flags_router)
-    application.include_router(sessions_router)
-    application.include_router(turns_router)
-    application.include_router(agent_turns_router)
     application.include_router(agent_runtime_router)
     application.include_router(orchestration_router)
     application.include_router(artifacts_router)
@@ -595,8 +568,6 @@ def create_app(
     application.include_router(tool_definitions_router)
     application.include_router(tool_readiness_router)
     application.include_router(audit_router)
-    application.include_router(harness_router)
-    application.include_router(harness_diagnostics_router)
     application.include_router(usage_router)
     application.include_router(workbench_router)
     application.include_router(workbench_graph_router)
@@ -604,7 +575,6 @@ def create_app(
     application.include_router(projects_router)
     application.include_router(events_router)
     application.include_router(configuration_router)
-    application.include_router(model_aliases_router)
     application.include_router(mcp_tools_router)
     application.include_router(workspace_settings_router)
     application.include_router(reports_router)

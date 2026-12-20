@@ -90,7 +90,7 @@ export function WorkbenchShell({
   const [userMenu, setUserMenu] = useState(false);
   const menuRef = useRef<HTMLDivElement | null>(null);
   const pending = data.approvals.filter(a => a.status === "pending").length;
-  const activeNav = navigation.find(item => item.route === (route === "agent-settings" ? "settings" : route === "agent-tools" ? "tools" : route));
+  const activeNav = navigation.find(item => item.route === route);
   const pageTitle = activeNav?.label ?? t("nav.overview");
 
   useEffect(() => {
@@ -138,7 +138,7 @@ export function WorkbenchShell({
             <span className="nav-label">{group.label}</span>
             {navigation.filter(i => i.group === group.id).map(item => {
               const Icon = item.icon;
-              const active = route === item.route || (item.route === "tools" && route === "agent-tools") || (item.route === "settings" && route === "agent-settings");
+              const active = route === item.route;
               return (
                 <button key={item.route} data-testid={`nav-${item.route}`} aria-current={active ? "page" : undefined} className={cn("nav-item", active && "active")} onClick={() => { navigate(item.route); setDrawer(false); }}>
                   <Icon size={17} /><span>{item.label}</span>

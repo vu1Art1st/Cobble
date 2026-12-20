@@ -50,7 +50,7 @@ UNSUPPORTED_FIELDS: Final[tuple[tuple[str, str, str], ...]] = (
     (
         "concurrency",
         "concurrency is per configuration resource, not a workspace-wide switch",
-        "POST /api/v1/workbench/configuration/model-profiles",
+        "core /api/v1/agent/model-profiles",
     ),
     (
         "requireFlagConfirmation",

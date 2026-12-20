@@ -26,8 +26,6 @@ FACT_MUTATIONS: Final[tuple[tuple[str, str, str], ...]] = (
     ("POST", "/api/v1/cases", "/api/v1/workbench/projects"),
     ("POST", "/api/v1/cases/{case_id}/tasks", "/api/v1/workbench/tasks"),
     ("POST", "/api/v1/cases/{case_id}/artifacts/apk", "/api/v1/workbench/artifacts"),
-    ("POST", "/api/v1/tasks/{task_id}/turns", "/api/v1/tasks/{task_id}/turns"),
-    ("POST", "/api/v1/tasks/{task_id}/checkpoints", "/api/v1/tasks/{task_id}/checkpoints"),
     ("POST", "/api/v1/tasks/{task_id}/context/plan", "/api/v1/tasks/{task_id}/context/plan"),
     (
         "POST",
@@ -41,7 +39,6 @@ FACT_MUTATIONS: Final[tuple[tuple[str, str, str], ...]] = (
         "/api/v1/tasks/{task_id}/intents/{intent_id}/resume",
     ),
     ("POST", "/api/v1/tasks/{task_id}/flag-evidence", "/api/v1/tasks/{task_id}/flag-evidence"),
-    ("POST", "/api/v1/tasks/{task_id}/wrap-up", "/api/v1/workbench/reports"),
     ("POST", "/api/v1/tool-calls", "/api/v1/tool-calls"),
     (
         "POST",
@@ -49,9 +46,6 @@ FACT_MUTATIONS: Final[tuple[tuple[str, str, str], ...]] = (
         "/api/v1/tool-calls/{tool_call_id}/review",
     ),
     ("POST", "/api/v1/audit/cases/{case_id}/exports", "/api/v1/workbench/audit-exports"),
-    ("POST", "/api/v1/harness/turns", "/api/v1/tasks/{task_id}/turns"),
-    ("POST", "/api/v1/harness/sessions/{session_id}/mirror", "/api/v1/sessions/{session_id}"),
-    ("PATCH", "/api/v1/sessions/{session_id}", "/api/v1/sessions/{session_id}"),
     ("PUT", "/api/v1/settings/context-policy", "/api/v1/workbench/settings/context-policy"),
 )
 
@@ -70,20 +64,10 @@ NATIVE_FACT_MUTATIONS: Final[tuple[str, ...]] = (
 # the same state instead of producing another fact. They are deliberately exempt,
 # with the reason recorded so the exemption is a decision rather than an omission.
 IDEMPOTENT_CONTROLS: Final[tuple[tuple[str, str, str], ...]] = (
-    ("POST", "/api/v1/harness/start", "starting an already started runtime is a no-op"),
-    ("POST", "/api/v1/harness/restart", "restart converges on one running runtime"),
-    ("POST", "/api/v1/harness/cancel", "cancelling a cancelled runtime is a no-op"),
-    (
-        "POST",
-        "/api/v1/harness/sessions/{session_id}/resume",
-        "resuming an active session re-binds the same session",
-    ),
-    ("POST", "/api/v1/tasks/{task_id}/recover", "recovery converges on one task state"),
     ("POST", "/api/v1/tasks/{task_id}/pause", "a transition to a state the task is in"),
     ("POST", "/api/v1/tasks/{task_id}/resume", "a transition to a state the task is in"),
     ("POST", "/api/v1/tasks/{task_id}/cancel", "a transition to a state the task is in"),
     ("POST", "/api/v1/tasks/{task_id}/retry", "a transition to a state the task is in"),
-    ("POST", "/api/v1/turns/{turn_id}/cancel", "a cancel request is idempotent by design"),
 )
 
 WORKBENCH_PREFIX: Final = "/api/v1/workbench/"

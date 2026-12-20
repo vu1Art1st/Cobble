@@ -384,13 +384,16 @@ try {
   }
   results.checks.pagesRendered = true;
 
-  // Legacy BFF agents page is reachable from settings but not in main navigation.
+  // Legacy BFF agents page and its settings entry were removed; the old hash
+  // falls back to the native conversation workspace instead of a dead page.
   await page.getByTestId("nav-settings").click();
   await page.getByTestId("page-settings").waitFor();
   await page.getByTestId("settings-tab-about").click();
-  await page.getByTestId("settings-open-legacy-agents").click();
-  await page.getByTestId("page-legacy-agents").waitFor();
-  results.checks.legacyAgentsReachable = true;
+  assert((await page.getByTestId("settings-open-legacy-agents").count()) === 0, "legacy agents entry should be removed from settings");
+  await page.goto(`${WEB}/#legacy-agents`);
+  await page.getByTestId("page-agent-chat").waitFor({ state: "attached", timeout: 30000 });
+  assert((await page.getByTestId("page-legacy-agents").count()) === 0, "legacy agents page should be removed");
+  results.checks.legacyAgentsRemoved = true;
 
   // Dark screenshots for the main surfaces.
   await page.getByTestId("nav-settings").click();

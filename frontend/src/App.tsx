@@ -18,7 +18,6 @@ import { RolesView } from "@/views/workbench/RolesView";
 import { WorkspaceView } from "@/views/workbench/WorkspaceView";
 import { ContestImportView } from "@/views/workbench/ContestImportView";
 import { ToolsHubView } from "@/views/workbench/ToolsHubView";
-import { LegacyAgentsView } from "@/views/workbench/LegacyAgentsView";
 import { CoreModelsView } from "@/views/workbench/CoreModelsView";
 import { AuthView } from "@/views/auth/AuthView";
 import { SettingsView } from "@/views/workbench/SettingsView";
@@ -34,8 +33,8 @@ import { applyTheme, nextTheme, readTheme, saveTheme, watchSystemTheme, type The
 
 const routes: Route[] = [
   "overview", "conversations", "tasks", "challenges", "contest-import", "graph", "reports", "evidence",
-  "workspace", "tools", "agent-tools", "models", "mcp", "skills", "agents", "legacy-agents",
-  "agent-settings", "settings", "audit", "login", "setup",
+  "workspace", "tools", "models", "mcp", "skills", "agents",
+  "settings", "audit", "login", "setup",
 ];
 /** The native agent chat route renders without waiting for the legacy workbench projection. */
 const EMPTY_WORKBENCH: WorkbenchData = { projects: [], cases: [], sessions: [], messages: [], tasks: [], challenges: [], reports: [], evidence: [], models: [], mcp: [], agents: [], tools: [], toolRuns: [], settings: null, dashboard: null, approvals: [], capabilities: [] };
@@ -64,7 +63,6 @@ export function App(): JSX.Element {
   const [streamState, setStreamState] = useState("connecting");
   const [newConversationOpen, setNewConversationOpen] = useState(false);
   const [draftRequest, setDraftRequest] = useState(0);
-  const [newTaskId, setNewTaskId] = useState("");
   /** Lease transitions observed on the durable stream, per report. */
   const [leaseEvents, setLeaseEvents] = useState<Record<string, LeaseObservation>>({});
 
@@ -195,11 +193,7 @@ export function App(): JSX.Element {
   const selectReport = (id: string) => { setReportId(id); navigate("reports"); };
   /** Jumping from a turn to its tool run focuses that run instead of the whole page. */
   const update = async (operation: () => Promise<unknown>) => { setActionError(null); try { await operation(); await refetch(); } catch (cause) { setActionError(cause); throw cause; } };
-  const renameSession = async (id: string, title: string, key: string) => { await workbenchApi.renameSession(id, title, key); await refetch(); };
   const decideApproval = async (approval: Approval, decision: "approved" | "rejected") => { try { await workbenchApi.decideApproval(approval, decision); await refetch(); } catch (cause) { setActionError(cause); } };
-  const sendMessage = async (taskId: string, text: string, key: string, sessionIdOverride?: string) => { const turn = await workbenchApi.sendMessage(taskId, text, key, sessionIdOverride); await refetch(); if (turn.sessionId) { setSessionId(turn.sessionId); window.location.hash = `conversations/${encodeURIComponent(turn.sessionId)}`; } setNewTaskId(""); return turn; };
-  const cancelTurn = async (turnId: string, key: string) => { const turn = await workbenchApi.cancelTurn(turnId, key); await refetch(); return turn; };
-  const createConversation = async (caseId: string, goal: string, key: string) => { const task = await workbenchApi.createTask(caseId, goal, key); await refetch(); setSessionId(""); setNewTaskId(task.id); navigate("conversations"); return task; };
 
   const handleAuthenticated = async (result?: AuthResult) => {
     setAuthNotice(null);
@@ -283,16 +277,13 @@ export function App(): JSX.Element {
     case "reports": page = <ReportsView data={scoped} selectedId={reportId} selectReport={setReportId} selectEvidence={selectEvidence} selectSession={selectSession} retryReport={async (id, idempotencyKey) => update(() => workbenchApi.retryReport(id, idempotencyKey))} createReport={async (taskId, agentId, title, evidenceIds, idempotencyKey) => { const task = viewData.tasks.find(item => item.id === taskId); if (!task) throw new Error(t("app.taskNotFound")); const report = await workbenchApi.createReport(task.caseId, taskId, agentId, title, evidenceIds, idempotencyKey); await refetch(); return report.id; }} leaseEvents={leaseEvents} />; break;
     case "evidence": page = <EvidenceBrowser data={scoped} selectedId={evidenceId} selectEvidence={setEvidenceId} selectSession={selectSession} />; break;
     case "workspace": page = <WorkspaceView preferredSessionId={sessionId} navigate={navigate} />; break;
-    case "tools": page = <ToolsHubView alias="tools" />; break;
-    case "agent-tools": page = <ToolsHubView alias="agent-tools" />; break;
-    case "models": page = <CoreModelsView navigate={navigate} legacyModels={scoped.models} />; break;
+    case "tools": page = <ToolsHubView />; break;
+    case "models": page = <CoreModelsView navigate={navigate} />; break;
     case "mcp": page = <AgentMcpView />; break;
     case "skills": page = <AgentSkillsView />; break;
     case "audit": page = <AgentAuditView />; break;
-    case "agents": page = <RolesView navigate={navigate} />; break;
-    case "legacy-agents": page = <LegacyAgentsView data={scoped} navigate={navigate} />; break;
+    case "agents": page = <RolesView />; break;
     case "settings":
-    case "agent-settings":
       page = (
         <SettingsView
           data={scoped}
@@ -304,8 +295,6 @@ export function App(): JSX.Element {
           onThemeChange={setThemeMode}
           onLogout={() => void handleLogout()}
           onRefreshAuth={() => void refreshAuth()}
-          alias={effectiveRoute === "agent-settings" ? "agent-settings" : "settings"}
-          navigate={navigate}
         />
       );
       break;

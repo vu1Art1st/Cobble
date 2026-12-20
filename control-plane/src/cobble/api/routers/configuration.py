@@ -1,4 +1,11 @@
-"""Versioned ModelProfile, McpServer, and AgentProfile routes."""
+"""Legacy BFF ModelProfile reads; MCP/AgentProfile writes answer 410.
+
+Core now owns model profiles, MCP servers and native Agent roles. The BFF
+ModelProfile writes were removed in the legacy-cleanup pass; the read endpoints
+below are kept only for old tasks/reports, diagnostics and the one-shot
+``cobble.legacy_model_migrate`` compatibility window, and are marked legacy via
+the ``Deprecation``/``Sunset`` headers in the security gateway.
+"""
 
 from typing import Annotated, Literal, NoReturn, cast
 
@@ -18,16 +25,13 @@ from cobble.api.schemas.configuration import (
     McpServerResponse,
     McpServerUpdate,
     ModelListResponse,
-    ModelProfileCreate,
     ModelProfileResponse,
-    ModelProfileUpdate,
 )
 from cobble.components.configuration import (
     ConfigurationRecord,
     ConfigurationService,
-    ConfigurationValidation,
 )
-from cobble.errors import CobbleError, ErrorCategory, InvalidRequestError
+from cobble.errors import CobbleError, ErrorCategory
 from cobble.storage.json_values import JsonObject
 
 router = APIRouter(prefix="/api/v1/workbench", tags=["configuration"])
@@ -38,16 +42,17 @@ def _legacy_removed() -> NoReturn:
 
     Core owns MCP servers and the four native Agent roles. Legacy rows remain
     readable for old tasks/reports and are migrated with
-    ``cobble.legacy_mcp_migrate``; model-profile diagnostics remain deprecated
-    until the compatibility window closes.
+    ``cobble.legacy_mcp_migrate``. ModelProfile writes are removed in the
+    security gateway before routing; this helper keeps the MCP/AgentProfile
+    route definitions explicit for clients that probe them.
     """
 
     raise CobbleError(
         code="legacy.api_removed",
         category=ErrorCategory.invalid_request,
-        message="旧 BFF MCP/AgentProfile 写接口已移除；请使用 core /api/v1/agent API 或一次性迁移命令",
+        message="旧 BFF 配置写接口已移除；请使用 core /api/v1/agent API 或一次性迁移命令",
         http_status=410,
-        hint="Use /api/v1/agent/mcp/servers and /api/v1/agent/roles.",
+        hint="Use /api/v1/agent/mcp/servers, /api/v1/agent/roles or /api/v1/agent/model-profiles.",
     )
 
 
@@ -62,79 +67,12 @@ def list_model_profiles(
     ]
 
 
-@router.post(
-    "/model-profiles",
-    response_model=ModelProfileResponse,
-    status_code=status.HTTP_201_CREATED,
-)
-def create_model_profile(
-    request: ModelProfileCreate,
-    service: Annotated[ConfigurationService, Depends(get_configuration_service)],
-) -> ModelProfileResponse:
-    secrets: JsonObject = {}
-    if request.api_key is not None:
-        secrets["api_key"] = request.api_key.get_secret_value()
-    record = service.create(
-        kind="model_profile",
-        name=request.name,
-        config=_model_config(
-            request.model_dump(
-                mode="json",
-                exclude={
-                    "api_key",
-                    "name",
-                    "enabled",
-                    "scope",
-                    "project_id",
-                    "environment",
-                    "is_default",
-                },
-            )
-        ),
-        secrets=secrets,
-        scope=request.scope,
-        project_id=request.project_id,
-        environment=request.environment,
-        enabled=request.enabled,
-        is_default=request.is_default,
-    )
-    return _model_response(record, service)
-
-
 @router.get("/model-profiles/{profile_id}", response_model=ModelProfileResponse)
 def get_model_profile(
     profile_id: str,
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
 ) -> ModelProfileResponse:
     return _model_response(service.get(profile_id), service)
-
-
-@router.patch("/model-profiles/{profile_id}", response_model=ModelProfileResponse)
-def update_model_profile(
-    profile_id: str,
-    request: ModelProfileUpdate,
-    service: Annotated[ConfigurationService, Depends(get_configuration_service)],
-    if_match: str | None = Header(default=None, alias="If-Match"),
-) -> ModelProfileResponse:
-    # SecretStr dumps as "**********", so the value must be read off the field
-    # itself; sending the mask through would replace a working credential.
-    payload = request.model_dump(mode="json", exclude_none=True, exclude={"api_key", "is_default"})
-    secrets: JsonObject = {}
-    if request.api_key is not None:
-        secrets["api_key"] = request.api_key.get_secret_value()
-    name = cast("str | None", payload.pop("name", None))
-    enabled = cast("bool | None", payload.pop("enabled", None))
-    is_default = request.is_default
-    record = service.update(
-        resource_id=profile_id,
-        expected_revision=_revision(if_match),
-        config_patch=cast("JsonObject", payload),
-        secrets_patch=secrets,
-        name=name,
-        enabled=enabled,
-        is_default=is_default,
-    )
-    return _model_response(record, service)
 
 
 @router.get(
@@ -148,38 +86,6 @@ def list_model_profile_models(
     return ModelListResponse(items=list(service.list_models(profile_id)))
 
 
-@router.delete("/model-profiles/{profile_id}", status_code=status.HTTP_204_NO_CONTENT)
-def delete_model_profile(
-    profile_id: str,
-    service: Annotated[ConfigurationService, Depends(get_configuration_service)],
-    if_match: str | None = Header(default=None, alias="If-Match"),
-) -> Response:
-    """Delete a model profile, releasing its secret references.
-
-    Refused while a project uses it as its default.
-    """
-
-    service.delete(profile_id, expected_revision=_revision(if_match))
-    return Response(status_code=status.HTTP_204_NO_CONTENT)
-
-
-@router.post("/model-profiles/{profile_id}/rollback", response_model=ModelProfileResponse)
-def rollback_model_profile(
-    profile_id: str,
-    request: ConfigurationRollbackRequest,
-    service: Annotated[ConfigurationService, Depends(get_configuration_service)],
-    if_match: str | None = Header(default=None, alias="If-Match"),
-) -> ModelProfileResponse:
-    return _model_response(
-        service.rollback(
-            resource_id=profile_id,
-            expected_revision=_revision(if_match),
-            target_revision=request.revision,
-        ),
-        service,
-    )
-
-
 @router.get(
     "/model-profiles/{profile_id}/versions",
     response_model=ConfigurationVersionListResponse,
@@ -189,14 +95,6 @@ def list_model_profile_versions(
     service: Annotated[ConfigurationService, Depends(get_configuration_service)],
 ) -> ConfigurationVersionListResponse:
     return _versions_response(service, profile_id)
-
-
-@router.post("/model-profiles/{profile_id}/test", response_model=ConfigurationValidationResponse)
-def test_model_profile(
-    profile_id: str,
-    service: Annotated[ConfigurationService, Depends(get_configuration_service)],
-) -> ConfigurationValidationResponse:
-    return _validation_response(service.validate(profile_id, check_kind="test"))
 
 
 @router.get(
@@ -486,10 +384,6 @@ def _mcp_response(record: ConfigurationRecord, service: ConfigurationService) ->
     )
 
 
-def _model_config(payload: dict[str, object]) -> JsonObject:
-    return cast("JsonObject", payload)
-
-
 def _agent_response(record: ConfigurationRecord) -> AgentProfileResponse:
     config = record.config
     output_schema = config.get("output_schema")
@@ -535,44 +429,6 @@ def _versions_response(
             for record in service.versions(resource_id)
         ]
     )
-
-
-def _validation_response(
-    validation: ConfigurationValidation,
-) -> ConfigurationValidationResponse:
-    valid = validation.valid
-    healthy = validation.healthy
-    tools = validation.tools
-    errors = tuple(str(item) for item in validation.errors)
-    return ConfigurationValidationResponse(
-        valid=valid,
-        healthy=healthy,
-        tools=[cast("dict[str, object]", item) for item in tools],
-        errors=list(errors),
-        details=dict(validation.details),
-    )
-
-
-def _revision(if_match: str | None) -> int:
-    if if_match is None:
-        raise InvalidRequestError(
-            code="resource.if_match_required",
-            message="If-Match is required for configuration updates",
-        )
-    normalized = if_match.strip().strip('"')
-    try:
-        revision = int(normalized)
-    except ValueError as exc:
-        raise InvalidRequestError(
-            code="resource.if_match_invalid",
-            message="If-Match must contain a positive revision number",
-        ) from exc
-    if revision < 1:
-        raise InvalidRequestError(
-            code="resource.if_match_invalid",
-            message="If-Match must contain a positive revision number",
-        )
-    return revision
 
 
 def _text(config: JsonObject, key: str) -> str:

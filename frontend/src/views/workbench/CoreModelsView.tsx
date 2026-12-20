@@ -11,7 +11,6 @@ import type {
   AgentModelUsageTotals,
   AgentRole,
 } from "@/lib/agent-api";
-import type { ModelProfile } from "@/lib/workbench-types";
 import { t } from "@/i18n";
 
 export interface Draft extends AgentModelProfilePayload {
@@ -88,7 +87,7 @@ export function buildModelProfilePayload(draft: Draft, apiKey: string): AgentMod
   };
 }
 
-export function CoreModelsView({ navigate, legacyModels }: { navigate: (route: "agents") => void; legacyModels: ModelProfile[] }): JSX.Element {
+export function CoreModelsView({ navigate }: { navigate: (route: "agents") => void }): JSX.Element {
   const [profiles, setProfiles] = useState<AgentModelProfile[]>([]);
   const [roles, setRoles] = useState<AgentRole[]>([]);
   const [usage, setUsage] = useState<AgentModelUsage[]>([]);
@@ -371,17 +370,6 @@ export function CoreModelsView({ navigate, legacyModels }: { navigate: (route: "
         )}
       </section>
 
-      <section className="panel" data-testid="models-legacy-bff">
-        <h3>{t("modelsCore.legacyTitle")}</h3>
-        <p className="muted-copy">{t("modelsCore.legacyNote")}</p>
-        <p className="muted-copy"><code>python -m cobble.legacy_model_migrate --control-plane-db control-plane/data/cobble.sqlite3 --core-url http://127.0.0.1:8766</code></p>
-        {legacyModels.length === 0 ? <p className="muted-copy">{t("common.none")}</p> : (
-          <table className="data-table">
-            <thead><tr><th>{t("models.field.name")}</th><th>{t("models.field.model")}</th><th>{t("models.field.baseUrl")}</th><th>{t("modelsCore.roleModel")}</th></tr></thead>
-            <tbody>{legacyModels.map(model => <tr key={model.id}><td>{model.name}</td><td><code>{model.model}</code></td><td>{model.baseUrl}</td><td><code>{model.id}</code></td></tr>)}</tbody>
-          </table>
-        )}
-      </section>
     </div>
   );
 }

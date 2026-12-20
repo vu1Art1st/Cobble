@@ -1,9 +1,8 @@
 """Phase 3D: the entity families the brief names either report or are explained.
 
-Session and Turn stream events are asserted where those flows live
-(`tests/test_agent_turns.py`); this file covers the events added for the rest and
-proves that the two families with no BFF write path register no type at all,
-rather than emitting a plausible-looking event nothing can produce.
+This file covers the events added for the remaining families and proves that
+families with no BFF write path register no type at all, rather than emitting
+a plausible-looking event nothing can produce.
 """
 
 from __future__ import annotations
@@ -21,6 +20,7 @@ from cobble.settings import SettingsStore
 from cobble.storage.workbench_events import _EVENT_TYPES
 from cobble.tools.catalog import ToolActionDefinition
 from cobble.tools.contracts import ToolCallRequest, ToolExecutionOutput, ToolName
+from legacy_seed import seed_model_profile
 
 
 class FakeInstallHandler:
@@ -185,21 +185,17 @@ _PASSWORD = "sk-live-do-not-leak"
 
 
 def _create_profile(client: TestClient, name: str) -> dict[str, object]:
-    created = client.post(
-        "/api/v1/workbench/model-profiles",
-        headers={"Idempotency-Key": uuid4().hex},
-        json={
-            "name": name,
-            "environment": "production",
-            "enabled": False,
-            "provider": "openai",
-            "base_url": "https://example.invalid",
-            "model": "gpt",
-            "api_key": _PASSWORD,
-        },
+    # The HTTP write API is gone; legacy rows are seeded through the service the
+    # migration/upgrade path uses.
+    return seed_model_profile(
+        client,
+        name=name,
+        enabled=False,
+        provider="openai",
+        base_url="https://example.invalid",
+        model="gpt",
+        api_key=_PASSWORD,
     )
-    assert created.status_code == 201, created.text
-    return dict(created.json())
 
 
 def test_secret_references_report_without_their_values(
@@ -220,15 +216,12 @@ def test_secret_references_report_without_their_values(
 def test_deleting_a_configuration_reports_released_references(
     settings_store: SettingsStore,
 ) -> None:
-    with TestClient(create_app(settings_store)) as client:
+    app = create_app(settings_store)
+    with TestClient(app) as client:
         profile = _create_profile(client, "Released secrets")
-        deleted = client.delete(
-            f"/api/v1/workbench/model-profiles/{profile['id']}",
-            headers={"Idempotency-Key": uuid4().hex, "If-Match": '"1"'},
-        )
+        app.state.configuration_service.delete(str(profile["id"]), expected_revision=1)
         events = _events(client)
 
-    assert deleted.status_code == 204, deleted.text
     kinds = [event["event_type"] for event in events]
     assert "config.secret_ref_removed" in kinds
     removed = next(e for e in events if e["event_type"] == "config.secret_ref_removed")

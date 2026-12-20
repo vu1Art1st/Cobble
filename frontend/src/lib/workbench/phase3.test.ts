@@ -56,13 +56,13 @@ describe("capability detection",()=>{
   expect(capability).toMatchObject({key:"settings.read",available:true,reason:""});
  });
  it("quotes the backend's own code and request_id when a surface refused",()=>{
-  const [capability]=deriveCapabilities([{key:"turn.history",label:"Turn history",endpoint:"GET /api/v1/sessions/{session_id}/turns",reason:"history is not served",served:false,failure:{code:"http.not_found",requestId:"req_blocked"}}]);
+  const [capability]=deriveCapabilities([{key:"tool.catalog",label:"Tool catalog",endpoint:"GET /api/v1/tool-definitions",reason:"the catalog is not served",served:false,failure:{code:"http.not_found",requestId:"req_blocked"}}]);
   expect(capability.available).toBe(false);
-  expect(capability.reason).toBe("http.not_found: history is not served");
+  expect(capability.reason).toBe("http.not_found: the catalog is not served");
   expect(capability.requestId).toBe("req_blocked");
  });
  it("does not claim a surface is blocked when it simply has nothing to read yet",()=>{
-  const [capability]=deriveCapabilities([{key:"turn.history",label:"Turn history",endpoint:"GET /api/v1/sessions/{session_id}/turns",reason:"conversation history is not served",served:null}]);
+  const [capability]=deriveCapabilities([{key:"tool.catalog",label:"Tool catalog",endpoint:"GET /api/v1/tool-definitions",reason:"the catalog is not served",served:null}]);
   // Not exercised is a third state: neither proven nor blocked.
   expect(capability.available).toBeNull();
   expect(capability.reason).toContain("尚未验证");

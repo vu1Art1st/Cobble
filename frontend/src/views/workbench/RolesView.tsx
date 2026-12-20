@@ -14,7 +14,6 @@ import {
 } from "@/lib/agent-admin-api";
 import { diffLines, isDiffEmpty } from "@/lib/diff";
 import { dateLabel } from "@/lib/workbench/contracts";
-import type { Route } from "@/lib/workbench-types";
 import { t } from "@/i18n";
 
 interface RoleDraft {
@@ -51,7 +50,7 @@ type SheetTab = "config" | "visibility" | "versions";
 
 const PROMPT_VARIABLES = ["Now", "NowTurn", "AgentKey", "Workspace"] as const;
 
-export function RolesView({ navigate }: { navigate: (route: Route) => void }): JSX.Element {
+export function RolesView(): JSX.Element {
   const [roles, setRoles] = useState<AgentRoleDetail[]>([]);
   const [models, setModels] = useState<AgentModelProfile[]>([]);
   const [loading, setLoading] = useState(true);
@@ -387,10 +386,6 @@ export function RolesView({ navigate }: { navigate: (route: Route) => void }): J
           </article>
         ))}
       </div>
-      <p className="muted-copy roles-legacy-note">
-        {t("roles.legacyNote")}{" "}
-        <button type="button" className="text-button" data-testid="roles-open-legacy" onClick={() => navigate("legacy-agents")}>{t("roles.legacyLink")}</button>
-      </p>
 
       {selectedKey && original && draft && (
         <div className="modal-layer roles-sheet-layer" role="dialog" aria-modal="true" aria-label={t("roles.edit")} data-testid="roles-sheet">

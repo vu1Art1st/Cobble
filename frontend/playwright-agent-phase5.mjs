@@ -6,7 +6,8 @@ import { fileURLToPath } from "node:url";
 /**
  * Phase 5 UI checks: core Agent model management page, prompt variable
  * insertion/preview, session pin/delete, approval side-question (/btw) panel,
- * and the cleaned tools/tools-alias + legacy read-only surfaces.
+ * and the cleaned tools page, removed deep-link aliases and removed legacy
+ * models partition / legacy-agents route.
  *
  * Start a fresh workbench (auth enabled) and run:
  *   W_API=http://127.0.0.1:18771 node frontend/playwright-agent-phase5.mjs
@@ -38,7 +39,7 @@ if (authStatus.auth_disabled) { console.log("SKIP: phase-5 e2e requires real aut
 if (!CHROME) { console.log("SKIP: no Chrome/Chromium binary found"); process.exit(0); }
 await mkdir(out, { recursive: true });
 
-const results = { checks: {}, pageErrors: [], failingResponses: [], screenshots: [] };
+const results = { checks: {}, pageErrors: [], failingResponses: [], legacyRequests: [], screenshots: [] };
 let browser;
 try {
   browser = await chromium.launch({ executablePath: CHROME, headless: true, args: ["--no-sandbox", "--disable-dev-shm-usage"] });
@@ -49,6 +50,17 @@ try {
   page.on("response", response => {
     if (response.url().includes("/api/") && response.status() >= 400 && !response.url().includes("/auth/")) {
       results.failingResponses.push(`${response.status()} ${response.request().method()} ${response.url().replace(WEB, "")}`);
+    }
+    const pathname = new URL(response.url()).pathname;
+    if (
+      pathname.startsWith("/api/v1/sessions/") ||
+      pathname.startsWith("/api/v1/turns") ||
+      pathname.startsWith("/api/v1/harness") ||
+      pathname.startsWith("/api/v1/models/") ||
+      pathname.startsWith("/api/v1/workbench/model-profiles") ||
+      /^\/api\/v1\/tasks\/[^/]+\/(turns|checkpoints|recover|wrap-up)/.test(pathname)
+    ) {
+      results.legacyRequests.push(`${response.request().method()} ${pathname}`);
     }
   });
   const shot = async name => { await page.screenshot({ path: `${out}/${name}.png`, fullPage: false }); results.screenshots.push(name); };
@@ -77,7 +89,7 @@ try {
   await page.getByTestId("nav-models").click();
   await page.getByTestId("page-models").waitFor({ timeout: 15000 });
   await waitFor(async () => (await page.getByTestId("model-profile-row-fake").count()) === 1, 15000, "core fake profile row");
-  await page.getByTestId("models-legacy-bff").waitFor();
+  assert((await page.getByTestId("models-legacy-bff").count()) === 0, "legacy BFF models partition should be removed");
   const modelsText = await page.getByTestId("models-core-authority").innerText();
   assert(modelsText.includes("core") || modelsText.includes("Agent"), "core model authority notice missing");
   await shot("models-core");
@@ -154,19 +166,21 @@ try {
   await waitFor(async () => (await page.getByTestId(`agent-session-${secondId}`).count()) === 0, 15000, "session deleted from list");
   results.checks.sessionDelete = true;
 
-  // ---- 4. Tools page cleaned: only core agent tools section; alias works.
+  // ---- 4. Tools page cleaned: only core agent tools section; removed aliases
+  // and legacy routes fall back to the native conversation workspace.
   await page.getByTestId("nav-tools").click();
   await page.getByTestId("page-tools").waitFor();
   await page.getByTestId("tools-agent-section").waitFor();
   assert((await page.getByTestId("tools-tab-legacy").count()) === 0, "legacy tools tab should be removed");
-  await page.goto(`${WEB}/#agent-tools`);
-  await page.getByTestId("page-agent-tools").waitFor({ timeout: 15000 });
-  await page.goto(`${WEB}/#legacy-agents`);
-  await page.getByTestId("page-legacy-agents").waitFor({ timeout: 15000 });
-  await page.getByTestId("legacy-agents-readonly").waitFor();
+  for (const hash of ["agent-tools", "agent-settings", "legacy-agents"]) {
+    await page.goto(`${WEB}/#${hash}`);
+    await page.getByTestId("page-agent-chat").waitFor({ state: "attached", timeout: 15000 });
+    assert((await page.getByTestId("page-agent-tools").count()) === 0, `${hash} deep-link alias should be removed`);
+    assert((await page.getByTestId("page-legacy-agents").count()) === 0, "legacy agents page should be removed");
+  }
   results.checks.toolsAndLegacyCleanup = true;
 
-  results.ok = results.pageErrors.length === 0 && results.failingResponses.length === 0;
+  results.ok = results.pageErrors.length === 0 && results.failingResponses.length === 0 && results.legacyRequests.length === 0;
   console.log(JSON.stringify(results, null, 2));
   await context.close();
   if (!results.ok) process.exitCode = 1;

@@ -7,7 +7,6 @@ import { Notice, PageHeader } from "@/components/workbench/Primitives";
 import { UNAVAILABLE_FRONTEND } from "@/lib/workbench/capabilities";
 import { enumLabel, t } from "@/i18n";
 import type { Settings, WorkbenchData } from "@/lib/workbench-types";
-import type { Route } from "@/lib/workbench-types";
 import {
   AuthApiError,
   authApi,
@@ -61,8 +60,6 @@ export function SettingsView({
   onThemeChange,
   onLogout,
   onRefreshAuth,
-  alias = "settings",
-  navigate,
 }: {
   data: WorkbenchData;
   settingsError: unknown;
@@ -73,10 +70,8 @@ export function SettingsView({
   onThemeChange: (mode: ThemeMode) => void;
   onLogout: () => void;
   onRefreshAuth?: () => void;
-  alias?: "settings" | "agent-settings";
-  navigate?: (route: Route) => void;
 }) {
-  const [section, setSection] = useState<Section>(alias === "agent-settings" ? "agent" : "general");
+  const [section, setSection] = useState<Section>("general");
   const [legalOpen, setLegalOpen] = useState(false);
   const [sessions, setSessions] = useState<AuthSessionInfo[] | null>(null);
   const [sessionsError, setSessionsError] = useState<unknown>(null);
@@ -245,7 +240,7 @@ export function SettingsView({
   const themeLabel = themeMode === "light" ? t("theme.light") : themeMode === "dark" ? t("theme.dark") : t("theme.system");
 
   return (
-    <div className="page settings-page" data-testid={alias === "agent-settings" ? "page-agent-settings" : "page-settings"}>
+    <div className="page settings-page" data-testid="page-settings">
       <PageHeader
         title={t("settings.unifiedTitle")}
         description={t("settings.unifiedDescription")}
@@ -447,9 +442,7 @@ export function SettingsView({
           <p className="muted-copy">{t("settings.aboutDescription")}</p>
           <div className="panel-actions">
             <Button variant="outline" size="sm" data-testid="settings-open-legal" onClick={() => setLegalOpen(true)}>{t("settings.openLegal")}</Button>
-            {navigate && <Button variant="ghost" size="sm" data-testid="settings-open-legacy-agents" onClick={() => navigate("legacy-agents")}>{t("roles.legacyLink")}</Button>}
           </div>
-          <p className="muted-copy">{t("settings.legacyAgentsHint")}</p>
           <h4>{t("nav.group.workspace")}</h4>
           <p className="muted-copy">{t("library.relation")}</p>
         </section>

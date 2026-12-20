@@ -178,12 +178,17 @@ def test_four_layer_precedence_and_per_field_fallback(
         assert body["source"]["provider"] == "agent_profile"
 
         # A profile edit changes the resolved base, while explicit overrides win.
-        patch = client.patch(
-            f"/api/v1/workbench/model-profiles/{agent_model_id}",
-            headers={**_headers(), "If-Match": '"1"'},
-            json={"max_tokens": 999, "model": "agent-model-v2"},
+        # The legacy BFF ModelProfile write API is gone; the service edit path
+        # that the migration/upgrade uses is what mutates an old row now.
+        app.state.configuration_service.update(
+            resource_id=agent_model_id,
+            expected_revision=1,
+            config_patch={"max_tokens": 999, "model": "agent-model-v2"},
+            secrets_patch={},
+            name=None,
+            enabled=None,
+            is_default=None,
         )
-        assert patch.status_code == 200, patch.text
         body = client.get("/api/v1/workbench/model-resolution", params={"task_id": task_id}).json()
         assert body["effective"]["max_tokens"] == 123
         assert body["effective"]["provider"] == "openai-compatible"
@@ -234,12 +239,15 @@ def test_resolution_stable_errors_and_override_validation(
         assert broken.json()["error"]["code"] == "model.project_default_missing"
 
         # Disabling the global holder is a stable conflict, not a silent fallback.
-        disabled = client.patch(
-            f"/api/v1/workbench/model-profiles/{global_id}",
-            headers={**_headers(), "If-Match": '"1"'},
-            json={"enabled": False},
+        app.state.configuration_service.update(
+            resource_id=global_id,
+            expected_revision=1,
+            config_patch={},
+            secrets_patch={},
+            name=None,
+            enabled=False,
+            is_default=None,
         )
-        assert disabled.status_code == 200, disabled.text
         blocked = client.get("/api/v1/workbench/model-resolution")
         assert blocked.status_code == 409
         assert blocked.json()["error"]["code"] == "model.profile_disabled"

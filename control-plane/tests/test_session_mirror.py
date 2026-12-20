@@ -1,17 +1,12 @@
 import json
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 import zstandard
-from fastapi.testclient import TestClient
 
-from cobble.app import create_app
-from cobble.components.harness_control import HarnessControl
 from cobble.errors import InvalidRequestError
-from cobble.harness.dsh_runtime import DshRuntimeAdapter, DshRuntimeConfig
 from cobble.harness.session_mirror import SessionMirror
-from cobble.settings import HarnessSettings, SettingsStore
+from cobble.settings import SettingsStore
 from cobble.storage.database import SqliteDatabase
 from cobble.storage.dsh_sessions import DshSessionRepository
 from cobble.storage.migrations import MigrationRunner
@@ -208,98 +203,3 @@ def test_session_mirror_verify_detects_metadata_rewrite(
     assert verification.ok is False
     assert verification.first_bad_seq == 2
     assert verification.reason == "event_hash_mismatch"
-
-
-class _FakeHarness:
-    def start(self) -> None:
-        return None
-
-    def close(self) -> None:
-        return None
-
-    def run(
-        self,
-        input: str | list[dict[str, object]],
-        *,
-        session_id: str | None = None,
-        on_notification: object = None,
-    ) -> object:
-        del input, on_notification
-        return SimpleNamespace(
-            session_id=session_id or _SESSION_ID,
-            final_response="COBBLE_MIRROR_OK",
-            finish_reason="stop",
-            events=[],
-            notifications=[],
-        )
-
-    def resume_session(self, session_id: str) -> object:
-        return SimpleNamespace(session_id=session_id)
-
-
-def test_turn_api_mirrors_and_exposes_redacted_events(
-    settings_store: SettingsStore,
-    work_tmp_path: Path,
-) -> None:
-    dsh_home = work_tmp_path / "dsh-home"
-    dsh_home.mkdir()
-    _write_session(dsh_home)
-    mirror = _mirror(settings_store, work_tmp_path)
-    workspace = work_tmp_path / "workspace"
-    workspace.mkdir()
-    patch = work_tmp_path / "fake.yml"
-    patch.write_text("[]\n", encoding="utf-8")
-    settings = HarnessSettings(
-        enabled=True,
-        mode="diagnostic",
-        profile="cobble-sdk",
-        patches=(patch,),
-        prompt_state_patch=None,
-        dsh_home=dsh_home,
-        workspace=workspace,
-        provider="cobble-mock",
-        model="cobble-mock",
-        reasoning_effort=None,
-        max_tokens=4096,
-        initialize_timeout_seconds=30,
-        request_timeout_seconds=60,
-        shutdown_timeout_seconds=5,
-    )
-    adapter = DshRuntimeAdapter(
-        DshRuntimeConfig(
-            profile=settings.profile,
-            patches=settings.patches,
-            dsh_home=settings.dsh_home,
-            workspace=settings.workspace,
-            provider=settings.provider,
-            model=settings.model,
-            max_tokens=settings.max_tokens,
-        ),
-        harness_factory=lambda _: _FakeHarness(),
-    )
-    control = HarnessControl(settings=settings, adapter=adapter)
-    app = create_app(
-        settings_store,
-        harness_control_override=control,
-        session_mirror_override=mirror,
-    )
-
-    with TestClient(app) as client:
-        turn = client.post(
-            "/api/v1/harness/turns",
-            json={"prompt": "hello", "session_id": _SESSION_ID},
-        )
-        session = client.get(f"/api/v1/harness/sessions/{_SESSION_ID}")
-        events = client.get(f"/api/v1/harness/sessions/{_SESSION_ID}/events")
-        mirrored_again = client.post(f"/api/v1/harness/sessions/{_SESSION_ID}/mirror")
-        verified = client.get(f"/api/v1/harness/sessions/{_SESSION_ID}/verify")
-
-    assert turn.status_code == 200
-    assert turn.json()["mirrored_event_count"] == 5
-    assert session.status_code == 200
-    assert session.json()["last_seq"] == 4
-    assert events.status_code == 200
-    assert _SECRET_PROMPT not in events.text
-    assert mirrored_again.json()["new_event_count"] == 0
-    assert verified.status_code == 200
-    assert verified.json()["ok"] is True

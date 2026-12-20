@@ -10,29 +10,23 @@ from cobble.components.case_catalog import CaseCatalog
 from cobble.components.challenge_flags import ChallengeFlagService
 from cobble.components.configuration import ConfigurationService
 from cobble.components.evidence_catalog import EvidenceCatalog
-from cobble.components.harness_control import HarnessControl
 from cobble.components.model_resolution_service import ModelResolutionService
 from cobble.components.projects import ProjectChallengeService
 from cobble.components.reports import ReportService
 from cobble.components.task_catalog import TaskCatalog
 from cobble.components.task_events import TaskEventLog
 from cobble.components.task_execution import TaskExecutionJournal
-from cobble.components.task_recovery import TaskRecoveryCoordinator
 from cobble.components.tool_review import ToolReview
 from cobble.components.workbench import WorkbenchService
 from cobble.components.workbench_events import WorkbenchEventLog
 from cobble.components.workbench_graph import WorkbenchGraphService
-from cobble.components.workbench_sessions import WorkbenchSessionService
 from cobble.components.workspace_settings import WorkspaceSettingsService
 from cobble.context import ContextPolicyCatalog
 from cobble.context.compactor import ContextCompactor
 from cobble.context.planner import ContextPlanner
-from cobble.harness.prompt_state import PromptStateWriter
-from cobble.harness.session_mirror import SessionMirror
 from cobble.prompts import PromptRegistry
 from cobble.settings import EventStreamSettings, SettingsStore, StorageSettings
 from cobble.storage.usage import UsageLedgerRepository
-from cobble.storage.workbench_turns import WorkbenchTurnRepository
 from cobble.tools.broker import ToolBroker
 from cobble.tools.catalog import ToolCatalog
 from cobble.tools.frida_sessions import FridaSessionManager
@@ -88,25 +82,11 @@ def get_workbench_graph_service(request: Request) -> WorkbenchGraphService:
     return service
 
 
-def get_workbench_session_service(request: Request) -> WorkbenchSessionService:
-    """Return the Session read model."""
-
-    service: WorkbenchSessionService = request.app.state.workbench_session_service
-    return service
-
-
 def get_workspace_settings_service(request: Request) -> WorkspaceSettingsService:
     """Return the workspace settings fact owner."""
 
     service: WorkspaceSettingsService = request.app.state.workspace_settings_service
     return service
-
-
-def get_workbench_turn_repository(request: Request) -> WorkbenchTurnRepository:
-    """Return the persisted turn history."""
-
-    turns: WorkbenchTurnRepository = request.app.state.workbench_turn_repository
-    return turns
 
 
 def get_task_event_log(request: Request) -> TaskEventLog:
@@ -158,20 +138,6 @@ def get_audit_log(request: Request) -> AuditLog:
     return audit
 
 
-def get_harness_control(request: Request) -> HarnessControl:
-    """Return the managed DSH runtime controller."""
-
-    control: HarnessControl = request.app.state.harness_control
-    return control
-
-
-def get_session_mirror(request: Request) -> SessionMirror:
-    """Return the DSH Session mirror component."""
-
-    mirror: SessionMirror = request.app.state.session_mirror
-    return mirror
-
-
 def get_prompt_registry(request: Request) -> PromptRegistry:
     """Return the verified Prompt registry."""
 
@@ -200,32 +166,11 @@ def get_context_compactor(request: Request) -> ContextCompactor:
     return compactor
 
 
-def get_prompt_state_writer(request: Request) -> PromptStateWriter:
-    """Return the DSH Prompt state publisher."""
-
-    writer: PromptStateWriter = request.app.state.prompt_state_writer
-    return writer
-
-
-def get_agent_turn_coordinator(request: Request) -> AgentTurnCoordinator:
-    """Return the serialized prompt-bound turn coordinator."""
-
-    coordinator: AgentTurnCoordinator = request.app.state.agent_turn_coordinator
-    return coordinator
-
-
 def get_workbench_service(request: Request) -> WorkbenchService:
     """Return the read-only workbench projection service."""
 
     service: WorkbenchService = request.app.state.workbench_service
     return service
-
-
-def get_task_recovery_coordinator(request: Request) -> TaskRecoveryCoordinator:
-    """Return the serialized manual checkpoint/recovery component."""
-
-    coordinator: TaskRecoveryCoordinator = request.app.state.task_recovery_coordinator
-    return coordinator
 
 
 def get_configuration_service(request: Request) -> ConfigurationService:

@@ -101,8 +101,9 @@ try {
   });
 
   // ---- Agent tools: create a custom command tool, test it, verify catalog.
-  await page.goto(`${WEB}/#agent-tools`);
-  await page.getByTestId("page-agent-tools").waitFor({ timeout: 30_000 });
+  await page.goto(`${WEB}/#tools`);
+  await page.getByTestId("page-tools").waitFor({ timeout: 30_000 });
+  await page.getByTestId("tools-agent-section").waitFor({ timeout: 30_000 });
   await page.getByTestId("custom-tool-new").click();
   await page.getByTestId("custom-tool-key").fill("ui_echo");
   await page.getByTestId("custom-tool-name").fill("UI Echo");

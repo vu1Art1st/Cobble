@@ -5,7 +5,7 @@ describe("workbench HTTP adapter",()=>{
  it("sends revision and idempotency headers and preserves API error identity",async()=>{
   const fetchMock=vi.fn().mockResolvedValue(new Response(JSON.stringify({ok:false,error:{code:"resource.revision_conflict",message:"Revision mismatch",request_id:"req_conflict"}}),{status:409,headers:{"Content-Type":"application/json"}}));
   vi.stubGlobal("fetch",fetchMock);
-  const operation=mutateJson("PATCH","/api/v1/workbench/model-profiles/mdp_1",{max_tokens:1},{revision:2,idempotencyKey:"retry-key"});
+  const operation=mutateJson("PATCH","/api/v1/workbench/projects/prj_1",{name:"renamed"},{revision:2,idempotencyKey:"retry-key"});
   await expect(operation).rejects.toMatchObject({status:409,code:"resource.revision_conflict",requestId:"req_conflict"});
   expect(fetchMock.mock.calls[0][1].headers).toMatchObject({"If-Match":"\"2\"","Idempotency-Key":"retry-key"});
  });

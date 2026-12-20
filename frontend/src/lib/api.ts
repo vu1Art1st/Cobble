@@ -1,6 +1,4 @@
 import type {
-  CobbleTurnRequest,
-  CobbleTurnResponse,
   ApiErrorEnvelope,
   Approval,
   ApprovalDecisionRequest,
@@ -16,14 +14,10 @@ import type {
   Evidence,
   EvidenceListResponse,
   EvidenceSearchResponse,
-  HarnessStatus,
   HealthResponse,
   Task,
-  TaskCheckpoint,
-  TaskCheckpointListResponse,
   TaskEvent,
   TaskFlagEvidenceRequest,
-  TaskRecoveryResponse,
   TimelineResponse,
   ToolCallInvokeRequest,
   ToolCallResult,
@@ -258,55 +252,6 @@ export function invokeTool(request: ToolCallInvokeRequest): Promise<ToolCallResu
   return requestJson<ToolCallResult>("/api/v1/tool-calls", {
     method: "POST",
     body: JSON.stringify(request),
-  });
-}
-
-export function getHarnessStatus(): Promise<HarnessStatus> {
-  return requestJson<HarnessStatus>("/api/v1/harness/status");
-}
-
-export function startHarness(): Promise<HarnessStatus> {
-  return requestVoid<HarnessStatus>("/api/v1/harness/start", { method: "POST" });
-}
-
-export function restartHarness(): Promise<HarnessStatus> {
-  return requestVoid<HarnessStatus>("/api/v1/harness/restart", { method: "POST" });
-}
-
-export function cancelHarness(): Promise<HarnessStatus> {
-  return requestVoid<HarnessStatus>("/api/v1/harness/cancel", { method: "POST" });
-}
-
-export function runCobbleTurn(
-  taskId: string,
-  input: CobbleTurnRequest,
-): Promise<CobbleTurnResponse> {
-  return requestJson<CobbleTurnResponse>(`/api/v1/tasks/${taskId}/turns`, {
-    method: "POST",
-    body: JSON.stringify(input),
-  });
-}
-
-export function createTaskCheckpoint(taskId: string): Promise<TaskCheckpoint> {
-  return requestJson<TaskCheckpoint>(`/api/v1/tasks/${taskId}/checkpoints`, {
-    method: "POST",
-  });
-}
-
-export function listTaskCheckpoints(taskId: string): Promise<TaskCheckpointListResponse> {
-  return requestJson<TaskCheckpointListResponse>(`/api/v1/tasks/${taskId}/checkpoints`);
-}
-
-export function recoverTask(taskId: string): Promise<TaskRecoveryResponse> {
-  return requestJson<TaskRecoveryResponse>(`/api/v1/tasks/${taskId}/recover`, {
-    method: "POST",
-  });
-}
-
-export function wrapUpTask(taskId: string, userRequest: string): Promise<CobbleTurnResponse> {
-  return requestJson<CobbleTurnResponse>(`/api/v1/tasks/${taskId}/wrap-up`, {
-    method: "POST",
-    body: JSON.stringify({ user_request: userRequest }),
   });
 }
 

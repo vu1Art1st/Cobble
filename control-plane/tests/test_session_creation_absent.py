@@ -3,7 +3,9 @@
 The contract used to list `POST /sessions`. Session identity belongs to the
 runtime: one Session is one agent run, and the operator starts a run by asking a
 Task for a Turn. This test is the regression guard for that decision - if a
-Session creation route ever appears, it fails.
+Session creation route ever appears, it fails. The old BFF `/api/v1/sessions`
+detail/rename surface was removed in the legacy-cleanup pass; the native
+workbench projection (`GET /api/v1/workbench/sessions`) stays read-only.
 """
 
 from __future__ import annotations
@@ -63,5 +65,8 @@ def test_a_new_conversation_is_a_new_task(settings_store: SettingsStore) -> None
     spec = app.openapi()
     # Task creation is the documented entry point for new work.
     assert "post" in spec["paths"]["/api/v1/cases/{case_id}/tasks"]
-    # And the Session surface that does exist is read-only plus the title rename.
-    assert set(spec["paths"]["/api/v1/sessions/{session_id}"]) == {"get", "patch"}
+    # The old BFF Session detail/rename surface is gone; only the native
+    # read-only workbench projection remains.
+    assert "/api/v1/sessions/{session_id}" not in spec["paths"]
+    assert "/api/v1/sessions/{session_id}/turns" not in spec["paths"]
+    assert set(spec["paths"]["/api/v1/workbench/sessions"]) == {"get"}
