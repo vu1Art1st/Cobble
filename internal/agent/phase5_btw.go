@@ -125,6 +125,7 @@ func (e *Engine) StartSideQuestion(sessionID, approvalID, question string) (blac
 	_ = e.board.AppendAgentAudit(sessionID, "operator", "side_question.created", id, mustJSON(map[string]any{
 		"approval_id": approvalID, "question_chars": utf8.RuneCountInString(question),
 	}))
+	e.btwWG.Add(1)
 	go e.runSideQuestion(ctx, id, cancel)
 	return q, nil
 }
@@ -146,6 +147,7 @@ func (e *Engine) finishSideQuestion(q blackboard.AgentSideQuestion, status, answ
 }
 
 func (e *Engine) runSideQuestion(ctx context.Context, id string, cancel context.CancelFunc) {
+	defer e.btwWG.Done()
 	defer cancel()
 	q, ok, err := e.board.GetAgentSideQuestion(id)
 	if err != nil || !ok {

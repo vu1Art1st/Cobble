@@ -111,6 +111,7 @@ type Engine struct {
 	btwMu      sync.Mutex
 	btwActive  map[string]int
 	btwCancels map[string]context.CancelFunc
+	btwWG      sync.WaitGroup
 }
 
 // NewEngine builds the runtime and recovers runs interrupted by a crash/restart.
@@ -153,9 +154,19 @@ func (e *Engine) Config() Config { return e.cfg }
 // Close stops the core egress/traffic proxy and kills PTY/browser/MCP helper
 // processes owned by this engine.
 func (e *Engine) Close() {
+	// Cancel and wait for in-flight /btw side questions before closing the
+	// ecosystem: they write side-question status/audit rows through the board.
+	// Waiting here keeps shutdown deterministic (and prevents test TempDir
+	// cleanup racing the final audit write).
+	e.btwMu.Lock()
+	for _, cancel := range e.btwCancels {
+		cancel()
+	}
+	e.btwMu.Unlock()
 	if e.eco != nil {
 		e.eco.Close()
 	}
+	e.btwWG.Wait()
 }
 
 // Board exposes the blackboard for API read helpers.
