@@ -21,6 +21,7 @@
 - `docs/WORKBENCH_FRONTEND.md`：前端工作台的本地验证步骤与已验收结论。
 - `docs/WORKBENCH_API_CONTRACT.md`：工作台 HTTP/SSE 契约（含 Phase 2/3/4/5 增量与验收测试索引）。
 - `docs/PLATFORM_CONTRACT.md`：Cobble 与比赛平台之间的稳定契约。
+- `docs/FRIDA_WINDOWS_EMULATOR.md`：Windows 宿主机 Android 模拟器 + Linux/Cobble 的 Frida 连接配置指南（ADB 端口暴露、root/ABI、`COBBLE_FRIDA_*`、手动兜底与排障；真实环境待实测）。
 - `docs/decisions/README.md`：架构决策记录索引（ADR-0000..0039；已接受的 ADR 不改写，新决策走新 ADR）。
 - `docs/decisions/0031-dual-graph-boundary-and-single-writer.md`：双图边界与单写者（图事实只由 core 写，BFF `task_intents` 不是图事实）。
 - `docs/decisions/0032-naming-unification-and-compat-window.md`：Cairn→Cobble 命名统一与兼容窗口（旧 env/旧库/旧 profile 保留并告警）。
@@ -51,7 +52,8 @@
 - `docs/licensing/provenance.md`：AGPL 来源与复用记录（prtseek/ARTEX/norma、版本/commit、复用/排除项、源码提供方式）。
 - `docs/licensing/norma.md`：norma v0.4.3 授权依据、license、vendor 范围与补丁记录。
 - `docs/legal/BRAND_AND_ASSETS.md`：Cobble 品牌/素材规则与内部参考隔离。
-- `docs/legal/TERMS_OF_USE.md`：Cobble 自有使用条款工程定稿（2026-12-phase4；**法务/负责人签核 pending**）。
+- `docs/legal/TERMS_OF_USE.md`：Cobble 自有使用条款工程定稿（2026-12-phase4；所有者决定本轮 RC2 不要求法务签核，不构成法务批准/法律意见）。
+- `docs/legal/TIER1_CONDITIONAL_RELEASE_ACCEPTANCE.md`：Tier 1 RC2 所有者验收与法务审阅处置记录（2026-12-21；所有者接受 conditional release、本轮不要求法务签核、登记条件项）。
 - `docs/legal/TERMS_OF_USE_DRAFT.md`：Cobble 自有使用条款草案历史留档（法务审阅记录）。
 - `docs/THIRD_PARTY_NOTICES.md`：第三方依赖许可清单（Go/npm/Python）。
 

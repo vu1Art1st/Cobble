@@ -329,8 +329,8 @@ Tier 1 **功能/代码收口（条件 RC）**；正式公开发布仍需法务/�
 
 > 完整验收与 Tier 2 建议见 [`phase-5-final-review.md`](phase-5-final-review.md) §8；决策见 [`ADR-0039`](../../decisions/0039-tier1-closeout-addendum.md)；发布说明见 [`PHASE5_TIER1_RELEASE_NOTES.md`](../../PHASE5_TIER1_RELEASE_NOTES.md)。
 
-- **所有者接受 conditional release**：Tier 1 条件收口（Conditional Release RC2）；法务签核 pending、Docker/systemd 不验证、真实 4h/真实比赛/多 Agent/取消/成本登记后续。
+- **所有者接受 conditional release**：Tier 1 条件收口（Conditional Release RC2）；2026-12-21 所有者决定本轮 RC2 不要求法务签核（见 `docs/legal/TIER1_CONDITIONAL_RELEASE_ACCEPTANCE.md`；不宣称法务批准/不构成法律意见）；Docker/systemd 不验证、真实 4h/真实比赛/多 Agent/取消/成本登记后续；拟以 50 题模拟作为 Tier 2 Gate 替代基准（待执行；见 `phase-5-final-review.md` §8.5）。
 - **补强完成**：Frida 会话统一到 core（真实设备 pending）；LLM 裁判真实评估（11/14 → 14/14）；`accepted` 宿主平台回执（fake/台账测试；真实在线平台 pending）；浏览器 CDP 拦截/录制（真实 Chromium 本地通过；WS/worker/大 body 受限）；v2 归档恢复（新会话 + 安全解包 + UI 恢复按钮）；03a 像素/动效/A11y 收尾（UI parity 20 项 + 29 截图，非目标/仍缺项见矩阵）；旧 BFF ModelProfile 写/旧 sessions/turns/DSH 诊断/agent_turns HTTP 移除（旧任务读/内部 runner/只读兼容保留）；docs/var 规范与旧文档清理；阶段提示词入库。
 - **GitHub/CI**：仓库 [`vu1Art1st/Cobble`](https://github.com/vu1Art1st/Cobble)（`main`）；完整 vendor 跟踪；Go/worker/control-plane/frontend/compliance jobs 全绿；Playwright self-hosted 可选（远端 skipped，本地 phase1–5 + UI parity 全通过）。
 - **最终验证**：远端 Actions 全绿；本地 `ci_gate.sh` `CI_GATE_OK`；真实模型 6 题复跑 5/5 正向、负对照不伪造、0 false completion、98 工具调用/16 失败、1.07M tokens、198.3s；全量工作台包由最终提交构建并解包验证；Playwright phase2/phase4 本轮全新 workbench 实跑通过；旧核心-only 包清理。
-- **Tier 2 建议**：可启动 P6a–P6d 规划/低风险基础工作；先做 1–2 周 Gate 补强（真实 4h/多 Agent/取消/成本、真实比赛或 ≥10 题基准、真实 Frida/平台闭环、Docker/systemd（如需）、目标环境 Playwright/视觉、法务签核记录），再规模化 P6c 自动化/多用户。
+- **Tier 2 建议**：可启动 P6a–P6d 规划/低风险基础工作；先做 1–2 周 Gate 补强（真实 4h/多 Agent/取消/成本、50 题模拟基准/真实比赛、真实 Frida（Windows 模拟器见 `docs/FRIDA_WINDOWS_EMULATOR.md`）/平台闭环、Docker/systemd（如需）、目标环境 Playwright/视觉），再规模化 P6c 自动化/多用户。历史段落中“法务 pending/真实比赛”以 §12 与 acceptance record 为准。

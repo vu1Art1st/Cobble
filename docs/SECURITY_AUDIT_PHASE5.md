@@ -59,7 +59,7 @@
 - 浏览器 CDP 拦截/宿主 Chromium 企业策略：未在本轮统一，沿用阶段 3 记录。
 - 完整归档恢复：未实现（Tier 2 后续）。
 - Docker 镜像构建/容器 smoke：本机 Docker 可用但本轮未验证镜像构建成功，发布说明标记未验证。
-- 法务/负责人条款签核：pending；不得宣称已获批准。
+- 法务/负责人条款签核：所有者 2026-12-21 决定本轮 RC2 不要求法务签核（见 `docs/legal/TIER1_CONDITIONAL_RELEASE_ACCEPTANCE.md`）；不得宣称已获法务批准/不构成法律意见。
 
 ## 6. P5 后最终复核补记（2026-12-20）
 
@@ -69,4 +69,4 @@
   - `run.finished` 先于 run 终态可见、订阅者在终态后唤醒；新增终态不变量测试与有界重试（`internal/agent` 多次全量通过）。
 - 真实模型 6 题基准已完成（5/5 正向、负对照不伪造、0 false completion、0 自动审批记录因 Shell 由 env 自动放行）；不是 4h/真实比赛/多 Agent/取消基准。
 - 未修复的 P2/条件项（旧 BFF ModelProfile 双权威窗口、模型缺失静默回退、归档/去重/上限测试缺口、FTS 混合检索、MCP 池 key/竞态、132MiB 分块、CSP `unsafe-inline`、Basic Auth 找回、CI Playwright 范围、基准证据语义、Docker/systemd、Frida/LLM 裁判/accepted/CDP 等）已在 [`prtseek-replication/status/phase-5-final-review.md`](prtseek-replication/status/phase-5-final-review.md) §4/§5 登记，不冒充已解决。
-- 收口口径：Tier 1 功能/代码收口 + 条件 RC；法务签核/条件项接受/远端 CI/目标环境 Playwright 等仍为发布前条件。
+- 收口口径：Tier 1 条件收口（Conditional Release RC2）；法务签核已由所有者决定本轮不要求（非“已批准”）；其余条件项（真实长跑/50 题模拟/Frida/在线平台 accepted/Docker/systemd/视觉回归等）按 acceptance record 与 final review §8 登记。

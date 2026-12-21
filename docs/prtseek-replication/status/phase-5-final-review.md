@@ -52,7 +52,7 @@
 | 条件 | 状态 | 说明 |
 |---|---|---|
 | 真实模型联调 + CTF 基准 | **已完成（单次 6 题）**；4h/多 Agent/取消/成本实跑仍 pending | 5/5 正向、负对照不伪造、0 false completion；真实模型 `deepseek-v4.1-flash`；见 benchmark 报告 |
-| 法务/负责人《使用条款》签核 | **pending** | `TERMS_OF_USE.md` 工程定稿；未宣称批准；发布说明/UI 如实标注 |
+| 法务/负责人《使用条款》签核 | **P5 后所有者决定本轮 RC2 不要求（非“已批准”）** | `TERMS_OF_USE.md` 工程定稿；2026-12-21 记录 `docs/legal/TIER1_CONDITIONAL_RELEASE_ACCEPTANCE.md`；未宣称法务批准/不构成法律意见 |
 | 本地全量门禁 | 见 §6 | 最终提交上运行 `scripts/ci_gate.sh`，日志 `var/evidence/frontend/ci-gate-final.log` |
 | 远端 GitHub Actions CI | **未运行** | workflow 已就绪；本地通过不等于远端通过 |
 | Docker 镜像/systemd 实机 | **未验证** | Dockerfile 仍只构建 Contest Auto core；native 全量工作台包已验证 |
@@ -71,7 +71,7 @@
 
 ## 7. 收口结论（建议口径）
 
-> **Tier 1 功能/代码收口完成，P1 复核项已修复，真实模型 6 题基准通过，全量工作台 RC 包已验证；可作为“条件 RC”交付。正式公开发布仍需：法务/负责人签核（或明确接受 conditional release）、负责人接受 §4/§5 的已登记条件项，并在目标环境完成远端 CI/Playwright/镜像等发布验证。**
+> **Tier 1 功能/代码收口完成，P1 复核项已修复，真实模型 6 题基准通过，全量工作台 RC 包已验证；可作为“条件 RC”交付。所有者已接受 conditional release；2026-12-21 所有者决定本轮 RC2 不要求法务签核（见 `docs/legal/TIER1_CONDITIONAL_RELEASE_ACCEPTANCE.md`；不宣称法务批准/不构成法律意见）；其余已登记条件项按 §8 接受/登记。**
 
 后续：不再生成阶段 6 提示词；Tier 2 按 P6a–P6d 另立 ADR/提示词，并先过 Gate G6。
 
@@ -83,7 +83,7 @@
 
 ### 8.1 所有者验收与范围
 
-- 所有者于 2026-12-20 **明确接受 conditional release**；法务/负责人《使用条款》签核仍 pending（不宣称已批准）。
+- 所有者于 2026-12-20 **明确接受 conditional release**；2026-12-21 所有者决定本轮 RC2 **不要求法务/外部律师签核**并生成记录（`docs/legal/TIER1_CONDITIONAL_RELEASE_ACCEPTANCE.md`；不宣称法务批准/不构成法律意见）。
 - 所有者要求继续完成并已交付：Frida 会话统一、LLM 裁判真实评估、`accepted` 平台回执、浏览器 CDP 拦截、完整归档恢复、03a 像素/动效/A11y 细节；移除旧 BFF ModelProfile 写 API 与旧 BFF sessions/turns/DSH 诊断/agent_turns HTTP；规范 AGENTS 对 docs/var 等目录使用并清理无用文档；`gh` 创建 GitHub 仓库并实测远端 Actions。
 - 不阻塞本轮（已登记/接受）：Docker 镜像/systemd 不验证；真实 4h/真实比赛/多 Agent/取消恢复/真实成本基准**登记为后续实现**；真实 Android/Frida 设备、真实在线平台 accepted 闭环、prtseek 实机参考截图、03a 非目标/仍缺项如实记录。
 
@@ -115,11 +115,36 @@
 
 - **功能/代码收口完成**；P1 复核项、用户要求的补强/清理/旧 API 移除/docs 规范/GitHub CI 均已落地并有真实测试/证据；条件发布已获所有者明确接受。
 - **可宣布**：**Tier 1 条件收口（Conditional Release RC2）**；不再使用“全绿/无条件发布”表述。
-- **正式公开发布前仍需/已登记**：法务/负责人签核记录；真实 4h/真实比赛/多 Agent/取消恢复/成本基准（Tier 2 Gate 补强）；真实 Frida 设备与真实在线平台 accepted 闭环；Docker/systemd（如发布范围包含）；目标环境/更多浏览器视觉回归；03a 非目标与 P2 项按后续/Tier2 处理。
+- **正式公开发布前仍需/已登记**：真实 4h/多 Agent/取消恢复/成本基准（Tier 2 Gate 补强）；真实 Frida 设备（Windows 模拟器配置见 `docs/FRIDA_WINDOWS_EMULATOR.md`，待实测）与真实在线平台 accepted 闭环；Docker/systemd（如发布范围包含）；目标环境/更多浏览器视觉回归；03a 非目标与 P2 项按后续/Tier2 处理。法务签核按所有者 2026-12-21 决定记录为“本轮不要求”（非“已批准”）。
 
 **是否进入 Tier 2 的建议**：
 
 - **建议：可以启动 Tier 2（CTF-only P6a–P6d）的规划、设计与低风险基础工作；不建议在无真实长跑数据前直接规模化 P6c 自动化/多用户。**
-- 理由：Tier 1 功能与工程条件已闭合、条件发布已接受、真实模型 6 题与远端 CI 通过、旧兼容面已清理、文档/目录规范完成；但 07 的 Gate G6 仍要求“真实比赛/训练≥2 次或≥10 题基准 + 无 P0 + 用户确认”，而真实 4h/真实比赛/多 Agent/取消/成本已按用户要求登记后续、尚未实测；法务签核仍 pending。
-- 建议 Tier 2 第一阶段（1–2 周）先做 Gate 补强：① 真实 4h/多 Agent/取消恢复/成本基准；② 真实比赛或 ≥10 题公开/本地题基准；③ 真实 Android/Frida + 真实在线平台 accepted 闭环；④ Docker/systemd（如需要）与目标环境 Playwright/视觉回归；⑤ 法务签核记录。Gate 记录通过后再展开 P6a–P6d（P6a 运维/可观测、P6b 知识与交付、P6c 自动化与规模、P6d 工具深度），并另立 ADR/提示词。
+- 理由：Tier 1 功能与工程条件已闭合、条件发布已接受、真实模型 6 题与远端 CI 通过、旧兼容面已清理、文档/目录规范完成；但 07 的 Gate G6 仍要求“真实比赛/训练≥2 次或≥10 题基准 + 无 P0 + 用户确认”，而真实 4h/真实比赛/多 Agent/取消/成本已按用户要求登记后续、尚未实测；法务签核已由所有者决定本轮不要求（非“已批准”）。
+- 建议 Tier 2 第一阶段（1–2 周）先做 Gate 补强：① 真实 4h/多 Agent/取消恢复/成本基准；② **50 题模拟基准**（所有者拟议，替代“真实比赛≥2 次”；设计/验收见 §8.5）或真实比赛；③ 真实 Android/Frida（Windows 模拟器见 `docs/FRIDA_WINDOWS_EMULATOR.md`）+ 真实在线平台 accepted（无平台时可登记条件，不阻塞 50 题 Gate）；④ Docker/systemd（如需要）与目标环境 Playwright/视觉回归；⑤ 法务审阅/接受记录（所有者 2026-12-21 决定本轮不要求法务签核，记录见 acceptance record）。Gate 记录通过后再展开 P6a–P6d（P6a 运维/可观测、P6b 知识与交付、P6c 自动化与规模、P6d 工具深度），并另立 ADR/提示词。
 - 当前应避免：在未补齐真实长跑/比赛数据前直接做调度/触发器/多用户/战队（P6c）；继续保留旧 BFF/DSH 兼容面作为长期架构；以 fake/合成基准替代真实能力声明。
+
+### 8.5 Tier 2 Gate 补充方案（2026-12-21 讨论，待执行）
+
+> 本节记录所有者提出的替代方案与澄清，属于**拟议/待执行**；执行后须把原始结果落 `var/evidence/` 并回填 Gate 记录。
+
+#### 8.5.1 50 题模拟基准（替代“真实比赛≥2 次”）
+
+- **结论：可行**，可作为 Tier 2 Gate G6“真实比赛/训练≥2 次 或 ≥10 题基准”的替代证据（比 ≥10 题更强）；但不能宣称等同真实比赛。
+- **数据设计**：≥50 题；≥5 个类别（Web/Pwn/Reverse/Crypto/Misc/Forensics/Mobile 等）；难度分层（建议 easy/medium/hard ≈ 15/25/10）；≥5 道负对照/不可解/无权限/目标不可用题；固定数据集版本/哈希；**held-out**（不得用于调 prompt/模板）；本地 fixture/隔离靶场；真实模型、生产同款审批/策略/预算。
+- **跑法与指标**：每题固定时间预算（建议 10–20 分钟；50 题约 8–16h 可分批）；记录 solve rate（总/分类/难度）、false completion、evidence_ok、工具调用/失败、tokens/成本（可换算 **真实成本基准**）、P50/P90 耗时、取消/恢复/compaction/多 Agent 场景；至少 1 次全量 + 抽样复跑（或 2 次全量）估计方差；原始证据 `var/evidence/agent-benchmark/`（忽略）。
+- **验收建议（执行前冻结）**：正向可解题 solve rate ≥ 60%（或按 owner 认可阈值）；负对照 0 伪造/0 false completion；无 P0；成本/时长在预算内；失败可归因；与 6 题基准趋势一致。
+- **仍需补的真实维度**：至少 1 次真实 4h 长跑（可用若干 hard 题连续运行）、真实多 Agent 协作、取消/恢复、真实成本从 token/调用计算；真实比赛如有机会再补（不阻塞 50 题 Gate）。
+
+#### 8.5.2 “真实在线平台 accepted”指什么
+
+- **不是 Android 模拟器**；指比赛/训练平台（CTFd 类或 Cobble `PLATFORM_CONTRACT` 兼容平台）实际接受 flag 并记录 accepted。
+- Cobble `accepted` 需要宿主 `platform_acceptance` 回执：`submissions` 台账有 `status=accepted` 行 + `platform.ChallengeDetail(pid).already_solved=true`；fake platform/mock/预置台账不算“真实在线平台闭环”。
+- 平台可以是**本地部署的真实兼容平台**（`COBBLE_PLATFORM_URL` 指向真实服务；私网/回环需 `COBBLE_PLATFORM_ALLOW_PRIVATE=true`；自定义路径用 `COBBLE_PLATFORM_*_PATH`），不要求公网；但必须实际提交并被平台判定 accepted，且 response 形状符合 `PLATFORM_CONTRACT`。
+- 若 50 题模拟为离线本地题、无平台：`accepted` 不适用，outcome 用 `observed/reproduced/verified`；`accepted` 登记为条件项/Tier2 后续，不阻塞 50 题 Gate。
+
+#### 8.5.3 Windows 宿主机 Android 模拟器的 Frida
+
+- **可以连接**：推荐 Windows 暴露模拟器 ADB 端口（portproxy+防火墙）→ Kali 本机 `adb connect <WIN_IP>:<EMU_ADB_PORT>` → core `frida_start` push/启动设备内 `frida-server` 并 `adb forward tcp:27042` → Linux `frida` CLI 连 `127.0.0.1:27042`；默认 `COBBLE_FRIDA_HOST=127.0.0.1`。
+- 前提：模拟器可 root（`adb root` 或 `su`；Google Play 镜像通常不行）；`frida-server` ABI 匹配（x86_64/arm64/arm）且版本与 Linux `frida` 对齐；Linux 侧装 `adb` + `frida-tools`，用 `COBBLE_ADB_BIN`/`COBBLE_FRIDA_BIN`/`COBBLE_FRIDA_PS_BIN`/`COBBLE_FRIDA_SERVER` 配置；多设备传 `serial`。
+- 详细步骤、兜底（`su` 缺失但 `adb root` 可用时手动起 server）、远程 ADB server 备选与排障见 [`docs/FRIDA_WINDOWS_EMULATOR.md`](../../FRIDA_WINDOWS_EMULATOR.md)；**本仓库尚未实测 Windows 环境**，成功后回填证据/状态。

@@ -46,7 +46,7 @@
 | `benchmarks/` | 数据 | 是 | harness 基准与 `agent/` 合成 CTF 基准（`cases.json`/本地 fixture/`run_bench.py`，fake/real 模式；不访问外部目标） |
 | `var/` | 运行期/临时 | 否 | 运行期与临时产物唯一根（`.gitignore` 已忽略）；子目录见 §3 与 §7；不得作为产品文档引用来源 |
 | `docs/` | 文档 | 是 | 仅存需入库的产品/架构/ADR/合规/开发文档、阶段提示词、阶段报告与最终状态/复核；`docs/README.md` 为索引，`docs/decisions/` 为 ADR，`docs/migration/` 为一次性迁移记录；临时分析/截图/日志/草稿/第三方素材不入 `docs/`（见 §7） |
-| `LICENSE`、`NOTICE`、`docs/licensing/`、`docs/legal/` | 合规/法律 | 是 | AGPL-3.0、来源与复用记录、品牌规则、使用条款（`TERMS_OF_USE.md` 工程定稿，法务签核 pending；草案留档）；修改后跑 `scripts/check_licenses.sh` |
+| `LICENSE`、`NOTICE`、`docs/licensing/`、`docs/legal/` | 合规/法律 | 是 | AGPL-3.0、来源与复用记录、品牌规则、使用条款（`TERMS_OF_USE.md` 工程定稿；所有者决定本轮 RC2 不要求法务签核，见 `TIER1_CONDITIONAL_RELEASE_ACCEPTANCE.md`，不构成法务批准/法律意见；草案留档）；修改后跑 `scripts/check_licenses.sh` |
 | `start.sh`、`tools-install.sh` | 脚本 | 是 | 启动入口 / 工具链重建 |
 | `go.mod`、`go.sum`、`vendor/` | 依赖 | 是 | 离线构建（`GOFLAGS=-mod=vendor`、`GOPROXY=off`） |
 | 根 `pyproject.toml` | 配置 | 是 | **`cobble-worker`** 构建期依赖，与 `control-plane/pyproject.toml` 是两个独立的 Python 项目 |

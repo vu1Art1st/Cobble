@@ -10,12 +10,12 @@
 
 - **所有者已于 2026-12-20 明确接受 conditional release**：本 RC 作为 Tier 1 条件发布候选，不宣称“全绿无条件发布”。
 - **已闭合**：独立复核未发现 P0、P1-1/2/3 修复；真实模型 6 题基准；全量工作台发布包 + 远端 GitHub Actions CI；Tier 1 收口补强（Frida 会话统一到 core、LLM 裁判真实评估、`accepted` 宿主平台回执、浏览器 CDP 拦截/录制、v2 归档与恢复、03a 像素/动效/A11y 收尾）；旧 BFF ModelProfile 写 API 与旧 sessions/turns/DSH 诊断/agent_turns HTTP 移除；docs/var 规范与文档清理；本地 Playwright phase1–5 + UI parity 回归。
-- **条件/仍 pending（所有者接受/登记，不宣称完成）**：法务/负责人《使用条款》签核 pending；Docker 镜像/systemd 实机不验证；真实 4h/真实比赛/多 Agent/取消恢复/真实成本基准**登记为后续实现**（Tier 2 Gate 补强）；真实 Android/Frida 设备、真实在线平台 `accepted` 闭环、真实模型 LLM 裁判长期质量评估、prtseek 实机参考截图（不下载第三方素材）仍为条件项。
-- **条件项接受记录**：`docs/decisions/0039-tier1-closeout-addendum.md`；后续如需正式公开发布，建议补齐 1–2 周真实长跑/比赛/Gate 数据与法务签核记录。
+- **条件/仍 pending（所有者接受/登记，不宣称完成）**：**法务/外部律师签核：所有者于 2026-12-21 决定本轮 RC2 不要求法务签核**（记录见 `docs/legal/TIER1_CONDITIONAL_RELEASE_ACCEPTANCE.md`；不宣称法务批准/不构成法律意见）；Docker 镜像/systemd 实机不验证；真实 4h/真实比赛/多 Agent/取消恢复/真实成本基准**登记为后续实现**（Tier 2 Gate 补强）；真实 Android/Frida 设备（Windows 模拟器配置见 `docs/FRIDA_WINDOWS_EMULATOR.md`，待实测）、真实在线平台 `accepted` 闭环、真实模型 LLM 裁判长期质量评估、prtseek 实机参考截图（不下载第三方素材）仍为条件项。
+- **条件项接受记录**：`docs/decisions/0039-tier1-closeout-addendum.md`、`docs/legal/TIER1_CONDITIONAL_RELEASE_ACCEPTANCE.md`。Tier 2 Gate 拟以 **50 题模拟基准**（≥50 题、多类别/难度分层、真实模型、固定预算、负对照、可复现）替代“真实比赛≥2 次”；真实比赛/长跑/多 Agent/取消/成本继续作为后续验证；执行/验收标准见 `docs/prtseek-replication/status/phase-5-final-review.md` §8.5。
 
 ## Tier 1 收口补强（本轮新增）
 
-- **Frida 会话统一**：core 内 `fridaManager` 实现 `frida_start/spawn/spawn_template/attach/stop/session/java_smoke`，全部经 ToolBroker（审批/策略/审计/证据/t 观察/角色/清理）；复用模板锁；fake runner/CLI 测试覆盖生命周期/冲突/超时/清理/审批；**真实设备验证 pending**。
+- **Frida 会话统一**：core 内 `fridaManager` 实现 `frida_start/spawn/spawn_template/attach/stop/session/java_smoke`，全部经 ToolBroker（审批/策略/审计/证据/t 观察/角色/清理）；复用模板锁；fake runner/CLI 测试覆盖生命周期/冲突/超时/清理/审批；**真实设备验证 pending**（Windows 宿主机模拟器连接/配置步骤见 `docs/FRIDA_WINDOWS_EMULATOR.md`，待实测）。
 - **LLM 裁判真实评估**：共享产品 judge prompt/解析/快照/超时路径；`scripts/eval_llm_judge.go` 14 条真实用例：baseline 11/14（78.6%）→ prompt-v2 14/14（100%），ask 率 14.3%，0 errors，tokens 6394/356，wall 4.9s；默认仍关闭；评估不进 `go test`。
 - **`accepted` 平台回执**：新增受治理只读 `platform_acceptance`（仅平台已配置时可见；从不 SubmitFlag）；宿主结合 `submissions` accepted 台账 + `platform.ChallengeDetail(pid).already_solved` 生成 `acc-<tool_run_id>` 回执；`report_outcome(accepted)` 仅接受该宿主回执并逐项复核；普通证据/伪造/篡改/非 accepted/失败/拒绝/祖先或跨树均拒绝；平台未配置/不可达 fail-closed。**限制**：未绑定“本会话目标题”；真实在线平台未验证（fake platform + mock + 台账测试）。
 - **浏览器 CDP 拦截/录制**：CDP `Fetch` 拦截全部 HTTP(S) 子请求（含 JS 私网/元数据，策略不允许即 abort）、`Network` 捕获请求/响应/重定向/错误/body；core 仅 loopback + per-session token 私有 bridge；统一 EgressPolicy（DNS+逐 IP）；捕获走统一 traffic 脱敏/截断/blob，`traffic_search/get/blob` 可查；不依赖宿主 `--proxy-server`。**限制**：仅 page HTTP(S)（WS/Service Worker/图片解码 body/超大 body 受限）；SSE 在 loadingFinished 落库。
@@ -55,7 +55,7 @@
 
 ## 已知限制/条件/后续登记（不宣称完成）
 
-1. 法务/负责人《使用条款》签核 pending（所有者已接受 conditional release；未宣称批准）。
+1. 法务/外部律师签核：所有者决定本轮 RC2 不要求（2026-12-21；见 `docs/legal/TIER1_CONDITIONAL_RELEASE_ACCEPTANCE.md`）；未宣称法务批准，不构成法律意见；未来商业化/对外托管服务/受监管场景可另行安排。
 2. 真实 4h/真实比赛/多 Agent/取消恢复/真实成本基准：登记为后续实现；Tier 2 Gate 前补真实长跑/≥10 题或 2 次比赛数据。
 3. Docker 镜像/systemd 实机不验证；prtseek 实机参考截图未生成（不下载/分发第三方素材）；03a 全部非目标/仍缺项见上（不假实现）。
 4. 真实 Android/Frida 设备、真实在线平台 `accepted` 闭环、LLM 裁判长期质量评估、真实模型 Flash Responses 分支、CDP WS/worker/大 body、archive v1 transcript/内部上下文、旧 BFF 只读兼容/旧 Frida/旧任务页字段、CDP bridge 安全边界、模型池等原 P2 项均为后续/条件项。
@@ -65,6 +65,6 @@
 
 - 许可：AGPL-3.0（`LICENSE`、`NOTICE`、`docs/licensing/provenance.md`、`docs/THIRD_PARTY_NOTICES.md`）；移植的 prtseek 研究/派发/outcome/流量/拦截/自定义/技能/MCP/UI/Flash 等逐文件登记并去品牌/去 pentest/去 ARTEX。
 - 品牌/素材：`docs/legal/BRAND_AND_ASSETS.md`；未包含 PRTS/prtseek 品牌、第三方截图或原《使用须知》。
-- 条款：`docs/legal/TERMS_OF_USE.md`（工程定稿，**法务/负责人签核 pending**）；页面/API 提供条款与源码入口。
+- 条款：`docs/legal/TERMS_OF_USE.md`（工程定稿；所有者决定本轮 RC2 不要求法务签核，见 `docs/legal/TIER1_CONDITIONAL_RELEASE_ACCEPTANCE.md`；不构成法务批准/法律意见）；页面/API 提供条款与源码入口。
 - 源码提供：公开 GitHub 仓库 + 全量发布包含 core/worker/control-plane/frontend 源码/构建材料（不含依赖缓存）；工作台“关于/源码与许可”提供入口（`COBBLE_SOURCE_URL` 可配置）。
 - 报告/证据索引：`docs/README.md`、`docs/prtseek-replication/status/*`、`docs/SECURITY_AUDIT_PHASE5.md`、`deploy/README.md`；内部证据在 `var/evidence/`（忽略）。

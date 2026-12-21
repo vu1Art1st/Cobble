@@ -7,7 +7,7 @@
 ## 1. 背景
 
 - 阶段 5 独立复核未发现 P0，P1-1/2/3 已修复；真实模型 6 题基准、全量工作台发布包与本地/远端 CI 已通过。
-- 所有者（用户）于 2026-12-20 **明确接受 conditional release**；法务/负责人《使用条款》签核仍为 pending（不宣称已批准）。
+- 所有者（用户）于 2026-12-20 **明确接受 conditional release**；法务/负责人《使用条款》签核当时为 pending。2026-12-21 所有者决定本轮 RC2 **不要求法务/外部律师签核**并生成记录（`docs/legal/TIER1_CONDITIONAL_RELEASE_ACCEPTANCE.md`）；不宣称法务批准/不构成法律意见。
 - 用户要求继续完成：Frida 会话统一、LLM 裁判真实评估、`accepted` 平台回执、浏览器 CDP 拦截、完整归档恢复、03a 像素/动效/A11y 细节；移除旧 BFF `ModelProfile` 写 API 与旧 BFF `sessions`/`turns`/DSH 诊断 API 支持；规范 Agent 对 `docs`/`var` 等目录的使用并清理无用文档；使用 `gh` 创建 GitHub 仓库并实测远端 Actions；Docker 镜像/systemd 暂不验证；真实 4h/真实比赛/多 Agent/取消恢复/真实成本基准登记为后续实现。
 - 上述事项构成本 ADR；不改写既有 ADR。
 
@@ -15,8 +15,8 @@
 
 ### 2.1 条件发布（conditional release）与范围
 
-- **接受条件发布**：以本轮最终提交/RC 包作为 Tier 1 条件发布候选；不宣称法务已签核、Docker/systemd 已验证或“全绿无条件发布”。
-- **不阻断本轮的条件项**（所有者接受/登记）：法务签核 pending；Docker 镜像/systemd 实机未验证；真实 4h/真实比赛/多 Agent/取消恢复/真实成本基准登记为后续实现；真实 Frida 设备、真实在线平台接受闭环、真实模型 LLM 裁判质量评估之外的模型/成本评估为条件项；03a 中明确列为 non-goal/改进的 prtseek 缺陷与未实现后端功能不做假 UI。
+- **接受条件发布**：以本轮最终提交/RC 包作为 Tier 1 条件发布候选；不宣称法务已签核/批准、Docker/systemd 已验证或“全绿无条件发布”；法务审阅按所有者 2026-12-21 决定记录为“本轮不要求”（见 acceptance record）。
+- **不阻断本轮的条件项**（所有者接受/登记）：法务签核按所有者决定本轮不要求（非“已批准”）；Docker 镜像/systemd 实机未验证；真实 4h/真实比赛/多 Agent/取消恢复/真实成本基准登记为后续实现；真实 Frida 设备（Windows 模拟器配置指南见 `docs/FRIDA_WINDOWS_EMULATOR.md`）、真实在线平台接受闭环、真实模型 LLM 裁判质量评估之外的模型/成本评估为条件项；03a 中明确列为 non-goal/改进的 prtseek 缺陷与未实现后端功能不做假 UI。
 
 ### 2.2 移除旧 BFF 兼容面（Agent 路径不再依赖）
 
@@ -29,7 +29,7 @@
 
 - 在 `internal/agent/phase6_frida.go` 实现 core 内 `fridaManager`，覆盖 `frida_start`/`frida_spawn`/`frida_spawn_template`/`frida_attach`/`frida_stop`/`frida_session`/`frida_java_smoke`；全部经 ToolBroker（审批/策略/审计/证据/t 观察/角色/会话清理）。
 - 复用/兼容 legacy 语义与模板锁（`control-plane/config/frida-templates.lock.json`）；可注入 runner/时钟/临时目录；进程组清理、有界输出、会话隔离、Engine Close/根 drain 清理；依赖缺失/设备不可用明确失败；不伪造成功。
-- **真实设备/adb/frida/frida-server 验证 pending**（本机无）；测试用 fake runner/fake CLI 脚本覆盖真实 exec 路径、生命周期、冲突、超时、清理与审批拒绝。
+- **真实设备/adb/frida/frida-server 验证 pending**（本机无）；测试用 fake runner/fake CLI 脚本覆盖真实 exec 路径、生命周期、冲突、超时、清理与审批拒绝；Windows 宿主机模拟器的连接/配置步骤见 `docs/FRIDA_WINDOWS_EMULATOR.md`（待实测）。
 
 ### 2.4 LLM 裁判真实评估
 
@@ -75,9 +75,9 @@
 ## 3. 后续登记（不阻断本轮条件收口）
 
 1. **真实长跑与规模基准**：真实 4h、真实比赛/训练、真实模型多 Agent、取消/恢复、真实成本；Tier 2 Gate G6 前至少补真实长跑/≥10 题或 2 次真实比赛数据。
-2. **环境/外部条件**：法务/负责人《使用条款》签核（conditional release 已接受）；Docker 镜像构建/容器 smoke、systemd 实机；真实 Android/Frida 设备、真实在线平台 accepted 闭环；prtseek 实机参考截图（不下载第三方素材）。
+2. **环境/外部条件**：法务审阅——所有者 2026-12-21 决定本轮 RC2 不要求，记录见 `docs/legal/TIER1_CONDITIONAL_RELEASE_ACCEPTANCE.md`（未来商业化/对外托管/受监管场景可另行安排）；Docker 镜像构建/容器 smoke、systemd 实机；真实 Android/Frida 设备（Windows 模拟器见 `docs/FRIDA_WINDOWS_EMULATOR.md`）、真实在线平台 accepted 闭环；prtseek 实机参考截图（不下载第三方素材）。
 3. **已知实现限制**：CDP 仅 page HTTP(S)（WS/worker/图片 body/超大 body 限制）；accepted 未绑定“本会话目标题”；归档不恢复内部 transcript/模型上下文/用量计数；Frida `frida_start` 需 `COBBLE_FRIDA_SERVER`；旧 BFF Frida/旧 ModelProfile 只读/旧任务内部 reporter 仍为 legacy 兼容；03a 的 wrapup/trigger/自定义 Agent/触发行/Contest 书签等保持 non-goal/Tier2。
-4. **Tier 2 建议**：Tier 1 条件收口后，Tier 2（CTF-only P6a–P6d）**可启动规划与低风险基础设施**，但建议先完成 1–2 周 Gate 补强（真实 4h/多 Agent/取消/成本 + 真实比赛/≥10 题基准 + 目标环境 Playwright/视觉回归 + 法务签核/接受记录），再规模化 P6c 自动化/多用户；不在无真实长跑数据前直接扩张。
+4. **Tier 2 建议**：Tier 1 条件收口后，Tier 2（CTF-only P6a–P6d）**可启动规划与低风险基础设施**；所有者拟以 **50 题模拟基准**替代“真实比赛≥2 次”（≥10 题基准要求升级为 50 题多类别/难度/负对照/真实模型/固定预算，详见 `phase-5-final-review.md` §8.5），并补真实 4h/多 Agent/取消/成本与目标环境 Playwright/视觉回归，再规模化 P6c 自动化/多用户；不在无真实长跑数据前直接扩张。
 
 ## 4. 后果
 
